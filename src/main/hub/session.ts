@@ -1,0 +1,750 @@
+import { EventEmitter } from 'node:events'
+import crypto from 'node:crypto'
+import path from 'node:path'
+import fs from 'node:fs'
+import * as pty from 'node-pty'
+import { Terminal, type IMarker } from '@xterm/headless'
+import { SerializeAddon } from '@xterm/addon-serialize'
+import type { GitStatusInfo, Profile, Project, SessionInfo, SessionState, Shot } from '../../shared/protocol'
+import { detectStep } from './activity'
+import { matchLimit } from './catalog'
+import { findAuthLinks, findPorts } from './tailscale'
+import { childEnv, expandHome, isDir, resolveSpawn, WINDOWS_PTY, wslHomeDir } from './env'
+
+const ECHO_WINDOW_MS = 300
+const ACTIVE_WINDOW_MS = 1400
+const MIN_WORK_MS = 2500
+const HISTORY_EVERY_MS = 4000
+
+export interface SessionEvents {
+  data: [string]
+  changed: []
+  attention: [string | undefined]
+  history: [string[]]
+  limit: [string]
+  /** Finished a stretch of work (ms it took). */
+  done: [number]
+  /** The agent said no to the last request. */
+  declined: [string]
+}
+
+/** What the hub needs to (re)start a line: the command line, folder and extra environment. */
+export interface Launch {
+  profile: Profile
+  cwd?: string
+  env: Record<string, string>
+  /** Extra WSLENV entries (`NAME/u`, `NAME/p`) when the line runs through wsl.exe. */
+  wslenv: string[]
+}
+
+export interface SessionOptions {
+  id?: string
+  personId: string
+  name: string
+  /** The line as the user set it up, before any project or resume changes. */
+  base: Profile
+  project?: Project
+  cols: number
+  rows: number
+  /** Builds the spawn for a fresh start or a resume. */
+  launch: (resume: boolean) => Launch
+  canResume: boolean
+  limits?: string[]
+  /** "Close to your limit" patterns. */
+  warn?: string[]
+  /** "I can't help with that" patterns; none for shells. */
+  declines?: string[]
+  label: string
+  createdAt?: number
+}
+
+/**
+ * Turns off what a program may have switched on in the terminal: the alternate screen (1047, which
+ * leaves it without moving the cursor, unlike 1049), mouse
+ * reporting (every mode and encoding), focus events, bracketed paste, application cursor keys and
+ * keypad, and a hidden cursor. Written when a line's program ends, before the next one starts and
+ * after a saved screen comes back. Without it a crashed or restored TUI leaves mouse reporting on,
+ * and moving the mouse types text like `CBCBCACAC@C@` into whatever runs next.
+ */
+export const RESET_MODES = '\x1b[?1047l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h'
+
+/** What survives a hub restart. */
+export interface LineRecord {
+  id: string
+  personId: string
+  name: string
+  base: Profile
+  project?: Project
+  cwd: string
+  title: string
+  userTitle: boolean
+  createdAt: number
+  lastActiveAt: number
+  shots: Shot[]
+  handedTo?: SessionInfo['handedTo']
+  /** The agent's own id for this line's conversation, when known. */
+  chatId?: string
+}
+
+/**
+ * One live terminal. The PTY output is mirrored into a headless xterm so any client that
+ * attaches later (a phone, another machine) gets the exact screen, not a raw replay.
+ */
+export class Session extends EventEmitter<SessionEvents> {
+  readonly id: string
+  readonly createdAt: number
+  readonly personId: string
+  /** Secret the `sb` command inside this line proves itself with. */
+  readonly key = crypto.randomBytes(18).toString('base64url')
+  /** Changed only when a line is switched to another past conversation (Switchboard drops old --resume arguments). */
+  base: Profile
+  project?: Project
+  readonly label: string
+  name: string
+  profile: Profile
+  cwd: string
+  title: string
+  userTitle = false
+  state: SessionState = 'starting'
+  exitCode: number | null = null
+  note?: string
+  step?: string
+  /** Set by `sb status`; wins over the guess from the screen until the agent goes idle. */
+  stepFromAgent?: string
+  git?: GitStatusInfo
+  handedTo?: SessionInfo['handedTo']
+  limit?: SessionInfo['limit']
+  /** The fuller usage window of this line's sign-in, from the hub's usage meter. */
+  usage?: SessionInfo['usage']
+  /** Paid API cost today (Claude Code on an API key), and the last running total it reported. */
+  spent?: number
+  costSeen?: number
+  /** Its status line has shown plan usage, so its cost is a plan estimate, not paid. */
+  onPlan = false
+  ports: number[] = []
+  declined?: SessionInfo['declined']
+  private declineSeen?: string
+  /** Sign-in links the CLI printed, newest last. */
+  links: string[] = []
+  restored = false
+  shots: Shot[] = []
+
+  level = 0
+  watched = false
+  lastActiveAt = Date.now()
+  lastOutputAt = 0
+  startedAt = 0
+  /**
+   * The agent's own id for this line's conversation (`claude --session-id`, or found in its files),
+   * so a restart resumes exactly this chat even when another line shares the folder.
+   */
+  chatId?: string
+  /** Read once by the next fresh start: open that past chat, or a copy (fork) of it. */
+  startWith?: { resume?: string; fork?: string }
+
+  private proc?: pty.IPty
+  private mirror: Terminal
+  private serializer = new SerializeAddon()
+  /**
+   * Modes the screen snapshot leaves out. Agents hide the cursor once at startup and then move it all
+   * over the screen as they redraw; a window that attaches later must hide it too, or the cursor
+   * jumps around while the agent works. SGR mouse encoding is lost the same way.
+   */
+  private cursorHidden = false
+  private sgrMouse = false
+  private cols: number
+  private rows: number
+  private outBuf = ''
+  private flushTimer?: NodeJS.Timeout
+  private tickBytes = 0
+  private lastInputAt = 0
+  private lastWorkAt = 0
+  private workStartedAt = 0
+  private launch: SessionOptions['launch']
+  private limits?: string[]
+  private warn?: string[]
+  private declines?: string[]
+  private canResume: boolean
+  private limitSeen?: string
+  private lastScanAt = 0
+  private outputSinceScan = false
+  private histMark?: IMarker
+  private histDirty = false
+  private histAt = 0
+  private settled: { cb: () => void; until: number }[] = []
+
+  constructor(o: SessionOptions) {
+    super()
+    this.id = o.id ?? crypto.randomBytes(5).toString('hex')
+    this.createdAt = o.createdAt ?? Date.now()
+    this.personId = o.personId
+    this.name = o.name
+    this.base = o.base
+    this.profile = o.base
+    this.project = o.project
+    this.launch = o.launch
+    this.limits = o.limits
+    this.warn = o.warn
+    this.declines = o.declines
+    this.canResume = o.canResume
+    this.label = o.label
+    this.cwd = o.project?.where === 'local' ? o.project.path : expandHome(o.base.cwd)
+    this.title = o.project?.name ?? o.base.name
+    this.cols = clamp(o.cols, 20, 500)
+    this.rows = clamp(o.rows, 5, 200)
+    this.mirror = new Terminal({ cols: this.cols, rows: this.rows, scrollback: 5000, allowProposedApi: true, windowsPty: WINDOWS_PTY })
+    this.mirror.loadAddon(this.serializer)
+    const decset = (on: boolean) => (params: (number | number[])[]): boolean => {
+      for (const p of params) {
+        if (p === 25) this.cursorHidden = !on
+        else if (p === 1006) this.sgrMouse = on
+      }
+      return false // the terminal still handles it
+    }
+    this.mirror.parser.registerCsiHandler({ prefix: '?', final: 'h' }, decset(true))
+    this.mirror.parser.registerCsiHandler({ prefix: '?', final: 'l' }, decset(false))
+    const reset = (): boolean => ((this.cursorHidden = false), (this.sgrMouse = false), false)
+    this.mirror.parser.registerEscHandler({ final: 'c' }, reset) // RIS
+    this.mirror.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => ((this.cursorHidden = false), false)) // DECSTR
+    this.mirror.onTitleChange((t) => this.onTitle(t))
+    this.mirror.onBell(() => this.ring())
+    // OSC 9 (iTerm2 / Windows Terminal) and OSC 777 (rxvt) desktop notifications.
+    this.mirror.parser.registerOscHandler(9, (data) => {
+      if (!/^\d;/.test(data)) this.ring(data) // 9;4;… is a progress report, not a notification
+      return true
+    })
+    this.mirror.parser.registerOscHandler(777, (data) => {
+      const [kind, title, body] = data.split(';')
+      if (kind === 'notify') this.ring([title, body].filter(Boolean).join(' · '))
+      return true
+    })
+  }
+
+  get projectTag(): SessionInfo['project'] {
+    const p = this.project
+    return p ? { id: p.id, name: p.name, where: p.where, display: p.display } : undefined
+  }
+
+  /** Lines in the same project (or the same folder outside projects) share one set of call signs. */
+  get group(): string {
+    return this.project?.id ?? `cwd:${this.cwd}`
+  }
+
+  start(resume = false): void {
+    const l = this.launch(resume)
+    this.profile = l.profile
+    this.exitCode = null
+    this.note = undefined
+    this.limit = undefined
+    this.restored = false
+    // A new process: its first status line sets the cost baseline (a resumed chat may carry its old total).
+    this.costSeen = undefined
+    this.onPlan = false
+    const spec = resolveSpawn(l.profile.command, l.profile.args)
+    if (!spec) {
+      this.state = 'exited'
+      this.exitCode = 127
+      this.emitOut(
+        `\r\n\x1b[38;2;232;135;93m  ${l.profile.command} isn't installed on this machine, or isn't on PATH.\x1b[0m\r\n` +
+          `\x1b[2m  Edit this line in Settings → Lines.\x1b[0m\r\n`
+      )
+      this.emit('changed')
+      return
+    }
+    const viaWsl = /(^|[\\/])wsl(\.exe)?$/i.test(spec.file)
+    const own = { ...(l.profile.env ?? {}) }
+    // wsl.exe passes values as-is, so `~/x` has to be spelled out for Linux.
+    const wslHome = wslHomeDir()
+    if (viaWsl && wslHome) for (const [k, v] of Object.entries(own)) if (v.startsWith('~/')) own[k] = `${wslHome}/${v.slice(2)}`
+    const env = childEnv(own, l.env, !viaWsl)
+    // wsl.exe only forwards the variables WSLENV names.
+    if (viaWsl) {
+      const names = [...Object.keys(own).map((k) => `${k}/u`), ...l.wslenv]
+      if (names.length) env.WSLENV = [env.WSLENV, ...names].filter(Boolean).join(':')
+    }
+    const cwd = l.cwd && isDir(l.cwd) ? l.cwd : isDir(this.cwd) ? this.cwd : expandHome('~')
+    this.cwd = l.cwd ?? this.cwd
+    try {
+      this.proc = pty.spawn(spec.file, spec.args, { name: 'xterm-256color', cols: this.cols, rows: this.rows, cwd, env })
+    } catch (err) {
+      this.state = 'exited'
+      this.exitCode = 1
+      this.emitOut(`\r\n\x1b[31m  Couldn't start ${l.profile.command}: ${(err as Error).message}\x1b[0m\r\n`)
+      this.emit('changed')
+      return
+    }
+    this.state = 'idle'
+    this.startedAt = Date.now()
+    this.lastOutputAt = 0
+    const proc = this.proc
+    proc.onData((d) => {
+      this.emitOut(d)
+      this.tickBytes += d.length
+      const now = Date.now()
+      this.lastOutputAt = now
+      this.outputSinceScan = true
+      this.histDirty = true
+      if (now - this.lastInputAt > ECHO_WINDOW_MS) {
+        if (now - this.lastWorkAt > ACTIVE_WINDOW_MS) this.workStartedAt = now
+        this.lastWorkAt = now
+      }
+    })
+    proc.onExit(({ exitCode }) => {
+      if (this.proc !== proc) return
+      this.proc = undefined
+      this.flush()
+      this.state = 'exited'
+      this.exitCode = exitCode
+      this.step = undefined
+      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode}\x1b[0m\r\n`)
+      this.mirror.write('', () => this.flushHistory(true))
+      this.emit('changed')
+    })
+    this.emit('changed')
+  }
+
+  get alive(): boolean {
+    return !!this.proc
+  }
+
+  get resumable(): boolean {
+    return this.canResume
+  }
+
+  write(data: string): void {
+    if (!this.proc) return
+    this.lastInputAt = Date.now()
+    this.lastActiveAt = this.lastInputAt
+    if (this.state === 'waiting') this.setState('idle')
+    if ((this.limit || this.declined) && /[\r\n]/.test(data)) this.dismissLimit()
+    this.proc.write(data)
+  }
+
+  /** Type a message into the agent and submit it, as if pasted. */
+  type(text: string): void {
+    if (!this.proc) return
+    const paste = this.mirror.modes.bracketedPasteMode
+    this.write(paste ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' '))
+    // Give the TUI a moment to take the paste before pressing Enter.
+    setTimeout(() => this.write('\r'), 160)
+  }
+
+  /** Run `cb` once the line has started and its output has gone quiet (or after `timeout`). */
+  whenSettled(cb: () => void, timeout = 20000): void {
+    this.settled.push({ cb, until: Date.now() + timeout })
+  }
+
+  get size(): { cols: number; rows: number } {
+    return { cols: this.cols, rows: this.rows }
+  }
+
+  resize(cols: number, rows: number): void {
+    cols = clamp(cols, 20, 500)
+    rows = clamp(rows, 5, 200)
+    if (cols === this.cols && rows === this.rows) return
+    this.cols = cols
+    this.rows = rows
+    this.mirror.resize(cols, rows)
+    try {
+      this.proc?.resize(cols, rows)
+    } catch {
+      /* process may be exiting */
+    }
+  }
+
+  /** Resolve with a serialized screen that is exactly in step with the output stream. */
+  snapshot(cb: (data: string, cols: number, rows: number) => void): void {
+    this.flush()
+    this.mirror.write('', () => cb(this.serialize(3000), this.cols, this.rows))
+  }
+
+  /** The screen to keep across a hub restart. */
+  saveScreen(): string {
+    return this.serialize(1500)
+  }
+
+  /** The screen and every mode a fresh terminal needs to show it as the agent left it. */
+  private serialize(scrollback: number): string {
+    return this.serializer.serialize({ scrollback }) + (this.sgrMouse ? '\x1b[?1006h' : '') + (this.cursorHidden ? '\x1b[?25l' : '')
+  }
+
+  /** Put back a screen saved before the hub restarted. */
+  restoreScreen(data: string): void {
+    this.mirror.write(data + RESET_MODES + '\r\n\x1b[2m  Switchboard restarted · this line stopped\x1b[0m\r\n', () => this.markHistory())
+  }
+
+  /** Plain text of the visible screen. */
+  screenLines(): string[] {
+    const buf = this.mirror.buffer.active
+    const out: string[] = []
+    for (let i = buf.baseY; i < buf.baseY + this.rows; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '')
+    return out
+  }
+
+  /** The folder the line's program is in now (after a `cd`), where the OS tells us (Linux). */
+  liveCwd(): string | undefined {
+    const pid = this.proc?.pid
+    if (!pid || process.platform !== 'linux') return undefined
+    try {
+      return fs.readlinkSync(`/proc/${pid}/cwd`)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The last `n` printed lines, scrollback included, with wrapped rows joined back together. */
+  printedLines(n: number): string[] {
+    const buf = this.mirror.buffer.active
+    const end = buf.baseY + this.rows
+    const out: string[] = []
+    for (let i = Math.max(0, end - n); i < end; i++) {
+      const line = buf.getLine(i)
+      if (!line) continue
+      const text = line.translateToString(true)
+      if (line.isWrapped && out.length) out[out.length - 1] += text
+      else out.push(text)
+    }
+    return out
+  }
+
+  /** The screen with wrapped rows joined back into the lines the program printed (long URLs). */
+  logicalLines(): string[] {
+    const buf = this.mirror.buffer.active
+    const out: string[] = []
+    for (let i = buf.baseY; i < buf.baseY + this.rows; i++) {
+      const line = buf.getLine(i)
+      if (!line) continue
+      const text = line.translateToString(true)
+      if (line.isWrapped && out.length) out[out.length - 1] += text
+      else out.push(text)
+    }
+    return out
+  }
+
+  /** Plain text of the last `n` lines up to the cursor, scrollback included. */
+  recentLines(n: number): string[] {
+    const buf = this.mirror.buffer.active
+    const end = buf.baseY + buf.cursorY + 1
+    const out: string[] = []
+    for (let i = Math.max(0, end - n); i < end; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '')
+    return out
+  }
+
+  /** Plain text of the last `n` lines down to the last non-blank row, scrollback included (`sb read`). */
+  textLines(n: number): string[] {
+    const buf = this.mirror.buffer.active
+    let end = buf.baseY + this.rows
+    while (end > 0 && !(buf.getLine(end - 1)?.translateToString(true).trim() ?? '')) end--
+    const out: string[] = []
+    for (let i = Math.max(0, end - n); i < end; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '')
+    return out
+  }
+
+  kill(): void {
+    try {
+      this.proc?.kill()
+    } catch {
+      /* already gone */
+    }
+  }
+
+  restart(resume = false): void {
+    if (this.proc) {
+      const old = this.proc
+      this.proc = undefined
+      try {
+        old.kill()
+      } catch {
+        /* ignore */
+      }
+    }
+    this.handedTo = undefined
+    this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${resume ? 'Resuming…' : 'Restarting…'}\x1b[0m\r\n`)
+    this.start(resume)
+  }
+
+  dispose(): void {
+    this.flushHistory(true)
+    this.kill()
+    clearTimeout(this.flushTimer)
+    this.mirror.dispose()
+    this.removeAllListeners()
+  }
+
+  rename(title: string): void {
+    const t = title.trim().slice(0, 80)
+    this.userTitle = !!t
+    this.title = t || this.project?.name || this.base.name
+    this.emit('changed')
+  }
+
+  setWatched(watched: boolean): void {
+    this.watched = watched
+    if (watched && this.state === 'waiting') this.setState('idle')
+  }
+
+  /**
+   * The usage meter says this line's sign-in is close to a limit: offer the handover like the
+   * agent's own warning would. Once dismissed, the same text (window and reset time) stays quiet.
+   */
+  nearLimit(text: string): void {
+    if (this.limit || text === this.limitSeen) return
+    this.limit = { text, at: Date.now(), warn: true }
+    this.emit('limit', text)
+    this.emit('changed')
+  }
+
+  dismissLimit(): void {
+    if (!this.limit && !this.declined) return
+    if (this.limit) this.limitSeen = this.limit.text
+    if (this.declined) this.declineSeen = this.declined.text
+    this.limit = undefined
+    this.declined = undefined
+    this.emit('changed')
+  }
+
+  /** After a stretch of work: did the agent end by saying no? */
+  private checkDeclined(now: number): void {
+    if (!this.declines?.length || this.limit) return
+    const lines = this.screenLines()
+    while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop()
+    const hit = matchLimit(lines.slice(-12), this.declines)
+    if (!hit || hit === this.declineSeen || hit === this.declined?.text) return
+    this.declined = { text: hit, at: now }
+    this.emit('declined', hit)
+    this.emit('changed')
+  }
+
+  /** Called by the hub every 200 ms. Returns true when the lamp level changed visibly. */
+  tick(now: number): boolean {
+    const target = this.tickBytes ? Math.min(1, Math.log10(1 + this.tickBytes) / 3.6) : 0
+    this.tickBytes = 0
+    const prev = this.level
+    this.level = target > this.level ? target : this.level * 0.72
+    if (this.level < 0.02) this.level = 0
+
+    if (this.state !== 'exited' && this.state !== 'starting') {
+      const active = now - this.lastWorkAt < ACTIVE_WINDOW_MS
+      if (active && this.state !== 'working' && now - this.workStartedAt > 600) {
+        this.lastActiveAt = now
+        this.setState('working')
+      } else if (!active && this.state === 'working') {
+        const worked = this.lastWorkAt - this.workStartedAt
+        if (worked > MIN_WORK_MS && !this.watched) this.ring()
+        else this.setState('idle')
+        if (worked > 45_000) this.emit('done', worked)
+        this.checkDeclined(now)
+      }
+    }
+
+    if (this.outputSinceScan && now - this.lastScanAt > 1000) this.scan(now)
+    if (this.histDirty && now - this.histAt > HISTORY_EVERY_MS) this.flushHistory()
+    if (this.settled.length) {
+      const quiet = this.alive && this.lastOutputAt > 0 && now - this.lastOutputAt > 900 && now - this.startedAt > 1500
+      const ready = this.settled.filter((s) => quiet || now > s.until)
+      this.settled = this.settled.filter((s) => !ready.includes(s))
+      for (const s of ready) s.cb()
+    }
+    return Math.abs(prev - this.level) > 0.04 || (prev > 0 && this.level === 0)
+  }
+
+  /** Read the screen for what the agent is doing and whether it ran out of quota. */
+  private scan(now: number): void {
+    this.lastScanAt = now
+    this.outputSinceScan = false
+    const lines = this.screenLines()
+    // A screen that isn't full yet has blank rows at the bottom; read what's above them.
+    while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop()
+    const step = this.state === 'working' ? (this.stepFromAgent ?? detectStep(lines)) : undefined
+    let changed = step !== this.step
+    this.step = step
+    const tail = lines.slice(-14)
+    const hit = matchLimit(tail, this.limits)
+    const warned = hit ? null : this.limit ? null : matchLimit(tail, this.warn)
+    const text = hit ?? warned
+    if (text && text !== this.limitSeen && (text !== this.limit?.text || (hit && this.limit?.warn))) {
+      this.limit = { text, at: now, ...(hit ? {} : { warn: true }) }
+      changed = true
+      this.emit('limit', text)
+    }
+    const links = findAuthLinks(this.logicalLines())
+    // Shown while the link is on screen; gone once the sign-in moves on.
+    if (links.join() !== this.links.join()) {
+      this.links = links
+      changed = true
+    }
+    const ports = findPorts(lines)
+    if (ports.some((p) => !this.ports.includes(p))) {
+      this.ports = [...this.ports, ...ports.filter((p) => !this.ports.includes(p))].slice(-6)
+      changed = true
+    }
+    if (changed) this.emit('changed')
+  }
+
+  setAgentStep(step: string | undefined): void {
+    this.stepFromAgent = step?.trim().slice(0, 64) || undefined
+    this.step = this.stepFromAgent ?? this.step
+    this.emit('changed')
+  }
+
+  // ── History: lines that have scrolled into scrollback no longer change; store those. ──
+
+  private markHistory(): void {
+    this.histMark?.dispose()
+    this.histMark = this.mirror.registerMarker(0)
+  }
+
+  flushHistory(final = false): void {
+    this.histAt = Date.now()
+    this.histDirty = false
+    if (this.mirror.buffer.active.type !== 'normal' && !final) return
+    const buf = this.mirror.buffer.normal
+    const end = final ? buf.baseY + buf.cursorY + 1 : buf.baseY
+    const mark = this.histMark
+    const start = mark && !mark.isDisposed ? mark.line + 1 : 0
+    if (end <= start) return
+    const lines: string[] = []
+    for (let i = start; i < end; i++) {
+      const line = buf.getLine(i)
+      if (!line) continue
+      const text = line.translateToString(true)
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text
+      else lines.push(text)
+    }
+    mark?.dispose()
+    this.histMark = this.mirror.registerMarker(end - 1 - (buf.baseY + buf.cursorY))
+    if (lines.some((l) => l.trim())) this.emit('history', lines)
+  }
+
+  /** Lines on screen that history hasn't stored yet (they may still change). */
+  pendingLines(): string[] {
+    const buf = this.mirror.buffer.normal
+    const mark = this.histMark
+    const start = mark && !mark.isDisposed ? mark.line + 1 : 0
+    const out: string[] = []
+    for (let i = start; i <= buf.baseY + buf.cursorY; i++) {
+      const line = buf.getLine(i)
+      if (!line) continue
+      const text = line.translateToString(true)
+      if (line.isWrapped && out.length) out[out.length - 1] += text
+      else out.push(text)
+    }
+    return out
+  }
+
+  record(): LineRecord {
+    return {
+      id: this.id,
+      personId: this.personId,
+      name: this.name,
+      base: this.base,
+      project: this.project,
+      cwd: this.cwd,
+      title: this.title,
+      userTitle: this.userTitle,
+      createdAt: this.createdAt,
+      lastActiveAt: this.lastActiveAt,
+      shots: this.shots,
+      handedTo: this.handedTo,
+      chatId: this.chatId
+    }
+  }
+
+  info(): SessionInfo {
+    return {
+      id: this.id,
+      name: this.name,
+      profileId: this.base.id,
+      kind: this.base.kind,
+      color: this.base.color,
+      title: this.title,
+      cwd: this.cwd,
+      state: this.state,
+      exitCode: this.exitCode,
+      createdAt: this.createdAt,
+      lastActiveAt: this.lastActiveAt,
+      agentKeys: !!this.base.agentKeys,
+      note: this.note,
+      project: this.projectTag,
+      side: process.platform === 'win32' ? (this.project?.where === 'wsl' || /(^|[\\/])wsl(\.exe)?$/i.test(this.base.command) ? 'wsl' : 'local') : undefined,
+      step: this.step,
+      git: this.git,
+      handedTo: this.handedTo,
+      limit: this.limit,
+      usage: this.usage,
+      spent: this.spent ? Math.round(this.spent * 100) / 100 : undefined,
+      declined: this.declined,
+      ports: this.ports.length ? this.ports : undefined,
+      links: this.links.length ? this.links : undefined,
+      resumable: this.canResume,
+      chatId: this.chatId,
+      restored: this.restored || undefined,
+      shots: this.shots
+    }
+  }
+
+  private setState(s: SessionState): void {
+    if (this.state === s) return
+    this.state = s
+    if (s !== 'waiting') this.note = undefined
+    if (s !== 'working') {
+      this.step = undefined
+      this.stepFromAgent = undefined
+    }
+    this.emit('changed')
+  }
+
+  private ring(note?: string): void {
+    if (this.state === 'exited') return
+    if (this.watched) {
+      this.setState('idle')
+      return
+    }
+    this.note = note?.slice(0, 160)
+    const was = this.state
+    this.state = 'waiting'
+    this.step = undefined
+    this.emit('changed')
+    if (was !== 'waiting') this.emit('attention', this.note)
+  }
+
+  private onTitle(raw: string): void {
+    if (this.userTitle) return
+    // Agents prefix titles with spinners and glyphs; shells report their own exe path.
+    const t = raw.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+    if (!t || /\.exe$/i.test(t) || t.includes(path.sep) || t.length > 80) return
+    if (t === this.title) return
+    // In a project, the project name beats a generic "Claude Code" title.
+    if (this.project && isGenericTitle(t, this.base, this.label)) return
+    this.title = t
+    this.emit('changed')
+  }
+
+  private emitOut(d: string): void {
+    this.mirror.write(d)
+    this.outBuf += d
+    if (this.outBuf.length > 64 * 1024) this.flush()
+    else this.flushTimer ??= setTimeout(() => this.flush(), 6)
+  }
+
+  private flush(): void {
+    clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
+    if (!this.outBuf) return
+    const d = this.outBuf
+    this.outBuf = ''
+    this.emit('data', d)
+  }
+}
+
+export function isGenericTitle(t: string, p: Profile, label: string): boolean {
+  const x = t.toLowerCase()
+  const base = p.command.replace(/\\/g, '/').split('/').pop()!.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase()
+  // Shell prompts set titles like "me@host: ~/projects/x".
+  if (/^[\w.-]+@[\w.-]+:/.test(t)) return true
+  return [label, p.name, base, 'bash', 'zsh', 'pwsh', 'powershell', 'wsl'].some((g) => g.toLowerCase() === x)
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, Math.floor(Number.isFinite(n) ? n : lo)))
+}

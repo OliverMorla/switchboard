@@ -1,0 +1,328 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import iconPath from '../../resources/icon.png?asset'
+import trayPath from '../../resources/tray.png?asset'
+import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
+import { toggleDictation, stopInput } from './input'
+import { DesktopLink } from './link'
+import { agentInput, captureScreen, ScreenShare } from './screen'
+
+/** Files a click opens in their own app; everything else is shown in its folder instead. */
+const SAFE_TO_OPEN = new Set(
+  'png jpg jpeg gif webp svg bmp ico avif heic mp4 webm mov mkv mp3 wav ogg m4a pdf html htm md markdown mdx txt docx doc odt rtf xlsx xls csv tsv pptx log epub json jsonl yaml yml toml xml'.split(' ')
+)
+import { checkForUpdates, initUpdates, installUpdate, rollBack, updateState, type UpdateState } from './updates'
+
+const isMac = process.platform === 'darwin'
+const isWin = process.platform === 'win32'
+const background = process.argv.includes('--background')
+
+if (!app.requestSingleInstanceLock()) app.quit()
+
+const userData = app.getPath('userData')
+const prefsFile = path.join(userData, 'app.json')
+// Packaged: the hub, `sb` and the skills must be real files, so they live outside the asar.
+const resourcesDir = app.isPackaged ? path.join(app.getAppPath().replace(/app\.asar$/, 'app.asar.unpacked'), 'resources') : path.join(app.getAppPath(), 'resources')
+const hubPaths: HubPaths = {
+  dataDir: userData,
+  staticDir: path.join(__dirname, '../renderer'),
+  resourcesDir,
+  script: path.join(__dirname, 'hub.js'),
+  version: app.getVersion()
+}
+
+interface Prefs {
+  autoUpdate?: boolean
+  theme?: 'system' | 'light' | 'dark'
+}
+const prefs = (): Prefs => {
+  try {
+    return JSON.parse(fs.readFileSync(prefsFile, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+/** Update checks are on unless you turned them off (About → Check for updates automatically). */
+const autoUpdate = (): boolean => prefs().autoUpdate !== false
+const savePrefs = (p: Prefs): void => fs.writeFileSync(prefsFile, JSON.stringify({ ...prefs(), ...p }, null, 2))
+
+const token = (): string => JSON.parse(fs.readFileSync(path.join(userData, 'switchboard.json'), 'utf8')).token
+
+/** Window frame colours for the current theme (neutral-950 / neutral-50, as in the app). */
+const frame = (): { bg: string; symbol: string } => (nativeTheme.shouldUseDarkColors ? { bg: '#0a0a0a', symbol: '#a3a3a3' } : { bg: '#fafafa', symbol: '#525252' })
+
+let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let quitting = false
+
+async function hubTarget(): Promise<{ port: number; token: string }> {
+  const h = await ensureHub(hubPaths)
+  return { port: h.port, token: token() }
+}
+
+const link = new DesktopLink(hubTarget)
+const share = new ScreenShare(
+  link,
+  prefsFile,
+  {
+    preload: path.join(__dirname, '../preload/capture.js'),
+    load: (w) =>
+      process.env.ELECTRON_RENDERER_URL ? w.loadURL(`${process.env.ELECTRON_RENDERER_URL}/capture.html`) : w.loadFile(path.join(__dirname, '../renderer/capture.html'))
+  },
+  () => refreshTray()
+)
+
+const extra = new Set<BrowserWindow>()
+
+/** The main window hides on close (the tray keeps the app); extra ones (Ctrl+Shift+N) really close. */
+function createWindow(second = false): BrowserWindow {
+  nativeTheme.themeSource = prefs().theme ?? 'system'
+  const f = frame()
+  const w = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 420,
+    minHeight: 480,
+    show: false,
+    backgroundColor: f.bg,
+    icon: iconPath,
+    title: 'Switchboard',
+    titleBarStyle: 'hidden',
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 15 } } : {}),
+    ...(isWin ? { titleBarOverlay: { color: f.bg, symbolColor: f.symbol, height: 44 } } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+
+  if (second) {
+    extra.add(w)
+    w.on('closed', () => extra.delete(w))
+  } else win = w
+  w.once('ready-to-show', () => w.show())
+  w.on('focus', () => w.webContents.send('sb:window-focus', true))
+  w.on('blur', () => !w.isDestroyed() && w.webContents.send('sb:window-focus', false))
+  // Closing hides the main window: the hub keeps the lines, and notifications keep coming.
+  w.on('close', (e) => {
+    if (quitting || second) return
+    e.preventDefault()
+    w.hide()
+  })
+  w.on('closed', () => {
+    if (win === w) win = null
+  })
+
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  w.webContents.on('will-navigate', (e, url) => {
+    if (url !== w.webContents.getURL()) e.preventDefault()
+  })
+  // A crashed page reloads; its lines are safe in the hub.
+  w.webContents.on('render-process-gone', () => !w.isDestroyed() && w.webContents.reload())
+
+  if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void w.loadFile(path.join(__dirname, '../renderer/index.html'))
+  return w
+}
+
+function showWindow(): void {
+  if (!win) createWindow()
+  else {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+}
+
+function refreshTray(): void {
+  if (!tray) return
+  const live = link.hub?.live ?? 0
+  const sharing = share.device
+  tray.setToolTip(sharing ? `Switchboard · screen shared with ${sharing.name}` : `Switchboard · ${live} live line${live === 1 ? '' : 's'}`)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: link.hub ? `${live} live line${live === 1 ? '' : 's'}` : 'Hub offline', enabled: false },
+      ...(sharing ? [{ label: `Stop sharing with ${sharing.name}`, click: () => share.stop(true) }] : []),
+      { type: 'separator' },
+      { label: 'Open Switchboard', click: showWindow },
+      { label: 'Close window (lines keep running)', click: quitApp },
+      { label: 'Stop hub and end all lines…', click: () => void stopHub() }
+    ])
+  )
+}
+
+function ensureTray(): void {
+  if (tray) return
+  const img = nativeImage.createFromPath(trayPath)
+  if (isMac) img.setTemplateImage(true)
+  tray = new Tray(img)
+  tray.on('click', showWindow)
+  refreshTray()
+}
+
+function quitApp(): void {
+  quitting = true
+  app.quit()
+}
+
+/** Ends every line (they can resume later) and the hub process. */
+async function stopHub(): Promise<void> {
+  const live = link.hub?.live ?? 0
+  if (live > 0) {
+    const r = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: ['Stop hub', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      message: `End ${live} live line${live === 1 ? '' : 's'}?`,
+      detail: 'Agents that support it can pick their conversation back up next time.'
+    })
+    if (r.response !== 0) return
+  }
+  link.send({ t: 'shutdown' })
+  await waitGone(userData)
+  quitApp()
+}
+
+function registerIpc(): void {
+  ipcMain.handle('sb:connection', async () => {
+    const t = await hubTarget()
+    return { url: `ws://127.0.0.1:${t.port}/ws`, token: t.token }
+  })
+  ipcMain.handle('sb:pick-folder', async (_e, start: unknown) => {
+    const r = await dialog.showOpenDialog(win!, {
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: typeof start === 'string' ? start : undefined
+    })
+    return r.canceled ? null : (r.filePaths[0] ?? null)
+  })
+  ipcMain.handle('sb:open-external', (_e, url: unknown) => {
+    if (typeof url === 'string' && /^https?:\/\//.test(url)) return shell.openExternal(url)
+  })
+  // A file or folder from a line's output, in its own app. Anything that could run (scripts,
+  // installers, shortcuts) is only shown in its folder, never opened.
+  ipcMain.handle('sb:open-path', async (_e, p: unknown, reveal: unknown) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return 'Not a full path.'
+    const st = await fs.promises.stat(p).catch(() => null)
+    if (!st) return 'It isn’t there any more.'
+    if (reveal === true) return void shell.showItemInFolder(p)
+    if (st.isDirectory() || SAFE_TO_OPEN.has(path.extname(p).slice(1).toLowerCase())) return (await shell.openPath(p)) || undefined
+    shell.showItemInFolder(p)
+  })
+  ipcMain.handle('sb:open-config', () => shell.showItemInFolder(path.join(userData, 'switchboard.json')))
+  ipcMain.handle('sb:open-agents', async () => {
+    const file = path.join(userData, 'agents.yaml')
+    if (!fs.existsSync(file)) {
+      const sample = fs.readFileSync(path.join(resourcesDir, 'agents.yaml'), 'utf8').split('\n').filter((l) => l.startsWith('#')).join('\n')
+      fs.writeFileSync(file, `${sample}\n#\n# Example:\n# - id: aider\n#   name: Aider\n#   command: aider\n#   color: "#6FD6A6"\n`)
+    }
+    return shell.openPath(file)
+  })
+  ipcMain.handle('sb:show', () => showWindow())
+  ipcMain.handle('sb:theme', (_e, pref: unknown) => {
+    if (pref !== 'system' && pref !== 'light' && pref !== 'dark') return
+    if (prefs().theme !== pref) savePrefs({ theme: pref })
+    nativeTheme.themeSource = pref
+  })
+  // Title-bar buttons and the window background follow whatever theme is in effect.
+  nativeTheme.on('updated', () => {
+    const f = frame()
+    win?.setBackgroundColor(f.bg)
+    if (isWin) win?.setTitleBarOverlay({ color: f.bg, symbolColor: f.symbol, height: 44 })
+  })
+  ipcMain.handle('sb:dictate', () => toggleDictation())
+  ipcMain.handle('sb:login-item', (_e, on?: unknown) => {
+    if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on, args: ['--background'] })
+    return app.getLoginItemSettings({ args: ['--background'] }).openAtLogin
+  })
+  ipcMain.handle('sb:stop-hub', () => stopHub())
+  ipcMain.handle('sb:screen-devices', (_e, forget?: unknown) => {
+    if (typeof forget === 'string') share.forget(forget)
+    return share.devices()
+  })
+  ipcMain.handle('sb:new-window', () => void createWindow(true))
+  ipcMain.handle('sb:update-state', () => ({ ...updateState(), auto: autoUpdate() }))
+  ipcMain.handle('sb:update-check', () => checkForUpdates())
+  ipcMain.handle('sb:update-install', () => {
+    quitting = true
+    installUpdate()
+  })
+  ipcMain.handle('sb:update-rollback', () => rollBack())
+  ipcMain.handle('sb:update-auto', (_e, on: unknown) => {
+    savePrefs({ autoUpdate: !!on })
+    if (on) void checkForUpdates()
+  })
+}
+
+app.on('second-instance', showWindow)
+app.on('activate', showWindow)
+// Lines live in the hub; with no window the app stays in the tray.
+app.on('window-all-closed', () => {})
+app.on('before-quit', () => {
+  quitting = true
+})
+app.on('will-quit', () => {
+  share.stop(true)
+  stopInput()
+  link.close()
+})
+
+void app.whenReady().then(async () => {
+  app.setAppUserModelId('dev.switchboard.app')
+  if (!isMac) Menu.setApplicationMenu(null)
+  registerIpc()
+
+  // A hub left over from an older version restarts when nothing is running on it.
+  const old = await health(userData)
+  if (old && old.version !== app.getVersion() && old.live === 0) {
+    await new DesktopLinkOnce(old.port).shutdown()
+    await waitGone(userData)
+  }
+
+  await ensureHub(hubPaths).catch((e: Error) => dialog.showErrorBox('Switchboard', e.message))
+  ensureTray()
+  link.on('hub', refreshTray)
+  // The hub went away (crash, or stopped elsewhere): start it again, its lines come back ready to resume.
+  link.on('down', () => void ensureHub(hubPaths).catch(() => {}))
+  link.on('shot', (rid, maxWidth) =>
+    void captureScreen(maxWidth)
+      .then((r) => link.send({ t: 'desktopShot', rid, data: r.data, meta: r.meta }))
+      .catch((e: Error) => link.send({ t: 'desktopShot', rid, error: e.message }))
+  )
+  link.on('input', (i) => agentInput(i))
+  void link.open()
+
+  initUpdates((s: UpdateState) => {
+    for (const w of [win, ...extra]) if (w && !w.isDestroyed()) w.webContents.send('sb:update', { ...s, auto: autoUpdate() })
+  })
+  // Look shortly after start, then every 6 hours. A found update downloads quietly and waits:
+  // the banner offers "Restart now", and otherwise it installs the next time you quit.
+  setTimeout(() => autoUpdate() && void checkForUpdates(), 10_000)
+  setInterval(() => autoUpdate() && updateState().status !== 'ready' && void checkForUpdates(), 6 * 3600_000)
+
+  if (!background) createWindow()
+})
+
+/** A one-off connection used to ask an outdated, idle hub to step aside. */
+class DesktopLinkOnce {
+  constructor(private port: number) {}
+  shutdown(): Promise<void> {
+    const l = new DesktopLink(async () => ({ port: this.port, token: token() }))
+    return new Promise((resolve) => {
+      l.once('hub', () => {
+        l.send({ t: 'shutdown' })
+        setTimeout(() => (l.close(), resolve()), 300)
+      })
+      void l.open()
+      setTimeout(() => (l.close(), resolve()), 3000)
+    })
+  }
+}

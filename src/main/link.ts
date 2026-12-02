@@ -1,0 +1,102 @@
+import { EventEmitter } from 'node:events'
+import { WebSocket } from 'ws'
+import type { ClientMsg, HubInfo, HubMsg, ScreenInput } from '../shared/protocol'
+
+export interface LinkEvents {
+  hub: [HubInfo]
+  shot: [number, number | undefined]
+  input: [{ x?: number; y?: number; e?: ScreenInput }]
+  screenStart: [{ id: string; name: string }]
+  screenStop: []
+  screenInput: [ScreenInput]
+  screenAck: []
+  screenPick: [string]
+  down: []
+}
+
+/** The desktop app's own connection to the hub: screen capture, input and the tray. */
+export class DesktopLink extends EventEmitter<LinkEvents> {
+  private ws: WebSocket | null = null
+  private timer?: NodeJS.Timeout
+  private closed = false
+  private fails = 0
+  hub: HubInfo | null = null
+
+  constructor(private target: () => Promise<{ port: number; token: string }>) {
+    super()
+  }
+
+  async open(): Promise<void> {
+    if (this.closed) return
+    let t: { port: number; token: string }
+    try {
+      t = await this.target()
+    } catch {
+      return this.retry()
+    }
+    const ws = new WebSocket(`ws://127.0.0.1:${t.port}/ws?t=${encodeURIComponent(t.token)}&role=desktop`)
+    this.ws = ws
+    ws.on('open', () => (this.fails = 0))
+    ws.on('message', (raw, binary) => {
+      if (binary) return
+      try {
+        this.onMessage(JSON.parse(String(raw)) as HubMsg)
+      } catch {
+        /* ignore */
+      }
+    })
+    ws.on('close', () => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.hub = null
+      this.emit('screenStop')
+      this.retry()
+    })
+    ws.on('error', () => {})
+  }
+
+  private retry(): void {
+    if (this.closed) return
+    this.fails++
+    if (this.fails >= 2) this.emit('down')
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => void this.open(), Math.min(5000, 300 * 2 ** this.fails))
+  }
+
+  private onMessage(m: HubMsg): void {
+    switch (m.t) {
+      case 'welcome':
+      case 'hub':
+        this.hub = m.hub
+        return void this.emit('hub', m.hub)
+      case 'desktopShot':
+        return void this.emit('shot', m.rid, m.maxWidth)
+      case 'desktopInput':
+        return void this.emit('input', { x: m.x, y: m.y, e: m.e })
+      case 'screenStart':
+        return void this.emit('screenStart', m.device)
+      case 'screenStop':
+        return void this.emit('screenStop')
+      case 'screenInput':
+        return void this.emit('screenInput', m.e)
+      case 'screenAck':
+        return void this.emit('screenAck')
+      case 'screenPick':
+        return void this.emit('screenPick', m.display)
+    }
+  }
+
+  send(m: ClientMsg): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m))
+  }
+
+  sendBinary(buf: Buffer): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(buf, { binary: true })
+  }
+
+  close(): void {
+    this.closed = true
+    clearTimeout(this.timer)
+    this.ws?.close()
+  }
+}

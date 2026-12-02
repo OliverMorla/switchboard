@@ -1,0 +1,1272 @@
+@import 'tailwindcss';
+@import '@xterm/xterm/css/xterm.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ── Tokens ──────────────────────────────────────────────────────────────────
+   Neutral greys, black and white. The one colour is the flame: a dark
+   orange burning down to black, kept for primary actions and attention.
+   Names describe roles; values switch with the theme (see :root and .dark). */
+@theme inline {
+  --color-screen: var(--sb-screen); /* terminal glass */
+  --color-panel: var(--sb-panel); /* app chrome */
+  --color-raise: var(--sb-raise); /* hover / raised */
+  --color-raise-2: var(--sb-raise-2);
+  --color-rail: var(--sb-rail); /* hairlines */
+  --color-rail-2: var(--sb-rail-2);
+  --color-chalk: var(--sb-text); /* primary text */
+  --color-fog: var(--sb-text-2); /* secondary text */
+  --color-smoke: var(--sb-text-3); /* tertiary */
+  --color-flame: var(--sb-flame); /* focus, attention */
+  --color-on-flame: #ffffff;
+  --color-danger: var(--sb-danger);
+  --color-danger-soft: var(--sb-danger-soft);
+  --color-success: var(--sb-success);
+
+  /* shadcn/ui names, so its components drop in unchanged. */
+  --color-background: var(--sb-panel);
+  --color-foreground: var(--sb-text);
+  --color-card: var(--sb-raise);
+  --color-card-foreground: var(--sb-text);
+  --color-popover: var(--sb-raise);
+  --color-popover-foreground: var(--sb-text);
+  --color-primary: var(--sb-flame);
+  --color-primary-foreground: #ffffff;
+  --color-secondary: var(--sb-raise-2);
+  --color-secondary-foreground: var(--sb-text);
+  --color-muted: var(--sb-raise);
+  --color-muted-foreground: var(--sb-text-2);
+  --color-accent: var(--sb-raise-2);
+  --color-accent-foreground: var(--sb-text);
+  --color-destructive: var(--sb-danger);
+  --color-border: var(--sb-rail);
+  --color-input: var(--sb-rail);
+  --color-ring: var(--sb-flame);
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-term: 'JetBrains Mono Variable', 'Cascadia Code', 'SF Mono', ui-monospace, monospace;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+:root {
+  color-scheme: light;
+  --sb-screen: var(--color-white);
+  --sb-panel: var(--color-neutral-50);
+  --sb-raise: var(--color-neutral-100);
+  --sb-raise-2: var(--color-neutral-200);
+  --sb-rail: var(--color-neutral-200);
+  --sb-rail-2: var(--color-neutral-300);
+  --sb-text: var(--color-neutral-950);
+  --sb-text-2: var(--color-neutral-600);
+  --sb-text-3: var(--color-neutral-500);
+  --sb-flame: var(--color-orange-700);
+  --sb-danger: var(--color-red-600);
+  --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 10%, transparent);
+  --sb-success: var(--color-emerald-600);
+  --sb-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.18);
+  --sb-shadow-lg: 0 40px 100px -30px rgb(0 0 0 / 0.3);
+  --sb-overlay: rgb(0 0 0 / 0.28);
+  /* The signature: a flame, bright at the base and burning out to black. */
+  --flame: linear-gradient(160deg, var(--color-orange-500) 0%, var(--color-orange-700) 38%, #3b1206 78%, var(--color-black) 100%);
+
+  --titlebar: 44px;
+  --rail-w: 264px;
+  --wco-right: 0px;
+}
+.dark {
+  color-scheme: dark;
+  --sb-screen: var(--color-black);
+  --sb-panel: var(--color-neutral-950);
+  --sb-raise: var(--color-neutral-900);
+  --sb-raise-2: var(--color-neutral-800);
+  --sb-rail: var(--color-neutral-800);
+  --sb-rail-2: var(--color-neutral-700);
+  --sb-text: var(--color-neutral-50);
+  --sb-text-2: var(--color-neutral-400);
+  --sb-text-3: var(--color-neutral-500);
+  --sb-flame: var(--color-orange-500);
+  --sb-danger: var(--color-red-400);
+  --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 14%, transparent);
+  --sb-success: var(--color-emerald-400);
+  --sb-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.8);
+  --sb-shadow-lg: 0 40px 100px -30px rgb(0 0 0 / 0.85);
+  --sb-overlay: rgb(0 0 0 / 0.6);
+}
+:root[data-platform='win32'] {
+  --wco-right: 140px;
+}
+:root[data-platform='darwin'][data-desktop] {
+  --traffic: 78px;
+}
+/* Switching themes shouldn't animate every surface at once. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--color-panel);
+  color: var(--color-chalk);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
+  letter-spacing: -0.006em;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+input,
+textarea {
+  user-select: text;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-rail-2) transparent;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-flame) 28%, transparent);
+}
+
+/* In the base layer so `outline-none` on a search field (where the caret shows focus) wins. */
+@layer base {
+  :focus-visible {
+    outline: 1.5px solid var(--color-flame);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+/* Quiet label for small headings and metadata. */
+.label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-smoke);
+}
+
+/* Small inline tag: WSL, You, Default. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-fog);
+  background: var(--color-raise-2);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ── Lamp (signature) ────────────────────────────────────────────────────────
+   Brightness follows real output throughput. A ringing lamp means
+   "finished, waiting for you".                                                 */
+.lamp {
+  --i: 0.3;
+  position: relative;
+  flex: none;
+  width: var(--size, 10px);
+  height: var(--size, 10px);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 36% 30%, rgb(255 255 255 / calc(var(--i) * 0.85)) 0 18%, transparent 46%),
+    radial-gradient(circle at 50% 50%, var(--lamp) 0 58%, color-mix(in oklab, var(--lamp) 55%, black) 100%);
+  opacity: calc(0.28 + var(--i) * 0.72);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--lamp) 40%, transparent);
+  transition: opacity 220ms var(--ease-out-quint);
+}
+/* On white, a dim lamp reads as disabled: keep it more solid. */
+:root:not(.dark) .lamp:not([data-state='exited']) {
+  opacity: calc(0.6 + var(--i) * 0.4);
+}
+.lamp[data-state='exited'] {
+  background: transparent;
+  opacity: 1;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--lamp) 38%, var(--color-rail));
+}
+.lamp[data-state='starting'] {
+  animation: lamp-strike 900ms steps(1) both;
+}
+.lamp[data-state='waiting'] {
+  --i: 0.85;
+  animation: lamp-breathe 2.4s ease-in-out infinite;
+}
+.lamp[data-state='waiting']::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid var(--lamp);
+  animation: lamp-ring 2.4s var(--ease-out-quint) infinite;
+}
+@keyframes lamp-breathe {
+  50% {
+    --i: 0.45;
+    opacity: 0.7;
+  }
+}
+@keyframes lamp-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes lamp-strike {
+  0% { opacity: 0.2; }
+  15% { opacity: 1; }
+  25% { opacity: 0.35; }
+  40% { opacity: 0.9; }
+  55% { opacity: 0.5; }
+  70% { opacity: 1; }
+}
+@property --i {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0.3;
+}
+
+/* ── Keycaps ─────────────────────────────────────────────────────────────── */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-smoke);
+  white-space: nowrap;
+}
+.kbd > span {
+  min-width: 17px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--color-raise);
+  box-shadow:
+    inset 0 -1px 0 var(--color-rail),
+    inset 0 0 0 1px var(--color-rail);
+}
+
+/* ── Brand mark ── */
+.brand-mark {
+  transition:
+    filter 300ms ease,
+    opacity 300ms ease;
+}
+.brand-mark[data-conn='connecting'] {
+  animation: brand-breathe 1.6s ease-in-out infinite;
+}
+.brand-mark:not([data-conn='open']):not([data-conn='connecting']) {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+@keyframes brand-breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* ── Rail ────────────────────────────────────────────────────────────────── */
+.line-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 9px;
+  cursor: default;
+  transition: background 140ms ease;
+}
+.line-row:hover {
+  background: var(--color-raise);
+}
+.line-row[data-active='true'] {
+  background: var(--color-raise-2);
+}
+.line-row[data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--lamp);
+}
+.line-row .hint {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.line-row:hover .hint,
+.line-row[data-active='true'] .hint {
+  opacity: 1;
+}
+
+/* ── Panes ───────────────────────────────────────────────────────────────── */
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-screen);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--color-rail);
+  overflow: hidden;
+  transition: box-shadow 180ms ease;
+}
+.pane[data-focused='true'][data-multi='true'] {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--lamp, var(--color-flame)) 45%, var(--color-rail));
+}
+.pane-head {
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+}
+.pane {
+  container-type: inline-size;
+}
+.pane-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.term-host {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* Pinch changes the terminal's text size (TerminalView), not the page's zoom. */
+  touch-action: pan-x pan-y;
+  padding: 10px 4px 6px 14px;
+}
+.term-host .xterm {
+  height: 100%;
+}
+.term-host .xterm-viewport {
+  background: transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-rail-2) transparent;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--color-fog);
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.icon-btn:hover {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+.icon-btn {
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    transform 120ms var(--ease-out-strong);
+}
+.icon-btn:active {
+  transform: scale(0.94);
+}
+
+.icon-btn[data-on='true'] {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+
+/* ── Files and links (beside a line's terminal) ───────────────────────────── */
+.files-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 320px;
+  min-height: 0;
+  background: var(--color-panel);
+  border-left: 1px solid var(--color-rail);
+}
+/* In a narrow pane it sits over the terminal instead of squeezing it. */
+@container (max-width: 640px) {
+  .files-panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 15;
+    width: min(320px, 100%);
+  }
+}
+.files-panel.files-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  width: 100%;
+  border-left: 0;
+}
+.files-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-radius: 9px;
+  transition: background 120ms ease;
+}
+.files-row:hover,
+.files-row:focus-within {
+  background: var(--color-raise);
+}
+.files-row > button:focus-visible,
+.files-thumb:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--color-flame) 70%, transparent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.files-actions {
+  display: flex;
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.files-row:hover .files-actions,
+.files-row:focus-within .files-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .files-actions {
+    opacity: 1;
+  }
+}
+.files-thumb {
+  display: block;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 10px;
+  transition: background 120ms ease;
+}
+.files-thumb:hover {
+  background: var(--color-raise);
+}
+
+/* ── Buttons & fields ────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-chalk);
+  background: var(--color-raise-2);
+  box-shadow: inset 0 0 0 1px var(--color-rail-2);
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease;
+}
+/* Not on primary buttons (they keep their flame), and only where hover is real: on a phone a tap
+   leaves :hover stuck on, which used to grey out the button just pressed. */
+@media (hover: hover) {
+  .btn:not(.btn-primary):hover {
+    background: color-mix(in oklab, var(--color-raise-2) 70%, var(--color-rail-2));
+  }
+}
+.btn {
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease,
+    transform 140ms var(--ease-out-strong);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.btn-primary {
+  color: var(--color-on-flame);
+  background: var(--flame);
+  background-size: 100% 180%;
+  background-position: 0 0;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    0 0 0 1px color-mix(in oklab, var(--color-orange-700) 70%, black);
+  transition:
+    background-position 260ms var(--ease-out-strong),
+    transform 140ms var(--ease-out-strong);
+}
+/* Hover lets the flame climb a little: more orange, less black. */
+@media (hover: hover) {
+  .btn-primary:hover {
+    background-position: 0 -40%;
+  }
+}
+.btn-ghost {
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-fog);
+}
+.btn-ghost:hover {
+  background: var(--color-raise);
+  color: var(--color-chalk);
+}
+.btn-danger {
+  color: var(--color-danger);
+}
+
+.field {
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--color-screen);
+  color: var(--color-chalk);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  font-size: 13px;
+  outline: none;
+  transition: box-shadow 120ms ease;
+}
+.field:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--color-flame),
+    0 0 0 3px color-mix(in oklab, var(--color-flame) 16%, transparent);
+}
+.field.mono {
+  font-family: var(--font-term);
+  font-size: 12.5px;
+}
+textarea.field {
+  height: auto;
+  padding: 9px 11px;
+  resize: vertical;
+}
+
+/* ── Command palette (cmdk) ──────────────────────────────────────────────── */
+[cmdk-root] {
+  width: 100%;
+}
+[cmdk-input] {
+  width: 100%;
+  height: 52px;
+  padding: 0 18px;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--color-chalk);
+  font-size: 15px;
+  border-bottom: 1px solid var(--color-rail);
+}
+[cmdk-input]::placeholder {
+  color: var(--color-smoke);
+}
+[cmdk-list] {
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  padding: 6px;
+  scroll-padding: 8px;
+}
+[cmdk-group-heading] {
+  padding: 10px 10px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-smoke);
+}
+[cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--color-chalk);
+  cursor: default;
+}
+[cmdk-item][data-selected='true'] {
+  background: var(--color-raise-2);
+}
+[cmdk-item] svg {
+  color: var(--color-fog);
+}
+[cmdk-empty] {
+  padding: 28px;
+  text-align: center;
+  color: var(--color-fog);
+}
+
+/* ── Branch & worktree picker ── */
+[cmdk-input].branch-input {
+  height: 44px;
+  padding: 0;
+  border: 0;
+  font-size: 13.5px;
+}
+[cmdk-item].branch-row {
+  height: 34px;
+  gap: 10px;
+  font-size: 13px;
+}
+[cmdk-item].branch-row[data-disabled='true'] {
+  cursor: default;
+}
+[cmdk-item].branch-row svg {
+  color: inherit;
+  flex: none;
+}
+/* The row's second action (own worktree / new line there) shows on hover or selection. */
+.branch-act {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -4px;
+  border-radius: 6px;
+  color: var(--color-smoke);
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease,
+    color 120ms ease;
+}
+.branch-row:hover .branch-act,
+.branch-row[data-selected='true'] .branch-act,
+.branch-act:focus-visible {
+  opacity: 1;
+}
+.branch-act:hover {
+  background: var(--color-rail-2);
+  color: var(--color-chalk);
+}
+@media (hover: none) {
+  .branch-act {
+    opacity: 1;
+  }
+}
+.git-chip[data-open='true'] {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+
+/* ── Launcher cards ──────────────────────────────────────────────────────── */
+.jack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px;
+  border-radius: 14px;
+  text-align: left;
+  background: linear-gradient(180deg, var(--color-raise) 0%, color-mix(in oklab, var(--color-raise) 60%, var(--color-panel)) 100%);
+  box-shadow:
+    inset 0 0 0 1px var(--color-rail),
+    inset 0 1px 0 rgb(255 255 255 / 0.03);
+  transition:
+    box-shadow 200ms ease,
+    transform 200ms var(--ease-out-quint);
+}
+.jack .lamp {
+  --i: 0.18;
+}
+.jack:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lamp) 45%, var(--color-rail));
+  outline: 2px solid color-mix(in oklab, var(--lamp) 70%, transparent);
+  outline-offset: 2px;
+}
+.jack:active {
+  transform: translateY(0);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .jack:hover {
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lamp) 45%, var(--color-rail));
+  }
+}
+
+/* ── Start in chips ──────────────────────────────────────────────────────── */
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 220px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  color: var(--color-fog);
+  background: color-mix(in oklab, var(--color-raise) 70%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  transition:
+    color 150ms ease,
+    background 150ms ease,
+    box-shadow 200ms ease;
+}
+.chip:hover {
+  color: var(--color-chalk);
+  box-shadow: inset 0 0 0 1px var(--color-rail-2);
+}
+.chip:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--color-flame) 70%, transparent);
+  outline-offset: 2px;
+}
+.chip[aria-checked='true'] {
+  color: var(--color-chalk);
+  background: var(--color-raise-2);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-flame) 50%, var(--color-rail-2));
+}
+/* A patched chip shows a lit jack. */
+.chip[aria-checked='true']::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-flame);
+}
+.chip svg {
+  flex: none;
+  opacity: 0.8;
+}
+.chip-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  color: var(--color-smoke);
+  transition: color 150ms ease;
+}
+.chip-link:hover {
+  color: var(--color-fog);
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Mobile keybar ───────────────────────────────────────────────────────── */
+.keybar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-rail);
+}
+.keybar button {
+  flex: none;
+  min-width: 44px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--color-raise-2);
+  box-shadow:
+    inset 0 -1.5px 0 var(--color-rail-2),
+    inset 0 0 0 1px var(--color-rail-2);
+  font-family: var(--font-sans);
+  font-stretch: 87.5%;
+  font-size: 12px;
+  color: var(--color-chalk);
+}
+.keybar button[data-on='true'] {
+  background: var(--color-flame);
+  color: var(--color-on-flame);
+}
+
+/* ── Call signs, git, pane bars ──────────────────────────────────────────── */
+.call-sign {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--font-term);
+  font-size: 11.5px;
+  color: color-mix(in oklab, var(--lamp, var(--color-flame)) 70%, var(--color-chalk));
+  background: color-mix(in oklab, var(--lamp, var(--color-flame)) 9%, transparent);
+  transition: background 120ms ease;
+}
+.call-sign:hover {
+  background: color-mix(in oklab, var(--lamp, var(--color-flame)) 18%, transparent);
+}
+
+.git-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin-right: 2px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-family: var(--font-term);
+  font-size: 11.5px;
+  color: var(--color-fog);
+  transition: background 120ms ease, color 120ms ease;
+}
+.git-chip:hover {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+.git-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--color-on-flame);
+  background: var(--color-flame);
+}
+.git-m { color: var(--color-flame); }
+.git-a, .git-new { color: var(--color-success); }
+.git-d { color: var(--color-danger); }
+.git-r, .git-c { color: var(--color-sky-500); }
+.git-u { color: var(--color-violet-500); }
+
+.pane-bar {
+  flex: none;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+  background: color-mix(in oklab, var(--color-raise) 60%, var(--color-screen));
+}
+.pane-bar-flame {
+  background: color-mix(in oklab, var(--color-flame) 9%, var(--color-screen));
+  border-bottom-color: color-mix(in oklab, var(--color-flame) 28%, var(--color-rail));
+}
+
+/* ── Profiles ────────────────────────────────────────────────────────────── */
+.person-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border-radius: 14px;
+  outline: none;
+  transition: transform 160ms var(--ease-out-strong);
+}
+.person-tile:active {
+  transform: scale(0.96);
+}
+.person-face {
+  transition: box-shadow 200ms ease;
+}
+.person-tile:focus-visible .person-face {
+  box-shadow: 0 0 0 2px var(--color-panel), 0 0 0 4px var(--color-flame);
+}
+@media (hover: hover) and (pointer: fine) {
+  .person-tile:hover .person-face {
+    box-shadow: 0 0 0 2px var(--color-panel), 0 0 0 4px color-mix(in oklab, currentColor 55%, transparent);
+  }
+  .person-tile:hover > span:last-child {
+    color: var(--color-chalk);
+  }
+}
+.pin-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--color-rail-2);
+  transition: background 120ms ease, box-shadow 120ms ease, transform 160ms var(--ease-out-strong);
+}
+.pin-dot[data-on='true'] {
+  background: var(--color-chalk);
+  box-shadow: none;
+  transform: scale(1.08);
+}
+.pin-key {
+  height: 54px;
+  border-radius: 14px;
+  font-size: 20px;
+  color: var(--color-chalk);
+  background: var(--color-raise);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  transition: background 120ms ease, transform 120ms var(--ease-out-strong);
+}
+.pin-key:active {
+  background: var(--color-raise-2);
+  transform: scale(0.96);
+}
+.pin-key:disabled {
+  opacity: 0.45;
+}
+@media (pointer: fine) {
+  .pin-key {
+    height: 44px;
+    font-size: 16px;
+  }
+}
+
+/* ── History ─────────────────────────────────────────────────────────────── */
+.history-tab {
+  position: relative;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--color-smoke);
+  transition: color 150ms ease;
+}
+.history-tab:hover {
+  color: var(--color-fog);
+}
+.history-tab[aria-selected='true'] {
+  color: var(--color-chalk);
+}
+.history-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-flame);
+}
+.chat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-row[data-active='true'] {
+  background: var(--color-raise-2);
+}
+.history-hit {
+  display: block;
+  width: 100%;
+  padding: 5px 12px;
+  border-radius: 8px;
+  text-align: left;
+  font-family: var(--font-term);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-fog);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-hit[data-active='true'] {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+mark {
+  color: var(--color-chalk);
+  background: color-mix(in oklab, var(--color-flame) 32%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 999px;
+  border: 1.5px solid var(--color-rail-2);
+  border-top-color: var(--color-flame);
+  animation: spin 600ms linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Screenshots ─────────────────────────────────────────────────────────── */
+.shot-nav {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  color: var(--color-chalk);
+  background: color-mix(in oklab, var(--color-panel) 80%, transparent);
+  box-shadow: 0 0 0 1px var(--color-rail-2);
+  backdrop-filter: blur(6px);
+  transition: transform 120ms var(--ease-out-strong);
+}
+.shot-nav:active {
+  transform: scale(0.94);
+}
+.shot-thumb {
+  flex: none;
+  width: 92px;
+  height: 58px;
+  border-radius: 8px;
+  overflow: hidden;
+  opacity: 0.55;
+  box-shadow: 0 0 0 1px var(--color-rail-2);
+  transition: opacity 150ms ease, box-shadow 150ms ease;
+}
+.shot-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shot-thumb[data-on='true'] {
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px var(--color-flame);
+}
+
+/* ── Voice and remote screen ─────────────────────────────────────────────── */
+.mic-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-flame);
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-flame) 50%, transparent);
+  animation: mic 1.4s var(--ease-out-strong) infinite;
+}
+@keyframes mic {
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+/* Glass controls floating over the remote screen (iOS-style). The picture behind is anything, so the
+   glass stays dark enough for white icons to keep 4.5:1 even over a white window. */
+.glass {
+  scrollbar-width: none;
+  color: rgb(255 255 255 / 0.96);
+  background: rgb(22 22 22 / 0.62);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1),
+    0 8px 28px rgb(0 0 0 / 0.35);
+}
+.glass-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: inherit;
+  transition:
+    background 120ms ease,
+    transform 120ms var(--ease-out-strong);
+}
+.glass-btn:active {
+  transform: scale(0.92);
+  background: rgb(255 255 255 / 0.16);
+}
+@media (max-width: 400px) {
+  .glass-btn.is-stop {
+    padding: 0 14px;
+  }
+}
+@media (max-width: 380px) {
+  .glass-btn {
+    width: 40px;
+  }
+  .glass-btn.is-stop {
+    min-width: 40px;
+    padding: 0 12px;
+  }
+}
+.glass-btn:focus-visible {
+  outline: 2px solid var(--color-flame);
+  outline-offset: -2px;
+}
+.glass-btn[data-on='true'] {
+  color: var(--color-on-flame);
+  background: var(--color-flame);
+}
+.glass-btn.is-stop {
+  width: auto;
+  min-width: 44px;
+  padding: 0 14px 0 12px;
+  gap: 6px;
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: rgb(220 38 38 / 0.85);
+}
+
+/* The remote computer's pointer, drawn on the phone so it follows the finger every frame (iPad-style).
+   Its centre is the hotspot. It moves every frame, so it gets its own layer up front. */
+.remote-pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 999px;
+  pointer-events: none;
+  /* Two-tone edge: the dark ring shows on light windows, the light halo on dark ones. */
+  background: rgb(255 255 255 / 0.4);
+  box-shadow:
+    0 0 0 1.5px rgb(0 0 0 / 0.72),
+    0 0 0 3px rgb(255 255 255 / 0.6),
+    0 1px 8px rgb(0 0 0 / 0.35);
+  will-change: transform;
+  transition: scale 120ms var(--ease-out-strong);
+}
+.remote-pointer[data-down='true'] {
+  scale: 0.78;
+  background: rgb(255 255 255 / 0.85);
+}
+
+.screen-btn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 40px;
+  border-radius: 11px;
+  color: var(--color-fog);
+  background: var(--color-raise);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out-strong);
+}
+.screen-btn:active {
+  transform: scale(0.95);
+}
+.screen-btn[data-on='true'] {
+  color: var(--color-on-flame);
+  background: var(--color-flame);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Interface: animations off ───────────────────────────────────────────── */
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+.chip:disabled {
+  opacity: 0.55;
+}
+
+/* ── Update banner ───────────────────────────────────────────────────────── */
+.update-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--color-chalk);
+  background: var(--color-panel);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--color-flame) 40%, var(--color-rail-2)),
+    var(--sb-shadow-lg);
+}
+
+/* ── Usage meter ─────────────────────────────────────────────────────────── */
+.usage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin-right: 2px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-family: var(--font-term);
+  font-size: 11.5px;
+  color: var(--color-fog);
+  transition: background 120ms ease, color 120ms ease;
+}
+.usage-chip:hover {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+.usage-chip[data-hot='true'] {
+  color: var(--color-flame);
+}
+.usage-track {
+  position: relative;
+  width: 26px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-rail-2);
+}
+.usage-track > span,
+.usage-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--color-fog);
+}
+.usage-chip[data-hot='true'] .usage-track > span,
+.usage-bar[data-hot='true'] > span {
+  background: var(--color-flame);
+}
+.usage-bar {
+  position: relative;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-rail-2);
+}

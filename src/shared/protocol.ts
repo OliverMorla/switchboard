@@ -1,0 +1,800 @@
+import type { Openable } from './openables'
+// Wire protocol between the hub (a background process) and every client
+// (the desktop window, a phone browser, another machine's app).
+// JSON over one WebSocket per client; remote-screen frames travel as binary.
+
+/** An agent id from agents.yaml (`claude`, `codex`…), or `shell`, `wsl`, `custom`. */
+export type AgentKind = string
+
+/** One entry of agents.yaml: everything Switchboard needs to know about an agent CLI. */
+export interface AgentDef {
+  id: string
+  name: string
+  command: string
+  args?: string[]
+  /** Arguments that resume the last conversation in the current folder. */
+  resume?: string[]
+  /** Variable that points the CLI at its config folder (per-person sign-ins). */
+  configEnv?: string
+  /**
+   * More variables that give each profile (other than the computer owner) its own folders for this
+   * agent: name → folder under `~/.switchboard/people/<id>/<agent>/`. For CLIs without one config variable.
+   */
+  personal?: Record<string, string>
+  /** Environment that turns off this CLI's telemetry and crash reports for one launch (Settings → Privacy). */
+  quiet?: Record<string, string>
+  /** Arguments that do the same, for CLIs without a variable for it (Codex: `-c analytics.enabled=false`). */
+  quietArgs?: string[]
+  /** Text the CLI prints when its plan's usage limit is reached (case-insensitive regex). */
+  limits?: string[]
+  /** Agents to offer when this one runs out of quota, best first. */
+  fallback?: string[]
+  color: string
+  /** A TUI agent: Shift+Enter sends a newline, and it can take handoffs. */
+  agent: boolean
+  /** How this CLI is handed Switchboard's MCP server at launch (see src/main/hub/mcp.ts). */
+  mcp?: 'claude' | 'codex' | 'opencode' | 'gemini'
+  /** Text the CLI prints when it is close to its usage limit (case-insensitive regex). */
+  warn?: string[]
+  /** How to sign in, as arguments to `command` (e.g. ["login"]); empty = sign in on first run. */
+  login?: string[]
+  /** Text that means it declined the task (case-insensitive regex); built-in phrases when unset. */
+  declines?: string[]
+  /** Agents to offer when it declines, best first (default: opencode, for open-weight and local models). */
+  declineTo?: string[]
+  /** Arguments that open one past conversation; `{id}` is replaced by its session id. */
+  resumeId?: string[]
+  /** Arguments that exit 0 when signed in (`claude auth status`). */
+  status?: string[]
+  /** Where to get it, for the Setup page. */
+  install?: { win?: string; mac?: string; linux?: string; url?: string }
+  /** Arguments that start a new conversation with an id Switchboard picks (`{id}`, a UUID). */
+  sessionId?: string[]
+  /** Arguments that open a copy of conversation `{id}` (with `sessionId`, the copy gets its id too). */
+  fork?: string[]
+  /** Arguments that pick the model; `{model}` is replaced. */
+  model?: string[]
+  /** Arguments that set the reasoning effort; `{effort}` is replaced. */
+  effort?: string[]
+  /** What it's good at, shown on the Setup page and used to rank fallbacks. */
+  strengths?: string[]
+}
+
+/** An MCP server shared with agent lines (image or video generation, browser control…). */
+export interface SharedTool {
+  id: string
+  name: string
+  command: string
+  args: string[]
+  env?: Record<string, string>
+  /** Where the server runs. WSL servers reach Windows lines through wsl.exe. */
+  where: 'local' | 'wsl'
+  /** Agent ids that get it at launch. */
+  agents: string[]
+  enabled: boolean
+}
+
+/** Hub-wide switches the admin sets. */
+export interface HubOptionsInfo {
+  /** Give agent lines Switchboard's MCP server, so they can message and hand off natively. */
+  mcp: boolean
+  /** Hand over to the next agent on its own when a line hits its usage limit. */
+  autoContinue: boolean
+  /** Also offer (or, with autoContinue, do) the handover when an agent warns it's close to its limit. */
+  handoffOnWarn: boolean
+  /** Catch `@name …` typed at the start of a line's prompt and route it to that agent. */
+  catchMentions: boolean
+  /** Most lines that may run at once (0 = no limit); keeps a small PC responsive. */
+  maxLive: number
+  /** Agents may take screenshots and use the mouse and keyboard (switchboard_desktop_* tools). */
+  desktopControl: boolean
+  /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
+  handoffAt: number
+  /** Ask you, on any device, before a Claude Code line runs a risky command. */
+  approvals: { enabled: boolean; rules: Record<ApprovalRule, boolean>; minutes: number }
+  /** Most that paid API use may cost per day, in US dollars (0 = no cap). */
+  dailyBudget: number
+  /** Today's paid API spend so far, in US dollars, and what it covers. */
+  spentToday: number
+  research: { servers: ResearchServerInfo[]; keys: Record<ResearchKey, boolean> }
+  /** New lines start with each agent's telemetry and crash reporting off (agents.yaml `quiet`). */
+  quiet: boolean
+  telegram: {
+    linked: boolean
+    /** Chat name, once linked. */
+    chat?: string
+    events: NotifyEvents
+    /** Let replies in Telegram be typed into the line they answer. Off by default. */
+    replies: boolean
+  }
+}
+
+export type ResearchKey = 'exa' | 'tavily' | 'jina'
+
+/** A device that gets notifications while Switchboard is closed. */
+export interface PushDevice {
+  id: string
+  device: string
+  at: number
+  endpoint: string
+}
+
+/** One sign-in's chats on this computer (Settings → Privacy). */
+export interface StorageRow {
+  key: string
+  agent: 'claude' | 'codex'
+  label: string
+  count: number
+  bytes: number
+  /** Unix ms of the oldest chat. */
+  oldest?: number
+  /** Caches its CLI documents as safe to delete. */
+  caches: number
+  /** Switchboard knows how to delete these chats safely. */
+  canDelete: boolean
+}
+
+/** One MCP server Research lines can get (Settings → Research). */
+export interface ResearchServerInfo {
+  id: string
+  name: string
+  what: string
+  docs?: string
+  /** The free key it uses, if any. */
+  key?: ResearchKey
+  /** Only works with that key. */
+  needs?: boolean
+  enabled: boolean
+  /** On and has what it needs: Research lines get it. */
+  ready: boolean
+}
+
+/** Checks Switchboard makes before an agent runs a risky command (Claude Code lines). */
+export type ApprovalRule = 'push' | 'destroy' | 'publish' | 'database'
+
+/** A risky step waiting for your yes or no. */
+export interface ApprovalInfo {
+  id: string
+  sessionId: string
+  line: string
+  project?: string
+  rule: ApprovalRule
+  /** What the agent wants to run. */
+  command: string
+  at: number
+  /** When it's denied by itself. */
+  until: number
+}
+
+/** One usage window of one sign-in, as the agent CLI reports it. */
+export interface UsageWindow {
+  usedPct: number
+  /** Unix ms. */
+  resetsAt?: number
+}
+
+/** What one sign-in (an agent on one side, or an extra account) has used. */
+export interface UsageInfo {
+  key: string
+  agent: string
+  label: string
+  fiveHour?: UsageWindow
+  week?: UsageWindow
+  at: number
+}
+
+export interface NotifyEvents {
+  /** A line is waiting for you (approval, a question). */
+  attention: boolean
+  /** A line finished a long piece of work. */
+  done: boolean
+  /** A line hit its usage limit, or handed over. */
+  limit: boolean
+  /** Someone started viewing the screen, or a new device paired. */
+  security: boolean
+}
+
+/** One agent CLI on the Setup page. */
+export interface SetupAgent {
+  id: string
+  name: string
+  color: string
+  /** Version found on this machine, null when missing. */
+  local: string | null
+  /** Version found in WSL (Windows hubs), null when missing, undefined when there's no WSL. */
+  wsl?: string | null
+  install?: { win?: string; mac?: string; linux?: string; url?: string }
+  login?: string[]
+  strengths?: string[]
+  /** Signed in, by where it's installed; null when it couldn't tell, undefined when it can't be checked. */
+  signedIn?: { local?: boolean | null; wsl?: boolean | null }
+  /** Extra accounts set up as their own lines (`claude-2`…). */
+  accounts: { profileId: string; name: string; signedIn?: boolean | null }[]
+  configEnv?: string
+  mcp: boolean
+}
+
+export interface SetupState {
+  platform: string
+  wslAvailable: boolean
+  basics: { id: 'node' | 'git' | 'tailscale'; name: string; local: string | null; wsl?: string | null; install?: string; url: string }[]
+  agents: SetupAgent[]
+  local: { lmstudio: { installed: boolean; running: boolean; models: string[]; url: string }; ollama: { installed: boolean; running: boolean; models: string[] } }
+  tools: SharedTool[]
+  /** MCP servers found in your Claude Code config, ready to share. Env values are left out. */
+  suggestions: SharedTool[]
+}
+
+export interface SharedPort {
+  /** Port on this computer. */
+  port: number
+  /** https://pc.tailnet.ts.net:port */
+  url: string
+}
+
+/** A saved way to open a line (shown as "Lines" in Settings). */
+export interface Profile {
+  id: string
+  name: string
+  kind: AgentKind
+  command: string
+  args: string[]
+  cwd?: string
+  env?: Record<string, string>
+  color: string
+  enabled: boolean
+  /** Shift+Enter sends ESC+CR (newline in agent TUIs) instead of a plain Enter. */
+  agentKeys?: boolean
+  /** A second (third…) account of the same agent, with its own config folder: "work". */
+  account?: string
+  /** An OpenCode line that runs on a model served elsewhere (LM Studio on another machine). */
+  remote?: RemoteModel
+}
+
+/** Another computer on your tailnet, and whether Switchboard runs there. */
+export interface MachineInfo {
+  name: string
+  os: string
+  online: boolean
+  dnsName?: string
+  /** Its Switchboard, when one answered on the tailnet. */
+  switchboard?: { url: string; version?: string; live?: number }
+}
+
+/** What "Send my setup to…" would send from this machine. */
+export interface SetupSummary {
+  skills: number
+  plugins: string[]
+  mcp: { name: string; agent: 'claude' | 'codex'; keyLeftOut?: boolean }[]
+  /** What can't go, and why (e.g. a server that runs a file only this computer has). */
+  skipped: { name: string; why: string }[]
+}
+
+/** What the other machine did with it. */
+export interface SetupReport {
+  skills: { added: number; updated: number; kept: number }
+  plugins: { installed: string[]; had: string[]; failed: { id: string; error: string }[] }
+  mcp: { added: string[]; had: string[]; skipped: { name: string; why: string }[] }
+  /** Servers added without a key: sign in there once (/mcp in Claude Code). */
+  signIn: string[]
+  /** Where replaced skills were kept. */
+  backup?: string
+}
+
+/** A model behind an OpenAI-compatible server, e.g. LM Studio on the Mac Studio over Tailscale. */
+export interface RemoteModel {
+  /** Base URL ending in /v1. */
+  url: string
+  /** Model id on that server. */
+  model: string
+  /** Context window to tell the agent about (tokens). */
+  context?: number
+  /** Where it runs, shown in the app: "Mac Studio". */
+  label?: string
+}
+
+/** Where a project lives: on this machine's own filesystem, or inside WSL (Windows hubs). */
+export type ProjectWhere = 'local' | 'wsl'
+
+export interface ProjectRoot {
+  where: ProjectWhere
+  /** Folder whose children are projects. `~` is that filesystem's home. */
+  path: string
+}
+
+export interface Project {
+  /** `where:path`, stable across scans. */
+  id: string
+  name: string
+  /** Absolute path in its own filesystem (POSIX for WSL). */
+  path: string
+  /** Short form for display, e.g. `~/projects/quip`. */
+  display: string
+  where: ProjectWhere
+  /** WSL distro name, for WSL projects. */
+  distro?: string
+  branch?: string
+  /** Framework or language, e.g. "Next.js", "Rust". */
+  stack?: string
+  /** Last git or folder activity (ms). */
+  changedAt: number
+  /** Last time a line was opened in it from Switchboard (ms). */
+  openedAt?: number
+}
+
+export interface ProjectsState {
+  roots: ProjectRoot[]
+  list: Project[]
+  scanning: boolean
+  scannedAt: number
+  /** Roots that could not be read. */
+  missing: ProjectRoot[]
+  /** Code editors installed on the hub machine, most popular first. */
+  editors: EditorInfo[]
+}
+
+export interface EditorInfo {
+  id: string
+  name: string
+}
+
+export type SessionState = 'starting' | 'working' | 'idle' | 'waiting' | 'exited'
+
+export interface GitWorktree {
+  path: string
+  branch?: string
+  /** Short commit, for a detached HEAD. */
+  head?: string
+  detached?: boolean
+  locked?: boolean
+  prunable?: boolean
+  /** The repository's first (original) folder. */
+  main: boolean
+  /** The worktree this line is in. */
+  here: boolean
+  /** Call signs of your live lines working in it. */
+  lines: string[]
+  /** What's uncommitted there; missing when git couldn't read it in time. */
+  status?: GitStatusInfo
+}
+
+export interface GitBranch {
+  name: string
+  /** Last commit (ms). */
+  at: number
+  /** `origin/name` for a branch that only exists on a remote. */
+  remote?: string
+  /** Path of the worktree it's checked out in, if any. */
+  worktree?: string
+}
+
+export interface GitRefs {
+  branch?: string
+  worktrees: GitWorktree[]
+  branches: GitBranch[]
+  /** Uncommitted changes in this line's worktree. */
+  dirty: number
+  /** Other live agent lines in this same folder. */
+  sharing: string[]
+}
+
+/** One entry in the activity timeline (and the audit log behind it). */
+export interface ActivityEntry {
+  at: number
+  /** e.g. `line.start`, `handoff`, `message`, `git.switch`, `stop.all`. */
+  kind: string
+  text: string
+  sessionId?: string
+  /** Device or Tailscale identity that did it, when not this computer. */
+  by?: string
+}
+
+export type ChatAgent = 'claude' | 'codex' | 'opencode'
+
+/** A past Claude Code or Codex conversation, read from the agent's own files. */
+export interface ChatInfo {
+  /** The agent's session id (what `claude --resume` / `codex resume` take). */
+  id: string
+  agent: ChatAgent
+  /** The agent's own title for it, else the first thing you asked. */
+  title: string
+  /** First prompt. */
+  prompt?: string
+  /** Last prompt, when it differs. */
+  last?: string
+  /** Folder it ran in, in its own filesystem. */
+  cwd: string
+  where: 'local' | 'wsl'
+  branch?: string
+  /** Last activity (ms). */
+  at: number
+  /** When it started (ms), when known. */
+  started?: number
+  /** Transcript size in bytes. */
+  size: number
+  /** The extra account (line profile id) it belongs to; none for the default sign-in. */
+  account?: string
+  /** Started by a script or tool (`codex exec`, the SDK), not typed by a person. */
+  auto?: boolean
+  /** Prompts seen near the start (a rough size). */
+  messages?: number
+  /** Where a search matched inside the conversation. */
+  snippet?: string
+}
+
+/** `git status` for a folder: counts per group, and the first files. */
+export interface GitStatusInfo {
+  branch?: string
+  /** The first files (up to a cap); `count` is the real total. */
+  changes: GitChange[]
+  count: number
+  /** Added to the index (`git add`), ready to commit. */
+  staged: number
+  /** Edited but not staged. */
+  unstaged: number
+  /** New files git isn't tracking yet. */
+  untracked: number
+  /** Merge conflicts to resolve. */
+  conflicts: number
+  upstream?: string
+  /** Commits not pushed / not pulled yet. */
+  ahead?: number
+  behind?: number
+  /** The upstream branch was deleted. */
+  gone?: boolean
+}
+
+export interface GitChange {
+  /** Two-letter porcelain status, e.g. ` M`, `??`, `A `. */
+  s: string
+  path: string
+}
+
+export interface Shot {
+  id: string
+  at: number
+  caption?: string
+  /** `screen` when the hub captured the screen, else the file the agent attached. */
+  source: string
+}
+
+export interface SessionInfo {
+  id: string
+  /** Call sign, unique in its project: `claude`, `codex-2`, `atlas`. */
+  name: string
+  profileId: string
+  kind: AgentKind
+  color: string
+  title: string
+  cwd: string
+  state: SessionState
+  exitCode: number | null
+  createdAt: number
+  lastActiveAt: number
+  agentKeys: boolean
+  /** Message from the agent when it asked for attention (bell / OSC 9 / OSC 777). */
+  note?: string
+  /** Set when the line was opened in a scanned project. */
+  project?: { id: string; name: string; where: ProjectWhere; display: string }
+  /** The agent's id for the conversation in this line, when Switchboard knows it. */
+  chatId?: string
+  /** On a Windows hub: whether the line runs inside WSL or on Windows itself. */
+  side?: 'local' | 'wsl'
+  /** What the agent is doing right now, e.g. "Running npm test". */
+  step?: string
+  git?: GitStatusInfo
+  /** Set after `/continue`: who took the work over. */
+  handedTo?: { id: string; name: string; at: number }
+  /** Set when the agent printed its usage-limit message (or, with `warn`, that it's close). */
+  limit?: { text: string; at: number; warn?: boolean; next?: { profileId: string; name: string } }
+  /** The fuller usage window of this line's sign-in (Claude Code and Codex report it). */
+  usage?: { pct: number; window: '5h' | 'week'; resetsAt?: number }
+  /** Paid API cost of this line today, in US dollars (Claude Code on an API key). */
+  spent?: number
+  /** The agent declined the last request: offer another agent (never switches by itself). */
+  declined?: { text: string; at: number; next?: { profileId: string; name: string } }
+  /** Local web servers this line printed (`http://localhost:5173`), for sharing on the tailnet. */
+  ports?: number[]
+  /** Sign-in links the CLI printed, to open or scan on a phone. */
+  links?: string[]
+  /** The agent can pick its last conversation back up (`claude --continue`…). */
+  resumable: boolean
+  /** Brought back after the hub restarted; the process isn't running. */
+  restored?: boolean
+  shots: Shot[]
+}
+
+/** A person using this computer (shown as "Profiles"). */
+export interface PersonInfo {
+  id: string
+  name: string
+  color: string
+  hasPin: boolean
+  admin: boolean
+  /** Opted in to a combined history search with others who opted in. */
+  shareHistory: boolean
+}
+
+export type RemoteMode = 'serve' | 'direct'
+
+export interface RemoteStatus {
+  enabled: boolean
+  mode: RemoteMode
+  busy?: boolean
+  url?: string
+  /** Pairing link with the token. Only ever sent to the admin on the hub machine. */
+  pairUrl?: string
+  qrSvg?: string
+  error?: string
+  /** A Tailscale page the user must visit (e.g. to enable HTTPS certificates). */
+  actionUrl?: string
+  tailnet?: { dnsName: string; ip?: string; peers: { name: string; os: string; online: boolean; dnsName?: string }[] }
+}
+
+export interface HubInfo {
+  /** What the hub understands, for the `sb` command: 2 adds read and type. */
+  api?: number
+  hostname: string
+  platform: NodeJS.Platform | string
+  version: string
+  /** True when this client runs on the hub machine itself. */
+  local: boolean
+  remoteClients: number
+  /** Devices connected over the tailnet right now (admin, on the hub machine only). */
+  devices?: { device: string; who?: string; since: number }[]
+  remote: RemoteStatus
+  homeDir: string
+  /** Set when lines run through Windows ConPTY: terminals showing them pass it to xterm.js. */
+  windowsPty?: { backend: 'conpty'; buildNumber: number }
+  /** Web Push: the key phones subscribe with (VAPID). */
+  push?: { publicKey: string }
+  /** Devices on your Tailscale account can pair by typing a PIN. */
+  pairPin?: boolean
+  /** The desktop app is running on the hub machine (screen sharing, screenshots). */
+  desktop: boolean
+  /** Remote control of the screen works on this OS (view-only otherwise). */
+  screenControl: boolean
+  autoContinue: boolean
+  options: HubOptionsInfo
+  /** Local ports published on the tailnet. */
+  ports: SharedPort[]
+  /** Lines running on the hub, across every profile. */
+  live: number
+  /** Problems in agents.yaml, for the Agents settings. */
+  catalogErrors: string[]
+  /** Ticket for image URLs (`/shot/...?k=`), bound to the signed-in person. */
+  ticket?: string
+}
+
+export interface HistoryHit {
+  sessionId: string
+  personId: string
+  title: string
+  name: string
+  kind: AgentKind
+  project?: string
+  at: number
+  line: number
+  text: string
+  /** Character ranges of the match in `text`. */
+  marks: [number, number][]
+}
+
+export interface HistoryPage {
+  sessionId: string
+  title: string
+  from: number
+  lines: string[]
+  total: number
+}
+
+/** How a scaled screenshot maps back to the screen: physical = origin + point × scale. */
+export interface ShotMeta {
+  w: number
+  h: number
+  ox: number
+  oy: number
+  sx: number
+  sy: number
+}
+
+/** A monitor on the hub computer. */
+export interface ScreenDisplay {
+  id: string
+  label: string
+  width: number
+  height: number
+  primary: boolean
+}
+
+/** Input from a remote-screen viewer. Moves are relative, like a trackpad. */
+export type ScreenInput =
+  | { k: 'move'; dx: number; dy: number }
+  /** Put the pointer at a point on the shared monitor, as fractions of its width and height (0–1). */
+  | { k: 'to'; x: number; y: number }
+  | { k: 'button'; b: 'left' | 'right'; down: boolean }
+  | { k: 'click'; b: 'left' | 'right'; double?: boolean }
+  | { k: 'scroll'; dy: number; dx?: number }
+  | { k: 'text'; s: string }
+  | { k: 'key'; key: string; mods?: ('ctrl' | 'alt' | 'shift' | 'win')[] }
+
+export type ClientMsg =
+  /** `ticket` (from an earlier sign-in on this device) skips the PIN after a reconnect. */
+  | { t: 'signIn'; personId: string; pin?: string; ticket?: string }
+  | { t: 'signOut' }
+  /**
+   * `model` / `effort` are passed to agents that take them at start (agents.yaml `model`, `effort`);
+   * `worktree` (a branch, with `projectId`) opens it in that branch's worktree, made if needed.
+   * `general` opens it in General, a folder for questions that aren't about a project; `research` in Research,
+   * with the research MCP servers. `prompt` is typed in once the agent is ready.
+   */
+  | { t: 'create'; rid: number; profileId?: string; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; cols: number; rows: number; model?: string; effort?: string; worktree?: string }
+  /** Another line like this one: same agent, same folder; `fork` starts it with a copy of this line's conversation. */
+  | { t: 'duplicate'; rid: number; id: string; fork?: boolean }
+  | { t: 'attach'; id: string; cols: number; rows: number }
+  | { t: 'detach'; id: string }
+  | { t: 'input'; id: string; data: string }
+  | { t: 'resize'; id: string; cols: number; rows: number }
+  | { t: 'kill'; id: string }
+  | { t: 'restart'; id: string }
+  /** Start an ended line again, picking its conversation back up. */
+  | { t: 'resume'; id: string }
+  | { t: 'remove'; id: string }
+  | { t: 'rename'; id: string; title: string }
+  | { t: 'setName'; id: string; name: string }
+  | { t: 'focus'; id: string | null; visible: boolean }
+  /** Hand a line's work to another agent in the same project. */
+  | { t: 'continue'; id: string; to: string }
+  /** `@name message`: send text to another line in the project, starting it if needed. */
+  | { t: 'send'; rid: number; to: string; text: string; from?: string; projectId?: string; attach?: boolean; as?: string }
+  /** Plain text of a line's last `lines` lines (the `sb read` command). */
+  | { t: 'read'; rid: number; id: string; lines?: number }
+  /**
+   * Type into a line (`sb type`, `sb send` from outside Switchboard). `submit` presses Enter after it
+   * once the line is ready; `as` names an outside agent, so the line is told the text isn't from the user.
+   */
+  | { t: 'type'; rid: number; id: string; text: string; submit?: boolean; as?: string; task?: boolean }
+  | { t: 'dismissLimit'; id: string }
+  | { t: 'historySearch'; rid: number; q: string; everyone?: boolean }
+  /** Past conversations; with `projectId` or `sessionId`, only those in that project's (or line's) folder. */
+  | { t: 'chats'; rid: number; q?: string; deep?: boolean; projectId?: string; sessionId?: string }
+  | { t: 'remoteProbe'; rid: number; url: string }
+  | { t: 'machines'; rid: number; fresh?: boolean }
+  | { t: 'remoteAdd'; rid: number; url: string; model: string; name: string; context?: number; label?: string }
+  /** Open a past chat in a new line; with `into`, switch that line to it when it can (same agent, side and folder). */
+  | { t: 'chatResume'; rid: number; agent: string; where: string; id: string; into?: string }
+  | { t: 'switchSide'; rid: number; id: string }
+  | { t: 'runInChrome'; rid: number; id: string }
+  | { t: 'historyRead'; rid: number; sessionId: string; line: number }
+  | { t: 'removeShot'; id: string; shotId: string }
+  /** Links, files and folders in a line's output (the Files and links panel). */
+  | { t: 'openables'; rid: number; id: string }
+  /** One path or link the user clicked in a line's terminal: resolved and checked. */
+  | { t: 'openPath'; rid: number; id: string; text: string }
+  | { t: 'saveProfiles'; profiles: Profile[]; defaultProfileId: string }
+  | { t: 'rescan' }
+  | { t: 'setRemote'; enabled: boolean; mode?: RemoteMode }
+  | { t: 'resetPairing' }
+  | { t: 'scanProjects'; ifOlderThan?: number }
+  | { t: 'saveProjectRoots'; roots: ProjectRoot[] }
+  /** Open a project, or the folder a line runs in, in a code editor on the hub machine. */
+  | { t: 'openEditor'; projectId?: string; sessionId?: string; editorId?: string }
+  | { t: 'savePerson'; person: { id?: string; name: string; color: string; shareHistory?: boolean } }
+  | { t: 'removePerson'; personId: string }
+  | { t: 'setPin'; pin: string | null }
+  | { t: 'setPairPin'; pin: string | null }
+  | { t: 'pairRemote'; rid: number; url: string; pin: string }
+  /** Count what "Send my setup to…" would send. */
+  | { t: 'setupPreview'; rid: number; keys: boolean }
+  /** Send this machine's skills, plugins and MCP servers to another paired Switchboard. */
+  | { t: 'sendSetup'; rid: number; url: string; token: string; keys: boolean }
+  | { t: 'setAutoContinue'; on: boolean }
+  | { t: 'installSkills' }
+  | { t: 'shutdown' }
+  | { t: 'screen'; action: 'start' | 'stop'; device?: { id: string; name: string } }
+  | { t: 'gitRefs'; rid: number; id: string }
+  | { t: 'gitSwitch'; rid: number; id: string; branch: string; create?: boolean; remote?: string }
+  | { t: 'gitWorktree'; rid: number; id: string; path?: string; branch?: string; mode: 'move' | 'new' }
+  | { t: 'activity'; rid: number }
+  | { t: 'stopAll'; everyone?: boolean }
+  | { t: 'screenAck' }
+  | { t: 'screenInput'; e: ScreenInput }
+  /** Pick which monitor the remote screen shows. */
+  | { t: 'screenPick'; display: string }
+  | { t: 'setup'; rid: number }
+  /** Open a line that installs an agent (`install`) or signs in to it (`login`). */
+  | { t: 'setupRun'; rid: number; action: 'install' | 'login' | 'basic'; id: string; where?: 'local' | 'wsl'; profileId?: string; cols: number; rows: number }
+  /** Add another account for an agent: a new line with its own config folder. */
+  | { t: 'addAccount'; rid: number; agent: string; label?: string }
+  | { t: 'saveTools'; tools: SharedTool[] }
+  | { t: 'adoptTool'; id: string; agents: string[] }
+  | {
+      t: 'setOptions'
+      options: Partial<Omit<HubOptionsInfo, 'telegram' | 'research' | 'spentToday' | 'approvals'>> & {
+        telegram?: Partial<Pick<HubOptionsInfo['telegram'], 'events' | 'replies'>>
+        approvals?: Partial<Omit<HubOptionsInfo['approvals'], 'rules'>> & { rules?: Partial<Record<ApprovalRule, boolean>> }
+        /** Server id → on/off; a key of '' removes it. */
+        research?: { servers?: Record<string, boolean>; keys?: Partial<Record<ResearchKey, string>> }
+      }
+    }
+  /** Your answer to a risky step (from any of your devices). */
+  | { t: 'approve'; id: string; allow: boolean }
+  /** Notifications on this device while Switchboard is closed (Web Push). */
+  | { t: 'pushSubscribe'; rid: number; sub: { endpoint: string; keys: { p256dh: string; auth: string } }; device: string }
+  | { t: 'pushDevices'; rid: number }
+  | { t: 'pushRemove'; rid: number; id: string }
+  | { t: 'pushTest' }
+  /** How much your agents' chats and caches take on this computer. */
+  | { t: 'storage'; rid: number }
+  /** Delete one sign-in's chats older than `days` (0: all of them). */
+  | { t: 'purgeChats'; rid: number; key: string; days: number }
+  | { t: 'clearCaches'; rid: number }
+  | { t: 'telegramLink'; rid: number; token: string }
+  | { t: 'telegramUnlink' }
+  | { t: 'telegramTest'; rid: number }
+  | { t: 'localServer'; rid: number; action: 'start' | 'stop' }
+  | { t: 'sharePort'; rid: number; port: number; on: boolean }
+  // ── From the desktop app on the hub machine ──
+  | { t: 'desktopShot'; rid: number; data?: string; error?: string; meta?: ShotMeta }
+  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string }
+  /** Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one). */
+  | { t: 'screenCursor'; x: number; y: number }
+
+export type HubMsg =
+  | { t: 'welcome'; hub: HubInfo; people: PersonInfo[]; me: PersonInfo | null; agents: AgentDef[]; profiles: Profile[]; defaultProfileId: string; sessions: SessionInfo[] }
+  | { t: 'hub'; hub: HubInfo }
+  | { t: 'people'; people: PersonInfo[]; me: PersonInfo | null }
+  | { t: 'profiles'; profiles: Profile[]; defaultProfileId: string; agents: AgentDef[] }
+  | { t: 'sessions'; sessions: SessionInfo[] }
+  /** Your risky steps waiting for an answer (the whole list, each time it changes). */
+  | { t: 'approvals'; list: ApprovalInfo[] }
+  /** Usage of each of your sign-ins (the whole list, each time it changes). */
+  | { t: 'usage'; list: UsageInfo[] }
+  | { t: 'storage'; rid: number; rows: StorageRow[]; message?: string }
+  | { t: 'openables'; rid: number; items: Openable[] }
+  | { t: 'pushDevices'; rid: number; list: PushDevice[] }
+  | { t: 'session'; session: SessionInfo }
+  | { t: 'gone'; id: string }
+  /** Lamp levels, 0..1, for sessions whose level changed. */
+  | { t: 'pulse'; levels: Record<string, number> }
+  | { t: 'snapshot'; id: string; data: string; cols: number; rows: number }
+  /** Another device resized this line: draw at its size until you use it here again. */
+  | { t: 'size'; id: string; cols: number; rows: number }
+  | { t: 'out'; id: string; data: string }
+  | { t: 'created'; rid: number; id: string }
+  | { t: 'sent'; rid: number; id: string; name: string }
+  | { t: 'text'; rid: number; id: string; lines: string[]; state: SessionState }
+  | { t: 'gitRefs'; rid: number; refs: GitRefs }
+  | { t: 'gitDone'; rid: number; message: string; id?: string }
+  | { t: 'activity'; rid?: number; entries: ActivityEntry[] }
+  | { t: 'projects'; projects: ProjectsState }
+  | { t: 'attention'; id: string; title: string; note?: string }
+  | { t: 'shot'; id: string; name: string; shot: Shot }
+  | { t: 'history'; rid: number; hits: HistoryHit[]; more: boolean }
+  | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
+  | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
+  | { t: 'pairRemote'; rid: number; token?: string; error?: string }
+  | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
+  | { t: 'setupProgress'; rid: number; text: string }
+  | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string }
+  | { t: 'remoteModels'; rid: number; url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] }
+  | { t: 'historyPage'; rid: number; page: HistoryPage | null }
+  | { t: 'notice'; message: string }
+  | { t: 'error'; message: string; rid?: number }
+  /** The PIN was wrong, or too many tries. */
+  | { t: 'signInFailed'; message: string; wait?: number }
+  | { t: 'screen'; viewing: boolean; error?: string; control: boolean; displays?: ScreenDisplay[]; display?: string }
+  | { t: 'screenCursor'; x: number; y: number }
+  | { t: 'setup'; rid: number; setup: SetupState }
+  | { t: 'done'; rid: number; message?: string; id?: string }
+  // ── To the desktop app on the hub machine ──
+  | { t: 'desktopShot'; rid: number; maxWidth?: number }
+  /** Agent desktop control: move to a point in physical pixels, then do `e`. */
+  | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
+  | { t: 'screenStart'; device: { id: string; name: string } }
+  | { t: 'screenStop' }
+  | { t: 'screenPick'; display: string }
+  | { t: 'screenInput'; e: ScreenInput }
+  | { t: 'screenAck' }
+
+export const CLOSE_UNAUTHORIZED = 4401

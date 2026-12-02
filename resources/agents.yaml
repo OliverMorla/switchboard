@@ -1,0 +1,204 @@
+# Agent CLIs Switchboard knows about. Adding an agent is one entry here, no code changes.
+#
+# To add or change one without touching the app, create agents.yaml in Switchboard's data
+# folder (Settings → Agents → Open agents.yaml) with the same fields. Entries there replace
+# the ones below by id; new ids are added.
+#
+#   id         call sign base and stable key (lowercase)
+#   name       shown in the app
+#   command    executable on PATH
+#   args       arguments for a fresh start (optional)
+#   resume     arguments that pick the last conversation in this folder back up (optional)
+#   resumeId   arguments that open one past conversation; {id} is its session id (Settings → Chats)
+#   sessionId  arguments that start a new conversation under an id Switchboard picks ({id}, a UUID),
+#              so each line resumes its own chat even when two lines share a folder
+#   fork       arguments that open a copy of conversation {id} (Duplicate line → with this chat)
+#   model      arguments that pick a model; {model} is replaced (sb open --model, sb split)
+#   effort     arguments that set the reasoning effort; {effort} is replaced (sb open --effort)
+#   configEnv  variable pointing the CLI at its config folder; each profile and account gets its own
+#   quiet      environment that turns off its telemetry for one launch (Settings → Privacy)
+#   quietArgs  arguments that do the same, for CLIs without a variable for it
+#   personal   more variables for CLIs without one config folder: name → folder under each profile's own
+#              folder for that agent (only for profiles other than the computer owner's)
+#   limits     regexes (case-insensitive) matching the CLI's usage-limit message
+#   warn       regexes matching its "close to your limit" warning (offers a handover early)
+#   fallback   agents to offer when this one runs out of quota, best first
+#   mcp        how Switchboard's MCP server is handed to it at launch: claude | codex | opencode | gemini
+#   login      arguments that sign in (empty: it asks on first run)
+#   status     arguments that exit 0 when signed in (shown on the Setup page)
+#   declines   regexes for "I can't help with that" (built-in phrases when unset)
+#   declineTo  agents to offer when it declines (default: opencode, for open-weight and local models)
+#   install    one-line installers per OS (run in a visible line from Settings → Setup)
+#   strengths  what it's good at, shown on the Setup page
+#   color      lamp colour
+#   agent      false for plain shells (default true)
+#
+# Install commands checked against each vendor's docs on 2026-11-28.
+
+- id: claude
+  name: Claude Code
+  command: claude
+  resume: [--continue]
+  resumeId: [--resume, "{id}"]
+  sessionId: [--session-id, "{id}"]
+  fork: [--resume, "{id}", --fork-session]
+  model: [--model, "{model}"]
+  effort: [--effort, "{effort}"]
+  configEnv: CLAUDE_CONFIG_DIR
+  mcp: claude
+  # Usage metrics, error reports, /feedback (which uploads the chat) and the rating survey.
+  # code.claude.com/docs/en/env-vars. DISABLE_TELEMETRY also stops feature-flag fetching.
+  quiet: { DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_FEEDBACK_COMMAND: "1", CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1" }
+  login: [auth, login]
+  status: [auth, status]
+  limits:
+    - you['’]ve hit your (session|weekly|opus|sonnet|usage) limit
+    - usage limit reached
+    - "\\d+-hour limit reached"
+    - weekly limit reached
+    - limit reached\s*[·∙|]\s*resets
+  warn:
+    - you['’]ve used (8\d|9\d)% of your \w+ limit
+    - approaching (your )?(\w+ )?usage limit
+  fallback: [codex, opencode, antigravity, cursor]
+  strengths: [planning, long refactors, security review, tool use]
+  install:
+    win: irm https://claude.ai/install.ps1 | iex
+    mac: curl -fsSL https://claude.ai/install.sh | bash
+    linux: curl -fsSL https://claude.ai/install.sh | bash
+    url: https://code.claude.com/docs/en/setup
+  color: "#E8875D"
+
+- id: codex
+  name: Codex
+  command: codex
+  resume: [resume, --last]
+  resumeId: [resume, "{id}"]
+  fork: [fork, "{id}"]
+  model: [--model, "{model}"]
+  effort: [-c, "model_reasoning_effort={effort}"]
+  configEnv: CODEX_HOME
+  mcp: codex
+  # Statsig metrics and analytics events, and /feedback (developers.openai.com/codex/config-reference).
+  quietArgs: [-c, analytics.enabled=false, -c, feedback.enabled=false]
+  login: [login]
+  status: [login, status]
+  limits:
+    - you['’]ve hit your usage limit
+    - usage limit reached
+  warn:
+    - heads up, you have less than \d+% of your \w+ limit left
+  fallback: [claude, opencode, antigravity, cursor]
+  strengths: [code generation, tests, image generation]
+  install:
+    win: irm https://chatgpt.com/codex/install.ps1 | iex
+    mac: curl -fsSL https://chatgpt.com/codex/install.sh | sh
+    linux: curl -fsSL https://chatgpt.com/codex/install.sh | sh
+    url: https://github.com/openai/codex
+  color: "#8EB1FF"
+
+- id: opencode
+  name: OpenCode
+  command: opencode
+  resume: [--continue]
+  resumeId: [--session, "{id}"]
+  fork: [--session, "{id}", --fork]
+  model: [--model, "{model}"]
+  mcp: opencode
+  # No single config variable: data (sessions, sign-in), state and cache follow XDG; config has its own.
+  personal: { XDG_DATA_HOME: data, XDG_STATE_HOME: state, XDG_CACHE_HOME: cache, OPENCODE_CONFIG_DIR: config }
+  # OpenCode has no product analytics; this stops sessions being shared to opncd.ai.
+  quiet: { OPENCODE_DISABLE_SHARE: "1" }
+  login: [auth, login]
+  limits:
+    - usage limit
+    - quota exceeded
+    - rate limit exceeded
+  fallback: [claude, codex]
+  strengths: [open-weight models, local models (LM Studio, Ollama), any provider]
+  install:
+    win: npm install -g @opencode/cli
+    mac: curl -fsSL https://opencode.ai/v2/install | bash
+    linux: curl -fsSL https://opencode.ai/v2/install | bash
+    url: https://opencode.ai/docs/
+  color: "#6FD6A6"
+
+# Antigravity has no variable for its folders (only a whole separate HOME would do it), so another
+# profile's Antigravity lines use the computer owner's sign-in and conversations.
+- id: antigravity
+  name: Antigravity
+  command: agy
+  resume: [--continue]
+  limits:
+    - quota exceeded
+    - usage limit reached
+    - you have exhausted
+  fallback: [claude, codex, opencode]
+  strengths: [Google Gemini models, web and UI work]
+  install:
+    win: irm https://antigravity.google/cli/install.ps1 | iex
+    mac: curl -fsSL https://antigravity.google/cli/install.sh | bash
+    linux: curl -fsSL https://antigravity.google/cli/install.sh | bash
+    url: https://antigravity.google/docs/cli/reference
+  color: "#B59CFF"
+
+- id: cursor
+  name: Cursor Agent
+  command: cursor-agent
+  resume: [--continue]
+  resumeId: [--resume, "{id}"]
+  model: [--model, "{model}"]
+  configEnv: CURSOR_CONFIG_DIR
+  # Projects move too. Its sign-in follows XDG_CONFIG_HOME / APPDATA, which would also move git's
+  # config, so another profile shares the computer owner's Cursor sign-in.
+  personal: { CURSOR_DATA_DIR: data }
+  login: [login]
+  status: [status]
+  limits:
+    - usage limit
+    - you['’]ve hit your
+  fallback: [claude, codex, opencode]
+  strengths: [frontier and open models through Cursor, fast edits]
+  install:
+    win: irm 'https://cursor.com/install?win32=true' | iex
+    mac: curl https://cursor.com/install -fsS | bash
+    linux: curl https://cursor.com/install -fsS | bash
+    url: https://cursor.com/docs/cli/installation
+  color: "#E9ECF1"
+
+- id: gemini
+  name: Gemini CLI
+  command: gemini
+  resume: [--resume]
+  model: [--model, "{model}"]
+  mcp: gemini
+  # Stands in for $HOME: settings, sign-in, chats and checkpoints move under it (in .gemini).
+  configEnv: GEMINI_CLI_HOME
+  limits:
+    - usage limit reached for
+    - you have exhausted your daily quota
+    - quota exceeded
+  fallback: [claude, codex]
+  strengths: [Gemini Code Assist (Standard/Enterprise plans)]
+  install:
+    win: npm install -g @google/gemini-cli
+    mac: npm install -g @google/gemini-cli
+    linux: npm install -g @google/gemini-cli
+    url: https://github.com/google-gemini/gemini-cli
+  color: "#63C7D9"
+
+- id: kimi
+  name: Kimi
+  command: kimi
+  # config.toml, credentials, sessions and history.
+  configEnv: KIMI_SHARE_DIR
+  # From its source (src/kimi_cli/app.py); not in its docs yet.
+  quiet: { KIMI_DISABLE_TELEMETRY: "1" }
+  limits:
+    - quota exceeded
+    - usage limit
+  fallback: [claude, codex]
+  strengths: [long context, cheap bulk edits]
+  install:
+    url: https://www.kimi.com/coding
+  color: "#FF8FB1"

@@ -1,0 +1,281 @@
+import { useEffect, useSyncExternalStore } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { hub } from '@/lib/client'
+import { openInEditor } from '@/lib/editors'
+import { lineContext, openGeneral, openLine } from '@/lib/lines'
+import { desktop } from '@/lib/platform'
+import { matchShortcut } from '@/lib/shortcuts'
+import { KeyHelp } from '@/components/KeyHelp'
+import { closePane, cycleSession, dismissToast, showSession, sortedSessions, splitPane, toast, useStore } from '@/lib/store'
+import { CommandPalette } from './components/CommandPalette'
+import { Approvals } from './components/Approvals'
+import { Desktop } from './components/Desktop'
+import { Mobile } from './components/Mobile'
+import { Pairing } from './components/Pairing'
+import { Settings } from './components/Settings'
+import { History } from './components/History'
+import { Activity, openActivity } from './components/Activity'
+import { BranchSheet, openBranchPicker } from './components/BranchPicker'
+import { PeoplePicker } from './components/People'
+import { RemoteScreen } from './components/RemoteScreen'
+import { Shots } from './components/Shots'
+import { Preview } from './components/Files'
+import { Listening, usePushToTalk } from './components/Voice'
+
+const narrow = matchMedia('(max-width: 720px)')
+const useNarrow = (): boolean =>
+  useSyncExternalStore(
+    (cb) => (narrow.addEventListener('change', cb), () => narrow.removeEventListener('change', cb)),
+    () => narrow.matches
+  )
+
+export function App() {
+  const conn = useStore((s) => s.conn)
+  const choosing = useStore((s) => s.hub !== null && !s.me && s.people.length > 0)
+  const isNarrow = useNarrow()
+  const motionOn = useStore((s) => s.ui.motion)
+  useShortcuts()
+  useUpdates()
+  useFocusReporting()
+  usePushToTalk()
+
+  if (conn === 'unpaired') return <Pairing stale />
+
+  return (
+    <MotionConfig reducedMotion={motionOn ? 'user' : 'always'}>
+      {choosing ? <PeoplePicker /> : isNarrow ? <Mobile /> : <Desktop />}
+      {!choosing && (
+        <>
+          <CommandPalette />
+          <Settings />
+          <History />
+          <Activity />
+          <KeyHelp />
+          {isNarrow && <BranchSheet />}
+          <Shots />
+          <Preview />
+          <RemoteScreen />
+          <Listening />
+          <Approvals />
+        </>
+      )}
+      <UpdateBar />
+      <Toasts />
+    </MotionConfig>
+  )
+}
+
+/** The desktop app downloaded an update: remember it for the banner. */
+function useUpdates(): void {
+  useEffect(() => {
+    document.documentElement.dataset.motion = useStore.getState().ui.motion ? 'on' : 'off'
+    if (!desktop) return
+    const apply = (u: { status: string; version?: string; rollback?: boolean }): void => {
+      if (u.status === 'ready' && !u.rollback) useStore.setState({ update: { kind: 'restart', version: u.version } })
+    }
+    void desktop.updates.state().then(apply)
+    return desktop.updates.onChange(apply)
+  }, [])
+}
+
+/**
+ * A quiet bar when a new version is ready. Never forces anything: lines keep running in the
+ * hub either way, and a downloaded update installs on its own the next time you quit.
+ */
+function UpdateBar() {
+  const update = useStore((s) => s.update)
+  const show = useStore((s) => s.ui.updateBanner)
+  const busy = useStore((s) => Object.values(s.sessions).filter((x) => x.state === 'working').length)
+  if (!update || !show) return null
+  const later = (): void => useStore.setState({ update: null })
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-3">
+      <motion.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
+        <span className="h-1.5 w-1.5 flex-none rounded-full bg-flame shadow-[0_0_8px_var(--color-flame)]" />
+        {update.kind === 'reload' ? (
+          <span>Switchboard {update.version} is running on the computer. Reload to use it.</span>
+        ) : (
+          <span>
+            Switchboard {update.version} is ready.{' '}
+            <span className="text-fog">{busy ? `${busy} line${busy === 1 ? ' is' : 's are'} working; they keep running.` : 'Your lines keep running.'}</span>
+          </span>
+        )}
+        <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={later}>
+          Later
+        </button>
+        <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
+          {update.kind === 'reload' ? 'Reload' : 'Restart now'}
+        </button>
+      </motion.div>
+    </div>
+  )
+}
+
+function useShortcuts(): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const s = matchShortcut(e)
+      if (!s || !useStore.getState().me) return
+      e.preventDefault()
+      e.stopPropagation()
+      const st = useStore.getState()
+      const profiles = st.profiles.filter((p) => p.enabled)
+      switch (s.a) {
+        case 'new':
+          void openLine()
+          break
+        case 'general':
+          void openGeneral(undefined, st.focused)
+          break
+        case 'research':
+          useStore.setState({ palette: st.palette === 'research' ? null : 'research' })
+          break
+        case 'profile': {
+          const p = profiles[s.n - 1]
+          if (p) void openLine(p.id)
+          break
+        }
+        case 'goto': {
+          const target = sortedSessions(st.sessions)[s.n - 1]
+          if (target) showSession(target.id)
+          break
+        }
+        case 'palette':
+          useStore.setState({ palette: st.palette === 'all' ? null : 'all' })
+          break
+        case 'projects':
+          useStore.setState({ palette: st.palette === 'projects' ? null : 'projects' })
+          break
+        case 'editor': {
+          // The focused line's project, else the launcher's Start in project.
+          const id = st.panes[st.focused]
+          const ctx = lineContext()
+          if (id) openInEditor({ sessionId: id })
+          else if (ctx.projectId) openInEditor({ projectId: ctx.projectId })
+          else useStore.setState({ palette: 'projects' })
+          break
+        }
+        case 'settings':
+          useStore.setState({ settings: st.settings ? null : st.hub?.local ? 'setup' : 'terminal' })
+          break
+        case 'history':
+          useStore.setState({ history: st.history === null ? '' : null })
+          break
+        case 'branch': {
+          const id = st.panes[st.focused]
+          openBranchPicker(id ? st.sessions[id] : undefined)
+          break
+        }
+        case 'handoff':
+          useStore.setState({ palette: 'continue' })
+          break
+        case 'duplicate': {
+          // Same agent, same project; with Alt, it starts with a copy of this line's conversation.
+          const id = st.panes[st.focused]
+          const line = id ? st.sessions[id] : undefined
+          if (!line) break
+          void hub.duplicate(line.id, s.fork, st.focused).then((nid) => nid && toast(s.fork ? `Opened a copy of @${line.name}'s conversation` : `Opened another ${line.title} line`))
+          break
+        }
+        case 'mention':
+          useStore.setState({ palette: 'mention' })
+          break
+        case 'activity':
+          openActivity()
+          break
+        case 'window':
+          void desktop?.newWindow()
+          break
+        case 'split':
+          splitPane()
+          break
+        case 'closePane':
+          closePane()
+          break
+        case 'next':
+          cycleSession(1)
+          break
+        case 'prev':
+          cycleSession(-1)
+          break
+        case 'help':
+          useStore.setState({ help: !st.help })
+          break
+      }
+    }
+    // Capture phase: app shortcuts win over the focused terminal.
+    window.addEventListener('keydown', onKey, true)
+    const offFocus = desktop?.onFocusSession((id) => showSession(id))
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      offFocus?.()
+    }
+  }, [])
+}
+
+/** Tell the hub which line this device is looking at, so it doesn't ring for a line you're watching. */
+function useFocusReporting(): void {
+  const focusedId = useStore((s) => s.panes[s.focused] ?? null)
+  const windowFocused = useStore((s) => s.windowFocused)
+  const conn = useStore((s) => s.conn)
+
+  useEffect(() => {
+    const update = (): void => useStore.setState({ windowFocused: document.hasFocus() && !document.hidden })
+    const wake = (): void => {
+      update()
+      if (!document.hidden) hub.wake()
+    }
+    window.addEventListener('focus', update)
+    window.addEventListener('blur', update)
+    document.addEventListener('visibilitychange', wake)
+    const off = desktop?.onWindowFocus(update)
+    return () => {
+      window.removeEventListener('focus', update)
+      window.removeEventListener('blur', update)
+      document.removeEventListener('visibilitychange', wake)
+      off?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (conn === 'open') hub.focus(focusedId, windowFocused)
+  }, [focusedId, windowFocused, conn])
+}
+
+function Toasts() {
+  const toasts = useStore((s) => s.toasts)
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)]"
+    >
+      <AnimatePresence>
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
+            transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
+            className={`pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
+          >
+            <span>{t.text}</span>
+            {t.action && (
+              <button
+                className="-my-1 -mr-1.5 rounded-[7px] px-2 py-1 text-[12.5px] font-medium text-flame hover:bg-raise"
+                onClick={() => {
+                  t.action!.run()
+                  dismissToast(t.id)
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  )
+}

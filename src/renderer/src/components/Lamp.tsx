@@ -1,0 +1,36 @@
+import type { CSSProperties } from 'react'
+import type { SessionState } from '@shared/protocol'
+import { useStore } from '@/lib/store'
+
+interface Props {
+  color: string
+  state?: SessionState
+  /** 0..1 output level; overrides the state's resting brightness. */
+  level?: number
+  size?: number
+  className?: string
+}
+
+const REST: Record<SessionState, number> = { starting: 0.6, working: 0.55, idle: 0.32, waiting: 0.85, exited: 0 }
+
+export function Lamp({ color, state = 'idle', level, size = 10, className }: Props) {
+  const i = state === 'working' ? Math.max(0.5, Math.min(1, 0.45 + (level ?? 0) * 0.6)) : REST[state]
+  const style = { '--lamp': color, '--size': `${size}px`, ...(state !== 'waiting' && { '--i': i }) } as CSSProperties
+  return <span className={`lamp ${className ?? ''}`} data-state={state} style={style} aria-hidden />
+}
+
+/** A lamp wired to a live session's state and output level. */
+export function SessionLamp({ id, size }: { id: string; size?: number }) {
+  const s = useStore((st) => st.sessions[id])
+  const level = useStore((st) => (st.ui.lampMotion ? (st.levels[id] ?? 0) : 0))
+  if (!s) return null
+  return <Lamp color={s.color} state={s.state} level={level} size={size} />
+}
+
+export const STATE_TEXT: Record<SessionState, string> = {
+  starting: 'Starting',
+  working: 'Working',
+  idle: 'Idle',
+  waiting: 'Needs you',
+  exited: 'Ended'
+}
