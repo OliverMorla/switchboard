@@ -1,6 +1,6 @@
 name: Release
-# Push a tag like v0.2.0 to build signed installers for Windows and macOS and publish them
-# as a GitHub release. Installed apps update from it, and can roll back to the one before.
+# Push a tag like v0.2.0: tests run on Linux, then Windows and macOS installers are built into a
+# draft release that is published once both are in. Installed apps update from it.
 on:
   push:
     tags: ['v*']
@@ -22,8 +22,17 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  build:
+  # One draft release up front, so the two builds don't race to create it.
+  draft:
     needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "Switchboard ${GITHUB_REF_NAME#v}" --notes ""
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
@@ -37,8 +46,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - name: Build and publish
-        run: npx electron-vite build && npx electron-builder --publish always
+      - name: Build and upload to the draft
+        shell: bash
+        run: |
+          # Unset secrets that aren't configured: an empty CSC_LINK reads as "the current folder".
+          [ -n "$CSC_LINK" ] || { unset CSC_LINK CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false; }
+          [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          npx electron-vite build && npx electron-builder --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Windows code signing (a .pfx, base64) and macOS Developer ID: optional.
@@ -48,3 +62,12 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  # Installed apps update only from a published release, so publish once both builds are in.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

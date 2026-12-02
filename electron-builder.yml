@@ -18,7 +18,7 @@ publish:
   provider: github
   owner: OliverMorla
   repo: switchboard
-  releaseType: release
+  releaseType: draft
 win:
   target: [nsis]
   # Signed when the CSC_LINK / CSC_KEY_PASSWORD secrets are set (see .github/workflows/release.yml).
