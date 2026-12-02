@@ -515,7 +515,8 @@ export interface PersonInfo {
   shareHistory: boolean
 }
 
-export type RemoteMode = 'serve' | 'direct'
+/** Tailscale HTTPS, the tailnet address over HTTP, or the local network (no Tailscale). */
+export type RemoteMode = 'serve' | 'direct' | 'lan'
 
 export interface RemoteStatus {
   enabled: boolean

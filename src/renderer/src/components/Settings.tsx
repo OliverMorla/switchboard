@@ -509,26 +509,32 @@ function DevicesTab() {
   return (
     <Section
       title="Devices"
-      hint="Reach this machine's lines from your phone, laptop or Mac. Traffic stays inside your Tailscale network, and each device pairs once: with your PIN, or the code below."
+      hint="Reach this machine's lines from your phone, laptop or Mac. Each device pairs once: with the code below, or your PIN on Tailscale."
     >
       <div className="space-y-3 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-        <Row label="Reachable on your tailnet" hint={r.busy ? 'Setting up…' : r.enabled ? r.url : 'Only this computer can see these lines.'}>
+        <Row label={r.mode === 'lan' ? 'Reachable on this network' : 'Reachable on your tailnet'} hint={r.busy ? 'Setting up…' : r.enabled ? r.url : 'Only this computer can see these lines.'}>
           <Switch on={r.enabled || !!r.busy} disabled={r.busy} onChange={(v) => hub.setRemote(v, r.mode)} />
         </Row>
         <div className="flex gap-1.5 pt-1">
-          {(['serve', 'direct'] as const).map((m) => (
+          {(['serve', 'direct', 'lan'] as const).map((m) => (
             <button
               key={m}
               disabled={r.busy}
               onClick={() => hub.setRemote(r.enabled, m)}
               className={`flex-1 rounded-[9px] px-3 py-2 text-left text-[12.5px] transition-colors ${r.mode === m ? 'bg-raise-2 text-chalk shadow-[inset_0_0_0_1px_var(--color-rail-2)]' : 'text-fog hover:bg-raise'}`}
             >
-              <div className="font-medium">{m === 'serve' ? 'Tailscale HTTPS' : 'Tailnet address'}</div>
-              <div className="text-[11.5px] text-smoke">{m === 'serve' ? 'Recommended. Secure link, installable on iPhone.' : 'Plain HTTP on the 100.x address.'}</div>
+              <div className="font-medium">{MODES[m].label}</div>
+              <div className="text-[11.5px] text-smoke">{MODES[m].hint}</div>
             </button>
           ))}
         </div>
       </div>
+
+      {r.mode === 'lan' && r.enabled && (
+        <p className="mt-3 rounded-[11px] bg-raise/60 px-4 py-3 text-[12.5px] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+          Use this on networks you trust, like your home Wi-Fi: the connection isn’t encrypted, so anyone who can watch this network’s traffic could read it. Pair with the code below (PINs work over Tailscale only). Notifications, the microphone and installing to the Home Screen need Tailscale HTTPS. If the phone can’t connect, allow Switchboard through this computer’s firewall on private networks.
+        </p>
+      )}
 
       <PairPin />
 
@@ -552,7 +558,7 @@ function DevicesTab() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           >
-            <div className="rounded-[14px] bg-screen p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]" dangerouslySetInnerHTML={{ __html: r.qrSvg }} />
+            <div className="rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]" dangerouslySetInnerHTML={{ __html: r.qrSvg }} />
             <div className="space-y-4 text-[13px]">
               <div>
                 <div className="font-medium text-chalk">Pair a phone</div>
@@ -857,4 +863,11 @@ function HubRow({ name, sub, onConnect, onRemove }: { name: string; sub: string;
       </button>
     </div>
   )
+}
+
+/** The ways other devices can reach this hub (Settings → Devices). */
+const MODES: Record<'serve' | 'direct' | 'lan', { label: string; hint: string }> = {
+  serve: { label: 'Tailscale HTTPS', hint: 'Recommended. Secure link, installable on iPhone.' },
+  direct: { label: 'Tailnet address', hint: 'Plain HTTP on the 100.x address.' },
+  lan: { label: 'Local network', hint: 'No Tailscale. Plain HTTP, for networks you trust.' }
 }

@@ -13,7 +13,7 @@ export function PrivacyTab() {
   const quiet = useStore((s) => s.hub?.options.quiet ?? true)
   const admin = useStore((s) => !!s.me?.admin)
   const all = useStore((s) => s.agents)
-  const agents = all.filter((a) => a.quiet || a.quietArgs || a.mcp === 'gemini')
+  const agents = all.filter((a) => a.quiet || a.quietArgs)
   return (
     <>
       <Section title="Telemetry" hint="Usage metrics, crash reports and feedback uploads are turned off for each line when it starts, without changing the agents’ own settings.">
@@ -22,7 +22,7 @@ export function PrivacyTab() {
             <Switch label="Turn off the agents’ telemetry" on={quiet} disabled={!admin} onChange={(v) => hub.setOptions({ quiet: v })} />
           </Row>
           <p className="text-[12.5px] leading-relaxed text-smoke">
-            {agents.length ? `Covers ${agents.map((a) => a.name).join(', ')}. ` : ''}Cursor and Antigravity keep this in your account with them, not on this computer. In Claude Code this also turns off /feedback, which uploads the chat, and stops feature flags, so its own Remote Control may not be offered.
+            {agents.length ? `Covers ${agents.map((a) => a.name).join(', ')}. ` : ''}Cursor and Antigravity keep this in your account with them, not on this computer. Gemini CLI reads it only from its own settings: add <code className="font-mono">{'"privacy": { "usageStatisticsEnabled": false }'}</code> to ~/.gemini/settings.json. In Claude Code this also turns off /feedback, which uploads the chat, and stops feature flags, so its own Remote Control may not be offered.
           </p>
         </div>
       </Section>

@@ -41,7 +41,7 @@ The builds aren't code-signed yet, so the first launch needs one extra step:
 
 Every release's installers are scanned on VirusTotal; the links are in the [release notes](https://github.com/OliverMorla/switchboard/releases).
 
-**You'll also need:** at least one agent CLI signed in with your own account (Setup installs them for you), and [Tailscale](https://tailscale.com) if you want to reach it from your phone or other machines. Installed apps update themselves from GitHub Releases.
+**You'll also need:** at least one agent CLI signed in with your own account (Setup installs them for you), and, to reach it from your phone or other machines, either [Tailscale](https://tailscale.com) (secure from anywhere) or the **Local network** option in Settings → Devices (home Wi-Fi, no account needed). Installed apps update themselves from GitHub Releases.
 
 ## Screenshots
 
@@ -158,7 +158,7 @@ Switchboard scans folders of projects (by default `~/projects` inside WSL and `~
 Every line has a call sign (`@claude`, `@codex`, `@codex-2`; rename it from the line's header).
 
 - **Type `@codex …` right in a line:** at the start of any agent's prompt, `@codex fix the failing test` + Enter goes to codex with this line's recent output as context, instead of to the agent you're in. `@codex` on its own hands the whole task over with a brief. (Setup → *Catch @agent in a line*.)
-- **Agents talk natively (MCP):** each Claude, Codex, OpenCode and Gemini line gets Switchboard's MCP server for that launch only (`--mcp-config`, `-c mcp_servers…`, `OPENCODE_CONFIG_CONTENT`, a per-line Gemini settings file), so "hand this to codex" or "ask opencode for a second opinion" just works: `switchboard_handoff`, `switchboard_send`, `switchboard_ask`, `switchboard_reply`, `switchboard_lines`, `switchboard_status`, `switchboard_attach_image`. Your own agent configs aren't edited. Cursor and Antigravity use the `sb` command below.
+- **Agents talk natively (MCP):** each Claude, Codex, OpenCode and Gemini line gets Switchboard's MCP server for that launch only (`--mcp-config`, `-c mcp_servers…`, `OPENCODE_CONFIG_CONTENT`, and for Gemini an extension of the line's own that's off everywhere else and removed with the line), so "hand this to codex" or "ask opencode for a second opinion" just works: `switchboard_handoff`, `switchboard_send`, `switchboard_ask`, `switchboard_reply`, `switchboard_lines`, `switchboard_status`, `switchboard_attach_image`. Your own agent configs aren't edited, apart from that Gemini extension. Cursor and Antigravity use the `sb` command below.
 - **Message a line:** type `@codex fix the failing test` in the palette. It goes to that agent's line in the same project, or starts one. Shift+Enter also attaches the current line's last reply.
 - **Hand work over:** the line's menu → *Hand this work to*, or `/continue @codex` inside Claude Code or Codex (Settings → Agents → Install). Switchboard writes a brief to `~/.agents/handoffs` in the `/pickup` format, sends it to the other line, and marks the first one "Handed to @codex".
 - **Declined:** when an agent ends by saying it can't help, the line offers *Continue in @opencode* (open-weight or local models) with a brief. You tap it; Switchboard never does it on its own. Choose other agents per agent with `declineTo` in agents.yaml.
@@ -248,6 +248,8 @@ Several people can share one computer. Each profile has its own lines, projects,
 
 ## Phone
 
+**No Tailscale?** Settings → Devices → *Local network* makes the hub reachable on your Wi-Fi or Ethernet address (only from private network addresses), and the same QR code pairs your phone. It's plain HTTP, so use it on networks you trust, like home Wi-Fi; notifications, the microphone and installing to the Home Screen need Tailscale HTTPS. On Windows, allow Switchboard through the firewall on private networks the first time.
+
 Open the hub's Tailscale address and pair: type the PIN you set in Settings → Devices (like Chrome Remote Desktop; only devices signed in to your own Tailscale account may try, and wrong PINs lock out and notify you), or scan the QR code there. The pairing page also lists your other computers running Switchboard, and the Machines list pairs another computer by its PIN. From the phone you can use every line, hold the mic key to dictate, hand work over, and (the managing profile only) see and control the computer's screen. The first time, the computer asks you to allow that device, and a bar on its screen shows while it's being viewed. Remote control works on Windows; on macOS it's view-only.
 
 **Home Screen:** the phone shows how to add Switchboard to the Home Screen (iPhone: Share → Add to Home Screen; Android: Install). It then opens full screen, like an app, and stays paired: an iPhone gives a Home Screen app storage of its own, so the install carries this phone's pairing with it. If it ever opens unpaired, paste the pairing link from Settings → Devices.
@@ -282,11 +284,11 @@ Push a `v*` tag: `.github/workflows/release.yml` builds Windows and macOS instal
 
 ## Privacy
 
-Switchboard has no telemetry and no account, and it starts each agent with its own telemetry off: Claude Code's usage metrics, error reports, `/feedback` uploads and surveys; Codex analytics and feedback; Gemini's usage statistics; OpenCode sharing; Kimi telemetry (Settings → Privacy; Cursor and Antigravity keep this setting in your account with them). Settings → Privacy also shows how much space each sign-in's chats take, deletes chats older than 7, 30 or 90 days, or all of them (Codex's through `codex delete`; chats open in a line are kept, and so is Claude Code's project memory), and clears the caches Claude Code documents as safe to delete. Deleting removes the copies on this computer, not what a provider keeps on its servers.
+Switchboard has no telemetry and no account, and it starts each agent with its own telemetry off: Claude Code's usage metrics, error reports, `/feedback` uploads and surveys; Codex analytics and feedback; OpenCode sharing; Kimi telemetry (Settings → Privacy; Cursor and Antigravity keep this setting in your account with them, and Gemini CLI only reads it from its own `~/.gemini/settings.json`). Settings → Privacy also shows how much space each sign-in's chats take, deletes chats older than 7, 30 or 90 days, or all of them (Codex's through `codex delete`; chats open in a line are kept, and so is Claude Code's project memory), and clears the caches Claude Code documents as safe to delete. Deleting removes the copies on this computer, not what a provider keeps on its servers.
 
 Each profile has its own sign-in and chats for Claude Code, Codex, Gemini, Kimi and OpenCode (Cursor's projects and chats too, but not its sign-in; Antigravity has no setting for it).
 
-The only thing Switchboard itself does on its own is the update check against this project's GitHub releases (Settings → About to turn it off). Remote access is Tailscale-only (never Funnel) and off until you enable it; Telegram, screen control and shared ports are off until you set them up.
+The only thing Switchboard itself does on its own is the update check against this project's GitHub releases (Settings → About to turn it off). Remote access is off until you enable it, and is either Tailscale (never Funnel) or, if you choose it, your local network; Telegram, screen control and shared ports are off until you set them up.
 
 ## Files
 
@@ -295,7 +297,7 @@ The only thing Switchboard itself does on its own is the update check against th
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `npm run check` (typecheck and tests) before sending a change. [docs/design.md](docs/design.md) has the design notes and the roadmap.
+Issues and pull requests are welcome. Run `npm run check` (typecheck and tests) before sending a change. [ROADMAP.md](ROADMAP.md) lists what's next and what must happen first; [docs/design.md](docs/design.md) has the design notes.
 
 ## License
 

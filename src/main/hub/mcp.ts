@@ -33,8 +33,13 @@ export interface McpTarget {
    * status line that reports usage to the hub and a PreToolUse hook for risky Bash commands.
    */
   claude?: { hookSeconds: number }
-  /** Turn telemetry off where it lives in the per-line settings (Gemini's usage statistics). */
+  /** Turn telemetry off where it lives in the per-line settings. */
   quiet?: boolean
+  /**
+   * Gemini only: the folder holding the line's `.gemini` (its GEMINI_CLI_HOME, else the user's
+   * home), as this process reaches it, and the line's folder as Gemini sees it.
+   */
+  gemini?: { home: string; cwd: string }
 }
 
 /** A server Switchboard starts (`command`), or a remote one it points the agent at (`url`). */
@@ -160,16 +165,126 @@ export function mcpLaunch(t: McpTarget): McpLaunch {
       const mcp = v2 ? { servers: { ...((base.mcp as { servers?: object })?.servers ?? {}), ...servers } } : { ...((base.mcp as object) ?? {}), ...servers }
       return { args: v2 ? ['--standalone'] : [], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...(v2 ? {} : { $schema: 'https://opencode.ai/config.json' }), ...base, mcp }) } }
     }
-    case 'gemini': {
-      // A system settings file for this line only; the user's own settings still apply.
-      const mcpServers = Object.fromEntries(all.map((x) => [x.name, x.url ? { httpUrl: x.url, ...(x.headers ? { headers: x.headers } : {}) } : plain(x)]))
-      // Gemini has no variable or flag for its usage statistics; system settings win over the user's.
-      const settings = { mcpServers, ...(t.quiet ? { privacy: { usageStatisticsEnabled: false } } : {}) }
-      return { args: [], env: { GEMINI_CLI_SYSTEM_SETTINGS_PATH: writeFile(t, `${t.sessionId}.gemini.json`, JSON.stringify(settings, null, 2)) } }
-    }
+    case 'gemini':
+      return geminiLaunch(t, all)
   }
 }
 
+/**
+ * Gemini: an extension of this line's own, `switchboard-<line id>`, in the Gemini home the line
+ * uses. Gemini 0.72+ ignores system settings files that root doesn't own, and extensions are the
+ * only other way to add MCP servers at launch. The extension is disabled everywhere, so a plain
+ * `gemini` never loads it; this line turns it on with `--extensions`, together with the user's
+ * own extensions that are on in its folder (naming any extension turns the others off).
+ * Secrets stay out of the file: env values and headers are `${VAR}` references, filled from
+ * the line's environment.
+ */
+function geminiLaunch(t: McpTarget, all: McpServer[]): McpLaunch {
+  if (!t.gemini) return { args: [], env: {} }
+  const name = `switchboard-${t.sessionId.toLowerCase()}`
+  const env: Record<string, string> = {}
+  const ref = (v: string, value: string): string => ((env[v] = value), `\${${v}}`)
+  const mcpServers = Object.fromEntries(
+    all.map((x) => {
+      if (x.url) return [x.name, { httpUrl: x.url, ...(x.headers ? { headers: Object.fromEntries(Object.entries(x.headers).map(([k, v], i) => [k, ref(headerVar(x.name, i), v)])) } : {}) }]
+      // Switchboard's own server: its SWITCHBOARD_* values come from the line (they're already
+      // in its environment); anything else, like ELECTRON_RUN_AS_NODE, stays in the file so it
+      // never reaches Gemini's own environment.
+      const own = x.name === 'switchboard'
+      const vars = Object.entries(x.env ?? {}).map(([k, v]) => [k, own ? (k.startsWith('SWITCHBOARD_') ? ref(k, v) : v) : ref(envVar(x.name, k), v)])
+      return [x.name, { command: x.command, args: x.args, ...(vars.length ? { env: Object.fromEntries(vars) } : {}) }]
+    })
+  )
+  const extensions = path.join(t.gemini.home, '.gemini', 'extensions')
+  const dir = path.join(extensions, name)
+  fs.mkdirSync(dir, { recursive: true })
+  const manifest = { name, version: '1.0.0', description: 'Switchboard tools for one line. Switchboard adds and removes it.', mcpServers }
+  fs.writeFileSync(path.join(dir, 'gemini-extension.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 })
+  const rules = readEnablement(extensions)
+  rules[name] = { overrides: ['!/*'] }
+  writeEnablement(extensions, rules)
+  // Remember where it went, so removing the line removes it too.
+  writeFile(t, `${t.sessionId}.gemini-ext.json`, JSON.stringify({ extensions, name }))
+  const others = installedExtensions(extensions).filter((n) => n !== name && !n.startsWith('switchboard-') && enabledIn(rules[n]?.overrides ?? [], t.gemini!.cwd))
+  return { args: [name, ...others].map((n) => `--extensions=${n}`), env }
+}
+
+/** Environment variable that carries env `key` of server `name` to Gemini. */
+const envVar = (name: string, key: string): string => `SB_MCP_${name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+
+type Enablement = Record<string, { overrides: string[] }>
+
+function readEnablement(extensions: string): Enablement {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(extensions, 'extension-enablement.json'), 'utf8'))
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Enablement) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Save the rules; with none left, remove the file (Gemini treats a missing file as no rules). */
+function writeEnablement(extensions: string, rules: Enablement): void {
+  const file = path.join(extensions, 'extension-enablement.json')
+  if (!Object.keys(rules).length) return fs.rmSync(file, { force: true })
+  fs.mkdirSync(extensions, { recursive: true })
+  fs.writeFileSync(file, JSON.stringify(rules, null, 2))
+}
+
+/** Names of the extensions installed in a Gemini extensions folder (from each manifest). */
+function installedExtensions(extensions: string): string[] {
+  let dirs: string[] = []
+  try {
+    dirs = fs.readdirSync(extensions)
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const d of dirs) {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(extensions, d, 'gemini-extension.json'), 'utf8')) as { name?: unknown }
+      if (typeof m.name === 'string' && m.name) out.push(m.name.toLowerCase())
+    } catch {
+      /* not an extension */
+    }
+  }
+  return out
+}
+
+/**
+ * Whether Gemini would load an extension in `cwd`, by its enablement rules: on unless a rule
+ * says otherwise, and the last rule that matches the folder wins (Gemini's own logic).
+ */
+export function enabledIn(overrides: string[], cwd: string): boolean {
+  const slashed = (p: string): string => {
+    let r = p.replace(/\\/g, '/')
+    if (!r.startsWith('/')) r = `/${r}`
+    return r.endsWith('/') ? r : `${r}/`
+  }
+  const here = slashed(cwd)
+  let on = true
+  for (const rule of overrides) {
+    const off = rule.startsWith('!')
+    const base = off ? rule.slice(1) : rule
+    const re = new RegExp(`^${base.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
+    if (re.test(here)) on = !off
+  }
+  return on
+}
+
 export function dropMcpFiles(dir: string, sessionId: string): void {
-  for (const n of [`${sessionId}.claude.json`, `${sessionId}.claude-settings.json`, `${sessionId}.gemini.json`]) fs.rmSync(path.join(dir, n), { force: true })
+  try {
+    const { extensions, name } = JSON.parse(fs.readFileSync(path.join(dir, `${sessionId}.gemini-ext.json`), 'utf8')) as { extensions: string; name: string }
+    if (name.startsWith('switchboard-')) {
+      fs.rmSync(path.join(extensions, name), { recursive: true, force: true })
+      const rules = readEnablement(extensions)
+      if (rules[name]) {
+        delete rules[name]
+        writeEnablement(extensions, rules)
+      }
+    }
+  } catch {
+    /* no Gemini extension for this line */
+  }
+  for (const n of [`${sessionId}.claude.json`, `${sessionId}.claude-settings.json`, `${sessionId}.gemini.json`, `${sessionId}.gemini-ext.json`]) fs.rmSync(path.join(dir, n), { force: true })
 }

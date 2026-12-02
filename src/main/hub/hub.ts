@@ -58,6 +58,7 @@ import { Session, type Launch, type LineRecord } from './session'
 import { imageType, LineStore } from './store'
 import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
+import { isPrivateV4, lanAddresses } from './lan'
 import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, wslVersions } from './setup'
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
@@ -156,7 +157,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private catalogErrors: string[] = []
   private clients = new Set<Client>()
   private server!: http.Server
-  private direct?: http.Server
+  /** Extra listeners for remote access without `tailscale serve`: the tailnet address, or the local network. */
+  private direct: http.Server[] = []
   private wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024 })
   private ticker?: NodeJS.Timeout
   private usageTimer?: NodeJS.Timeout
@@ -298,7 +300,7 @@ export class Hub extends EventEmitter<HubEvents> {
     for (const s of this.sessions.values()) s.dispose()
     this.sessions.clear()
     if (this.remote.enabled && this.remote.mode === 'serve') await serveOff(this.config.data.httpsPort)
-    this.direct?.close()
+    for (const d of this.direct) d.close()
     for (const c of this.clients) c.ws.terminate()
     this.server?.close()
   }
@@ -1184,7 +1186,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireLocal(c)
         this.requireAdmin(c)
         this.log('system', 'remote', m.enabled ? 'Turned on access from other devices' : 'Turned off access from other devices')
-        return void this.setRemote(!!m.enabled, m.mode === 'direct' ? 'direct' : 'serve')
+        return void this.setRemote(!!m.enabled, m.mode === 'direct' || m.mode === 'lan' ? m.mode : 'serve')
       case 'resetPairing':
         this.requireLocal(c)
         this.requireAdmin(c)
@@ -1637,6 +1639,7 @@ export class Hub extends EventEmitter<HubEvents> {
       node: this.nodeFor(wsl),
       major,
       opencodeBase: p.env?.OPENCODE_CONFIG_CONTENT,
+      gemini: agent.mcp === 'gemini' ? this.geminiPlace(p, s, wsl, agent.configEnv) : undefined,
       // Claude Code: its status line reports usage, and risky commands wait for your OK.
       claude: { hookSeconds: this.config.data.options.approvals.minutes * 60 + 30 }
     })
@@ -1652,6 +1655,21 @@ export class Hub extends EventEmitter<HubEvents> {
     const tail = segs.at(-1)!.replace(cmdRe, (m) => `${m} ${l.args.map(shellQuote).join(' ')}`.trimEnd())
     const script = [...(envs.length ? [`export ${envs.join(' ')}`] : []), ...segs.slice(0, -1), tail].join('; ')
     return { ...p, args: [...p.args.slice(0, -1), script] }
+  }
+
+  /**
+   * Where a Gemini line keeps `.gemini` (its config variable, else its home), as the hub reaches
+   * it, and its folder as Gemini sees it. Undefined for a WSL line before the WSL home is known.
+   */
+  private geminiPlace(p: Profile, s: Session, wsl: boolean, configEnv?: string): { home: string; cwd: string } | undefined {
+    const set = configEnv ? p.env?.[configEnv] : undefined
+    if (!wsl) return { home: set ? expandHome(set) : os.homedir(), cwd: expandHome(s.project?.path ?? s.cwd) }
+    const home = wslHomeDir()
+    if (!home) return undefined
+    const distro = s.project?.distro ?? 'Ubuntu'
+    const linux = (x: string): string => (x === '~' || x.startsWith('~/') ? home + x.slice(1) : x)
+    const cwd = linux((s.project?.where === 'wsl' ? s.project.path : wslCdOf(s.base)) ?? '~')
+    return { home: fromWslPath(linux(set ?? '~'), distro), cwd }
   }
 
   /** `node` when it's installed (lighter), else this app's own runtime. */
@@ -3499,14 +3517,16 @@ export class Hub extends EventEmitter<HubEvents> {
   async setRemote(enabled: boolean, mode: RemoteMode): Promise<void> {
     const cfg = this.config.data
     if (this.remote.enabled && this.remote.mode === 'serve') await serveOff(cfg.httpsPort)
-    this.direct?.close()
-    this.direct = undefined
+    for (const d of this.direct) d.close()
+    this.direct = []
 
     this.remote = { enabled: false, mode, busy: enabled }
     this.broadcastHub()
     cfg.remote = { enabled, mode }
     this.config.save()
     if (!enabled) return
+
+    if (mode === 'lan') return this.startLan()
 
     const ts = await tailnetStatus()
     if ('error' in ts) {
@@ -3534,7 +3554,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.remote = { enabled: false, mode, error: (err as Error).message, tailnet: ts }
         return this.broadcastHub()
       }
-      this.direct = srv
+      this.direct = [srv]
       url = `http://${ts.ip}:${this.port}`
     }
     this.remote = { enabled: true, mode, url, tailnet: ts }
@@ -3542,14 +3562,55 @@ export class Hub extends EventEmitter<HubEvents> {
     this.broadcastHub()
   }
 
+  /**
+   * Local network, no Tailscale: listen on this computer's private addresses (Wi-Fi, Ethernet)
+   * and answer only devices with private addresses too. Plain HTTP, so the settings say to use
+   * it on networks you trust; pairing still needs the link's token, as on the tailnet.
+   */
+  private async startLan(): Promise<void> {
+    const addrs = lanAddresses(os.networkInterfaces())
+    if (!addrs.length) {
+      this.remote = { enabled: false, mode: 'lan', error: 'This computer isn’t on a local network (no Wi-Fi or Ethernet address). Connect it, then try again.' }
+      return this.broadcastHub()
+    }
+    const servers: http.Server[] = []
+    const errors: string[] = []
+    for (const addr of addrs) {
+      const srv = http.createServer((req, res) => {
+        if (!isPrivateV4(req.socket.remoteAddress ?? '')) return void (res.writeHead(403), res.end())
+        void this.serveHttp(req, res)
+      })
+      srv.on('upgrade', (req, socket, head) => {
+        if (!isPrivateV4(req.socket.remoteAddress ?? '')) return void socket.destroy()
+        this.upgrade(req, socket, head)
+      })
+      try {
+        await listen(srv, addr, this.port, false)
+        servers.push(srv)
+      } catch (err) {
+        errors.push(`${addr}: ${(err as Error).message}`)
+      }
+    }
+    if (!servers.length) {
+      this.remote = { enabled: false, mode: 'lan', error: `Couldn’t listen on the local network (${errors.join('; ')}).` }
+      return this.broadcastHub()
+    }
+    this.direct = servers
+    const first = (servers[0]!.address() as { address: string }).address
+    this.remote = { enabled: true, mode: 'lan', url: `http://${first}:${this.port}` }
+    await this.refreshRemoteLinks()
+    this.broadcastHub()
+  }
+
   private async refreshRemoteLinks(): Promise<void> {
     if (!this.remote.enabled || !this.remote.url) return
     this.remote.pairUrl = `${this.remote.url}/#pair=${this.token}`
+    // Dark on white in either theme: phone cameras read that best.
     this.remote.qrSvg = await QRCode.toString(this.remote.pairUrl, {
       type: 'svg',
       margin: 0,
       errorCorrectionLevel: 'M',
-      color: { dark: '#E6E8EC', light: '#00000000' }
+      color: { dark: '#0B0B0C', light: '#FFFFFF' }
     })
   }
 

@@ -349,11 +349,11 @@ describe('MCP servers by URL, and Claude Code settings per line', () => {
     const oc2 = JSON.parse(mcpLaunch({ ...base, style: 'opencode', major: 2 }).env.OPENCODE_CONFIG_CONTENT!)
     expect(oc2.mcp.servers.exa).toEqual({ type: 'remote', url: 'https://mcp.exa.ai/mcp', headers: { 'x-api-key': 'k1' }, oauth: false, disabled: false })
 
-    const gem = JSON.parse(fs.readFileSync(mcpLaunch({ ...base, style: 'gemini' }).env.GEMINI_CLI_SYSTEM_SETTINGS_PATH!, 'utf8'))
-    expect(gem.mcpServers.exa).toEqual({ httpUrl: 'https://mcp.exa.ai/mcp', headers: { 'x-api-key': 'k1' } })
-    expect(gem.privacy).toBeUndefined()
-    const quietGem = JSON.parse(fs.readFileSync(mcpLaunch({ ...base, style: 'gemini', quiet: true }).env.GEMINI_CLI_SYSTEM_SETTINGS_PATH!, 'utf8'))
-    expect(quietGem.privacy).toEqual({ usageStatisticsEnabled: false })
+    const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-gem-'))
+    const gemLaunch = mcpLaunch({ ...base, style: 'gemini', gemini: { home: gemHome, cwd: '/w' } })
+    const gem = JSON.parse(fs.readFileSync(path.join(gemHome, '.gemini', 'extensions', `switchboard-${base.sessionId.toLowerCase()}`, 'gemini-extension.json'), 'utf8'))
+    expect(gem.mcpServers.exa).toEqual({ httpUrl: 'https://mcp.exa.ai/mcp', headers: { 'x-api-key': '${SB_MCP_EXA_H0}' } })
+    expect(gemLaunch.env.SB_MCP_EXA_H0).toBe('k1')
   })
 
   it('only gives Research lines the servers that are on and have their key', async () => {

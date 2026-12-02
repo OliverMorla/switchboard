@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DECLINE_PATTERNS, matchLimit, parseCatalog } from '../src/main/hub/catalog'
 import { withOptions } from '../src/main/hub/config'
-import { mcpLaunch, shellQuote, tomlStr } from '../src/main/hub/mcp'
+import { dropMcpFiles, enabledIn, mcpLaunch, shellQuote, tomlStr } from '../src/main/hub/mcp'
 import { baseName } from '../src/main/hub/names'
 import { findAuthLinks, findPorts } from '../src/main/hub/tailscale'
 import { startCode, startLink, TOKEN_RE } from '../src/main/hub/telegram'
@@ -75,10 +75,54 @@ describe('MCP hand-over at launch', () => {
     expect(JSON.parse(v2.env.OPENCODE_CONFIG_CONTENT!).mcp.servers.switchboard).toMatchObject({ type: 'local', disabled: false, environment: env })
   })
 
-  it('Gemini: a system settings file for the line', () => {
-    const l = mcpLaunch({ style: 'gemini', wsl: false, sessionId: 's1', cli: '/opt/sb/sb.mjs', env, dir: tmp(), node: 'node' })
-    const cfg = JSON.parse(fs.readFileSync(l.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH!, 'utf8'))
-    expect(cfg.mcpServers.switchboard.args).toEqual(['/opt/sb/sb.mjs', 'mcp'])
+  it('Gemini: an extension of its own, off everywhere but this line, with no secrets in it', () => {
+    const home = tmp()
+    const exts = path.join(home, '.gemini', 'extensions')
+    // The user's own extensions: one on, one off in this folder, plus an enablement file to keep.
+    for (const n of ['docs-helper', 'off-here']) {
+      fs.mkdirSync(path.join(exts, n), { recursive: true })
+      fs.writeFileSync(path.join(exts, n, 'gemini-extension.json'), JSON.stringify({ name: n, version: '1' }))
+    }
+    fs.writeFileSync(path.join(exts, 'extension-enablement.json'), JSON.stringify({ 'off-here': { overrides: ['!/work/app/*'] } }))
+    const dir = tmp()
+    const l = mcpLaunch({ style: 'gemini', wsl: false, sessionId: 'S1', cli: '/opt/sb/sb.mjs', env, dir, node: 'node', gemini: { home, cwd: '/work/app' } })
+    expect(l.args).toEqual(['--extensions=switchboard-s1', '--extensions=docs-helper'])
+    const file = path.join(exts, 'switchboard-s1', 'gemini-extension.json')
+    const raw = fs.readFileSync(file, 'utf8')
+    const cfg = JSON.parse(raw)
+    expect(cfg.name).toBe('switchboard-s1')
+    expect(cfg.mcpServers.switchboard).toMatchObject({ command: 'node', args: ['/opt/sb/sb.mjs', 'mcp'], env: { SWITCHBOARD_KEY: '${SWITCHBOARD_KEY}' } })
+    expect(raw).not.toContain('abc1234567')
+    expect(l.env).toMatchObject(env)
+    const rules = JSON.parse(fs.readFileSync(path.join(exts, 'extension-enablement.json'), 'utf8'))
+    expect(rules).toEqual({ 'off-here': { overrides: ['!/work/app/*'] }, 'switchboard-s1': { overrides: ['!/*'] } })
+
+    // Removing the line removes its extension and its rule, and nothing of the user's.
+    dropMcpFiles(dir, 'S1')
+    expect(fs.existsSync(path.join(exts, 'switchboard-s1'))).toBe(false)
+    expect(JSON.parse(fs.readFileSync(path.join(exts, 'extension-enablement.json'), 'utf8'))).toEqual({ 'off-here': { overrides: ['!/work/app/*'] } })
+    expect(fs.existsSync(path.join(exts, 'docs-helper', 'gemini-extension.json'))).toBe(true)
+  })
+
+  it('Gemini: leaves no enablement file behind when it made the only rule', () => {
+    const home = tmp()
+    const dir = tmp()
+    mcpLaunch({ style: 'gemini', wsl: false, sessionId: 's2', cli: '/opt/sb/sb.mjs', env, dir, node: 'node', gemini: { home, cwd: '/w' } })
+    dropMcpFiles(dir, 's2')
+    expect(fs.readdirSync(path.join(home, '.gemini', 'extensions'))).toEqual([])
+  })
+
+  it("Gemini: no extension when the line's Gemini home isn't known yet", () => {
+    expect(mcpLaunch({ style: 'gemini', wsl: true, sessionId: 's1', cli: '/opt/sb/sb.mjs', env, dir: tmp() })).toEqual({ args: [], env: {} })
+  })
+
+  it('Gemini: reads enablement rules the way Gemini does (last match wins)', () => {
+    expect(enabledIn([], '/a')).toBe(true)
+    expect(enabledIn(['!/*'], '/home/me/x')).toBe(false)
+    expect(enabledIn(['!/*', '/home/me/*'], '/home/me/x')).toBe(true)
+    expect(enabledIn(['!/home/me/'], '/home/me/x')).toBe(true)
+    expect(enabledIn(['!/home/me/'], '/home/me')).toBe(false)
+    expect(enabledIn(['!/C:/code/*'], 'C:\\code\\app')).toBe(false)
   })
 
   it('WSL lines get Linux paths and node', () => {
