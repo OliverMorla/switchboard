@@ -597,3 +597,19 @@ describe('pairing with a PIN', () => {
     expect(onTailnet('file:///etc/passwd', self)).toBeNull()
   })
 })
+
+describe('chat history per profile', () => {
+  it("shows the managing profile the computer's own agent folders, and anyone else only their own", async () => {
+    const { Chats } = await import('../src/main/hub/chats')
+    const chats = new Chats(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-chats-')))
+    const home = os.homedir()
+    const owner = (await chats.roots([], true)).filter((r) => r.where === 'local').map((r) => r.dir)
+    expect(owner).toEqual([path.join(home, '.claude'), path.join(home, '.codex'), path.join(home, '.local', 'share', 'opencode')])
+
+    const sam = (await chats.roots([], false, '.switchboard/people/samsamsams')).filter((r) => r.where === 'local').map((r) => r.dir)
+    const own = path.join(home, '.switchboard', 'people', 'samsamsams')
+    expect(sam).toEqual([path.join(own, 'claude'), path.join(own, 'codex'), path.join(own, 'opencode', 'data', 'opencode')])
+    // Nothing of the owner's (or anyone else's) folders.
+    for (const d of sam) expect(d.startsWith(own)).toBe(true)
+  })
+})
