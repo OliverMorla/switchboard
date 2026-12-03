@@ -14,6 +14,7 @@ import {
   type HubMsg,
   type Profile,
   type ProjectRoot,
+  type ProjectWhere,
   type RemoteMode,
   type ScreenInput,
   type SetupState,
@@ -209,6 +210,9 @@ class HubClient {
         return
       case 'projects':
         useStore.setState({ projects: m.projects })
+        return
+      case 'discovery':
+        useStore.setState({ discovery: m.state })
         return
       case 'sessions':
         useStore.setState({ sessions: Object.fromEntries(m.sessions.map((s) => [s.id, s])) })
@@ -555,6 +559,12 @@ class HubClient {
   resetPairing = (): void => this.send({ t: 'resetPairing' })
   setPairPin = (pin: string | null): void => this.send({ t: 'setPairPin', pin })
   saveProjectRoots = (roots: ProjectRoot[]): void => this.send({ t: 'saveProjectRoots', roots })
+  /** Search the hub computer for projects; progress arrives as `discovery`. */
+  discoverProjects = (): void => this.send({ t: 'discoverProjects' })
+  stopDiscovery = (): void => this.send({ t: 'stopDiscovery' })
+  addFoundProjects(items: { where: ProjectWhere; path: string }[]): Promise<Done | null> {
+    return this.request((rid) => ({ t: 'addFoundProjects', rid, items }))
+  }
   openEditor = (target: { projectId?: string; sessionId?: string }, editorId?: string): void => this.send({ t: 'openEditor', ...target, editorId })
   setAutoContinue = (on: boolean): void => this.send({ t: 'setAutoContinue', on })
   installSkills = (): void => this.send({ t: 'installSkills' })

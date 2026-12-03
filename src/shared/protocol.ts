@@ -322,6 +322,28 @@ export interface Project {
   openedAt?: number
 }
 
+/** A project found by searching this computer (Settings → Projects → Find projects). */
+export interface FoundProject extends Project {
+  /** It's under git: the strongest sign that it's a real project. */
+  git: boolean
+  /** Already in the project list. */
+  added: boolean
+}
+
+export interface DiscoveryState {
+  running: boolean
+  /** Folders looked in so far. */
+  scanned: number
+  /** Where it looks: drives, home folders, WSL. */
+  places: string[]
+  /** Most recently changed first. */
+  found: FoundProject[]
+  startedAt: number
+  /** Stopped by the user or the time limit before it looked everywhere. */
+  partial?: boolean
+  error?: string
+}
+
 export interface ProjectsState {
   roots: ProjectRoot[]
   list: Project[]
@@ -678,6 +700,9 @@ export type ClientMsg =
   | { t: 'resetPairing' }
   | { t: 'scanProjects'; ifOlderThan?: number }
   | { t: 'saveProjectRoots'; roots: ProjectRoot[] }
+  | { t: 'discoverProjects' }
+  | { t: 'stopDiscovery' }
+  | { t: 'addFoundProjects'; rid: number; items: { where: ProjectWhere; path: string }[] }
   /** Open a project, or the folder a line runs in, in a code editor on the hub machine. */
   | { t: 'openEditor'; projectId?: string; sessionId?: string; editorId?: string }
   | { t: 'savePerson'; person: { id?: string; name: string; color: string; shareHistory?: boolean } }
@@ -788,6 +813,7 @@ export type HubMsg =
   | { t: 'screenCursor'; x: number; y: number }
   | { t: 'setup'; rid: number; setup: SetupState }
   | { t: 'done'; rid: number; message?: string; id?: string }
+  | { t: 'discovery'; state: DiscoveryState }
   // ── To the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; maxWidth?: number }
   /** Agent desktop control: move to a point in physical pixels, then do `e`. */

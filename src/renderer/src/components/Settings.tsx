@@ -18,6 +18,7 @@ import { Kbd } from './Kbd'
 import { LimitsTab, ResearchTab } from './SettingsLimits'
 import { PrivacyTab } from './SettingsPrivacy'
 import { Lamp } from './Lamp'
+import { FindProjects } from './FindProjects'
 
 const TABS: { id: SettingsTab; label: string; desktopOnly?: boolean; localOnly?: boolean }[] = [
   { id: 'setup', label: 'Setup', localOnly: true },
@@ -449,6 +450,12 @@ function ProjectsTab() {
           <Plus size={14} />
           Add folder
         </button>
+      </div>
+
+      <div className="mt-8">
+        <div className="mb-1 text-[13px] font-medium text-chalk">Find projects on this computer</div>
+        <p className="mb-3 max-w-[560px] text-[12px] leading-relaxed text-smoke">For projects scattered across folders and drives. Pick the ones you want; nothing is added until you say so.</p>
+        <FindProjects />
       </div>
 
       {editors.length > 0 && (

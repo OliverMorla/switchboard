@@ -8,8 +8,9 @@ import { setWslHome, which } from './env'
 const isWin = process.platform === 'win32'
 
 /** Files that mark a folder as a project. */
-const MARKERS = [
+export const MARKERS = [
   '.git',
+  '.gitignore',
   'package.json',
   'turbo.json',
   'Cargo.toml',
@@ -58,7 +59,7 @@ const LANGUAGES: [string, string][] = [
 /** Common names for a folder of projects, relative to home. */
 const ROOT_NAMES = ['projects', 'Projects', 'code', 'Code', 'dev', 'Developer', 'src', 'repos', 'git', 'work', 'source/repos']
 
-function stackOf(markers: Set<string>, deps: Set<string>): string | undefined {
+export function stackOf(markers: Set<string>, deps: Set<string>): string | undefined {
   for (const [dep, label] of FRAMEWORKS) if (deps.has(dep)) return label
   for (const [file, label] of LANGUAGES) if (markers.has(file)) return label
   return undefined
@@ -165,7 +166,7 @@ function markersOf(dir: string): Set<string> {
   return new Set(MARKERS.filter((m) => fs.existsSync(path.join(dir, m))))
 }
 
-function localProject(full: string, markers: Set<string>): Project {
+export function localProject(full: string, markers: Set<string>): Project {
   const git = gitDir(full)
   const times = [mtime(full), git && mtime(path.join(git, 'index')), git && mtime(path.join(git, 'HEAD'))].filter((t): t is number => !!t)
   return {
@@ -251,7 +252,7 @@ done
 true
 `
 
-async function scanWsl(roots: ProjectRoot[]): Promise<ScanResult> {
+export async function scanWsl(roots: ProjectRoot[]): Promise<ScanResult> {
   const out = await wslRun(['bash', '-c', WSL_SCAN, 'switchboard', ...roots.map((r) => r.path)], 30000)
   let home = ''
   let distro = ''
@@ -280,7 +281,7 @@ async function scanWsl(roots: ProjectRoot[]): Promise<ScanResult> {
   return { list, missing }
 }
 
-function wslRun(args: string[], timeout: number): Promise<string> {
+export function wslRun(args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('wsl.exe', ['-e', ...args], { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (err, stdout) =>
       err && !stdout ? reject(err) : resolve(stdout)
@@ -324,10 +325,13 @@ export function projectLaunch(profile: Profile, project: Project, opts: { wslPat
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/** How many project folders a profile may have: room for projects found all over a computer. */
+export const MAX_ROOTS = 200
+
 export function sanitizeRoots(input: unknown): ProjectRoot[] {
   if (!Array.isArray(input)) throw new Error('Invalid project folders.')
   const out: ProjectRoot[] = []
-  for (const r of input.slice(0, 20)) {
+  for (const r of input.slice(0, MAX_ROOTS)) {
     const where = r?.where === 'wsl' ? 'wsl' : 'local'
     const p = typeof r?.path === 'string' ? r.path.trim() : ''
     if (!p || p.length > 400 || /[\0\n\r\t]/.test(p)) continue

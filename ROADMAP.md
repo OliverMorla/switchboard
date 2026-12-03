@@ -18,8 +18,10 @@ These come before promoting Switchboard widely: they protect users, or they keep
 ### Releases that work
 
 - [ ] **Install test on real machines for each release.** Windows 10/11 (clean VM), macOS on Apple Silicon and Intel. The smoke test: open a line, pair a phone, hand work from one agent to another, auto-update from the previous version.
+- [ ] **Update the GitHub Actions.** `ci.yml` and `release.yml` use `actions/checkout@v4` and `actions/setup-node@v4`, which target Node 20. GitHub has deprecated Node 20 and runs them on Node 24 for now, and every run warns about it. Move to the current majors (checkout v7, setup-node v7 as of December 2026), read their changelogs for breaking changes, and check that a test tag still builds and publishes before the next real release.
 - [ ] **Cross-platform tests.** The suite only passes on Linux (POSIX paths and file modes), so the release workflow tests there. Make it pass on `windows-latest` and `macos-latest` too.
 - [ ] **Gemini with a real session.** Check that Switchboard's tools work end to end with an API key. Personal Google sign-in no longer works for Gemini CLI ("migrate to Antigravity"), so Setup should tell Google users that.
+- [ ] **Project search on Windows and macOS.** Settings → Projects → Search this computer has only been run on Linux. On a real Windows PC, check that it walks each fixed drive and WSL's home in reasonable time and skips system folders. On a Mac, check that it skips Library and doesn't trigger a privacy prompt for each protected folder.
 - [ ] **Clean up stale Gemini extensions.** If the hub crashes, a line's `switchboard-<id>` Gemini extension can be left behind (disabled, so harmless). Sweep these when the hub starts.
 
 ### Open-source basics
@@ -56,3 +58,4 @@ Ordered by how much each would help people adopt Switchboard (see the comparison
 - [x] Gemini lines get Switchboard's tools through an extension of their own: off everywhere else, no secrets in the file, and removed with the line. Gemini 0.72 ignores per-launch system settings, which broke the old approach.
 - [x] Local network pairing with a QR code, without Tailscale.
 - [x] The pairing QR code is dark-on-white in both themes, so it scans.
+- [x] Search this computer for projects (Setup and Settings → Projects): it finds folders with .git, .gitignore, package.json, Cargo.toml and similar anywhere on the drives or in the home folder, and adds the ones you pick.

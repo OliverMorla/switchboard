@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { Openable } from '@shared/openables'
-import type { PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, SessionInfo, ActivityEntry, ScreenDisplay, UsageInfo } from '@shared/protocol'
+import type { PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, UsageInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
 export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about'
@@ -41,6 +41,8 @@ interface State {
   help: boolean
   settings: SettingsTab | null
   projects: ProjectsState | null
+  /** The search for projects on the hub computer (Settings → Projects, Setup). */
+  discovery: DiscoveryState | null
   startIn: StartIn
   /** null = automatic (smaller on phones). */
   fontSize: number | null
@@ -182,6 +184,7 @@ export const useStore = create<State>(() => ({
   help: false,
   settings: null,
   projects: null,
+  discovery: null,
   startIn: loadStart(),
   fontSize: Number(localStorage.getItem(FONT)) || null,
   windowFocused: document.hasFocus(),

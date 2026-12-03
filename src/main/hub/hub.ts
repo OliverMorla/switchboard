@@ -16,6 +16,8 @@ import {
   type ApprovalInfo,
   type ApprovalRule,
   type ChatInfo,
+  type DiscoveryState,
+  type FoundProject,
   type GitRefs,
   type ClientMsg,
   type HubInfo,
@@ -52,7 +54,8 @@ import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
 import { allocName, baseName, checkName } from './names'
 import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } from './people'
-import { defaultRoots, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
+import { defaultRoots, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
+import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
 import { Session, type Launch, type LineRecord } from './session'
 import { imageType, LineStore } from './store'
@@ -159,6 +162,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private server!: http.Server
   /** Extra listeners for remote access without `tailscale serve`: the tailnet address, or the local network. */
   private direct: http.Server[] = []
+  /** The search for projects on this computer, while it runs and after (its results). */
+  private discovery?: { personId: string; state: DiscoveryState; abort: AbortController; sentAt: number }
   private wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024 })
   private ticker?: NodeJS.Timeout
   private usageTimer?: NodeJS.Timeout
@@ -1219,6 +1224,18 @@ export class Hub extends EventEmitter<HubEvents> {
         this.config.save()
         this.projects.set(me.id, { ...this.projectsOf(me.id), roots: space.projectRoots })
         return void this.scanProjects(me.id)
+      }
+      case 'discoverProjects':
+        this.requireLocal(c)
+        return void this.discoverProjects(me.id)
+      case 'stopDiscovery':
+        this.requireLocal(c)
+        this.discovery?.abort.abort()
+        return
+      case 'addFoundProjects': {
+        this.requireLocal(c)
+        const rid = num(m.rid, 0)
+        return this.send(c, { t: 'done', rid, message: this.addFoundProjects(me.id, m.items) })
       }
       case 'savePerson':
         return this.savePerson(c, me, m.person)
@@ -3485,6 +3502,95 @@ export class Hub extends EventEmitter<HubEvents> {
     }
     this.broadcastProjects(personId)
     if (this.scanAgain.delete(personId)) void this.scanProjects(personId)
+  }
+
+  /**
+   * Search this computer for projects (Settings → Projects, and first-run Setup): the drives or
+   * home folder, plus WSL's home. One search at a time; whoever asked sees it as it goes.
+   */
+  private async discoverProjects(personId: string): Promise<void> {
+    if (this.discovery?.state.running) return this.toPerson(personId, { t: 'discovery', state: this.discovery.state })
+    const abort = new AbortController()
+    const starts = await localStarts()
+    const withWsl = wslAvailable()
+    const state: DiscoveryState = { running: true, scanned: 0, places: [...starts, ...(withWsl ? ['WSL home'] : [])], found: [], startedAt: Date.now() }
+    const job = { personId, state, abort, sentAt: 0 }
+    this.discovery = job
+    const known = new Set(this.projectsOf(personId).list.map((p) => p.id.toLowerCase()))
+    const add = (p: Project): void => {
+      if (state.found.some((f) => f.id.toLowerCase() === p.id.toLowerCase())) return
+      state.found.push({ ...p, git: !!p.branch || fs.existsSync(p.where === 'local' ? path.join(p.path, '.git') : ''), added: known.has(p.id.toLowerCase()) })
+      this.sendDiscovery(job)
+    }
+    const deadline = Date.now() + 4 * 60_000
+    const local = walkLocal(starts, {
+      signal: abort.signal,
+      home: os.homedir(),
+      deadline,
+      onFound: add,
+      onScanned: (n) => {
+        state.scanned = n
+        this.sendDiscovery(job)
+      }
+    }).catch(() => false)
+    const wsl = withWsl
+      ? walkWsl(abort.signal)
+          .then((r) => (r.projects.forEach(add), r.complete))
+          .catch(() => false)
+      : Promise.resolve(true)
+    const [a, b] = await Promise.all([local, wsl])
+    state.running = false
+    state.partial = !(a && b)
+    state.found.sort((x, y) => Number(y.git) - Number(x.git) || y.changedAt - x.changedAt)
+    this.sendDiscovery(job, true)
+    this.log(personId, 'projects.discover', `Searched this computer for projects: found ${state.found.length}`)
+  }
+
+  /** Progress, at most a few times a second (and always the last). */
+  private sendDiscovery(job: NonNullable<Hub['discovery']>, now = false): void {
+    if (!now && Date.now() - job.sentAt < 400) return
+    job.sentAt = Date.now()
+    const sorted = [...job.state.found].sort((x, y) => Number(y.git) - Number(x.git) || y.changedAt - x.changedAt)
+    this.toPerson(job.personId, { t: 'discovery', state: { ...job.state, found: sorted } })
+  }
+
+  /** Add the projects picked from a search; returns what it did, for a toast. */
+  private addFoundProjects(personId: string, items: unknown): string {
+    const found = this.discovery?.personId === personId ? this.discovery.state.found : []
+    // Only what the search found: this isn't a way to add arbitrary folders.
+    const picked = (Array.isArray(items) ? items : [])
+      .map((x) => found.find((f) => f.where === x?.where && f.path === x?.path))
+      .filter((f): f is FoundProject => !!f)
+    if (!picked.length) fail('Pick at least one project to add.')
+    const space = this.config.space(personId)
+    const existing = space.projectRoots ?? []
+    const home = os.homedir()
+    const additions = planRoots(
+      picked,
+      existing,
+      (where, dir) => {
+        if (where !== 'local') return null
+        try {
+          return fs
+            .readdirSync(dir, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+            .map((e) => path.join(dir, e.name))
+        } catch {
+          return null
+        }
+      },
+      (where, dir) => where !== 'local' || isContainer(dir, home, [], false)
+    )
+    const room = MAX_ROOTS - existing.length
+    space.projectRoots = sanitizeRoots([...existing, ...additions.slice(0, Math.max(0, room))])
+    this.config.save()
+    for (const f of found) if (picked.includes(f)) f.added = true
+    if (this.discovery) this.sendDiscovery(this.discovery, true)
+    this.projects.set(personId, { ...this.projectsOf(personId), roots: space.projectRoots })
+    void this.scanProjects(personId)
+    const n = picked.length
+    const over = additions.length > room ? ` ${additions.length - Math.max(0, room)} didn’t fit: remove some folders first.` : ''
+    return `Added ${n} project${n === 1 ? '' : 's'}.${over}`
   }
 
   private markOpened(personId: string, project: Project): void {

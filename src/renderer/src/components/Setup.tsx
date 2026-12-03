@@ -5,6 +5,7 @@ import { hub } from '@/lib/client'
 import { openLink } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 import { Row, Section, Switch } from './ui'
+import { FindProjects } from './FindProjects'
 
 /**
  * Everything a new person needs to get going: the basics (Node, Git, Tailscale), each agent
@@ -72,6 +73,10 @@ export function SetupTab() {
             {st.agents.map((a) => (
               <AgentRow key={a.id} a={a} wslAvailable={st.wslAvailable} run={run} onAccount={() => void scan()} />
             ))}
+          </Group>
+
+          <Group title="Projects" hint="Find the projects already on this computer, wherever they are, and pick the ones to open lines in. You can do this later in Settings → Projects.">
+            <FindProjects />
           </Group>
 
           <Group title="Working together" hint="How agents reach each other. Typing @codex in a Claude line, or asking Claude to “hand this to codex”, goes through here.">
