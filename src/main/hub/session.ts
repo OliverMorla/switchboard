@@ -326,7 +326,7 @@ export class Session extends EventEmitter<SessionEvents> {
       // Prompts held for a question the agent quit on (Claude Code's "No, exit") go with it.
       this.gate = undefined
       this.held = []
-      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode} · press Enter to ${this.canResume ? 'resume' : 'restart'}\x1b[0m\r\n`)
+      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode} · ${this.enterHint}\x1b[0m\r\n`)
       this.mirror.write('', () => this.flushHistory(true))
       this.emit('changed')
     })
@@ -335,6 +335,11 @@ export class Session extends EventEmitter<SessionEvents> {
 
   get alive(): boolean {
     return !!this.proc
+  }
+
+  /** What Enter does in this line once it has ended (the hub resumes it on Enter). */
+  get enterHint(): string {
+    return this.canResume ? 'press Enter to resume the conversation' : 'press Enter to start it again'
   }
 
   get resumable(): boolean {
@@ -445,7 +450,7 @@ export class Session extends EventEmitter<SessionEvents> {
 
   /** Put back a screen saved before the hub restarted. */
   restoreScreen(data: string): void {
-    this.mirror.write(data + RESET_MODES + '\r\n\x1b[2m  Switchboard restarted · this line stopped\x1b[0m\r\n', () => this.markHistory())
+    this.mirror.write(data + RESET_MODES + `\r\n\x1b[2m  Switchboard restarted · this line stopped · ${this.enterHint}\x1b[0m\r\n`, () => this.markHistory())
   }
 
   /** Plain text of the visible screen. */

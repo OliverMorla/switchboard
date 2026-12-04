@@ -1,9 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ScreenInput } from '../shared/protocol'
+import { spawnWinHelper, type WinHelper } from './winhelper'
 
 /**
- * Mouse and keyboard input on Windows, through a long-lived PowerShell that calls SendInput.
- * No native module to build, and it starts once per session (Add-Type takes about a second).
+ * Mouse and keyboard input on Windows, through a long-lived helper that calls SendInput: its own
+ * small program once built (winhelper.ts), PowerShell until then. No native module to build.
  */
 const CS = String.raw`
 using System;
@@ -123,15 +124,37 @@ export function commandsFor(e: ScreenInput): string[] {
   return []
 }
 
+/** The same loop as a program of its own (Task Manager: "Switchboard remote input"). */
+const MAIN = String.raw`
+public static class Program {
+  public static void Main() {
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    SbInput.SetProcessDPIAware();
+    string line;
+    while ((line = System.Console.In.ReadLine()) != null) {
+      var p = line.Split(' ');
+      try {
+        switch (p[0]) {
+          case "mouse": SbInput.Mouse(int.Parse(p[1], inv), int.Parse(p[2], inv), uint.Parse(p[3], inv), int.Parse(p[4], inv)); break;
+          case "pos": SbInput.SetCursorPos(int.Parse(p[1], inv), int.Parse(p[2], inv)); break;
+          case "key": SbInput.Key(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
+          case "sc": SbInput.Scan(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
+          case "text": SbInput.Text(System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String(p[1]))); break;
+        }
+      } catch {}
+    }
+  }
+}
+`
+
+export const INPUT_HELPER: WinHelper = { file: 'Switchboard Input', title: 'Switchboard remote input', source: CS + MAIN, ps: LOOP }
+
 let proc: ChildProcessWithoutNullStreams | null = null
 
 function helper(): ChildProcessWithoutNullStreams | null {
   if (process.platform !== 'win32') return null
   if (proc && proc.exitCode === null) return proc
-  proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(LOOP, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    stdio: 'pipe'
-  })
+  proc = spawnWinHelper(INPUT_HELPER)
   proc.on('error', () => (proc = null))
   proc.on('exit', () => (proc = null))
   return proc

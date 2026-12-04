@@ -6,6 +6,7 @@ import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
 import { hostInstall, hostState, hostUninstall } from './host'
 import { toggleDictation, stopInput } from './input'
+import { setHelperDir } from './winhelper'
 import { DesktopLink } from './link'
 import { agentInput, captureScreen, ScreenShare } from './screen'
 
@@ -22,6 +23,8 @@ const background = process.argv.includes('--background')
 if (!app.requestSingleInstanceLock()) app.quit()
 
 const userData = app.getPath('userData')
+// Remote input and the controller bridge build their own small programs here (winhelper.ts).
+setHelperDir(userData)
 const prefsFile = path.join(userData, 'app.json')
 // Packaged: the hub, `sb` and the skills must be real files, so they live outside the asar.
 const resourcesDir = app.isPackaged ? path.join(app.getAppPath().replace(/app\.asar$/, 'app.asar.unpacked'), 'resources') : path.join(app.getAppPath(), 'resources')
@@ -367,7 +370,8 @@ void app.whenReady().then(async () => {
   ensureTray()
   link.on('hub', refreshTray)
   // The hub went away (crash, or stopped elsewhere): start it again, its lines come back ready to resume.
-  link.on('down', () => void ensureHub(hubPaths).catch(() => {}))
+  // Not while quitting: an installer closing Switchboard must not see a new hub appear.
+  link.on('down', () => void (!quitting && ensureHub(hubPaths).catch(() => {})))
   link.on('shot', (rid, maxWidth) =>
     void captureScreen(maxWidth)
       .then((r) => link.send({ t: 'desktopShot', rid, data: r.data, meta: r.meta }))

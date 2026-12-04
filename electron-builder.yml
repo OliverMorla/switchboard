@@ -29,6 +29,8 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   shortcutName: Switchboard
+  # Closes the app and its hub properly before installing (the default check gives up too soon).
+  include: resources/installer.nsh
 mac:
   # Apple Silicon and Intel; electron-updater picks the right one.
   target:

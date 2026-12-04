@@ -1,6 +1,7 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { PadState, PadSupport } from '../shared/protocol'
 import { isPadState, MAX_PADS } from '../shared/stream'
+import { spawnWinHelper, type WinHelper } from './winhelper'
 
 /**
  * Controllers on the shared computer: each one on the viewer becomes a virtual Xbox 360 pad
@@ -136,6 +137,28 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   } catch { [SbPad]::Say('err ' + $_.Exception.Message) }
 }
 `
+/** The same loop as a program of its own (Task Manager: "Switchboard controller bridge"). */
+const MAIN = String.raw`
+public static class Program {
+  public static void Main() {
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    SbPad.Say("ready " + SbPad.Connect());
+    string line;
+    while ((line = System.Console.In.ReadLine()) != null) {
+      var p = line.Split(' ');
+      try {
+        switch (p[0]) {
+          case "pad": SbPad.Report(int.Parse(p[1], inv), int.Parse(p[2], inv), int.Parse(p[3], inv), int.Parse(p[4], inv), int.Parse(p[5], inv), int.Parse(p[6], inv), int.Parse(p[7], inv), int.Parse(p[8], inv)); break;
+          case "unplug": SbPad.Unplug(int.Parse(p[1], inv)); break;
+        }
+      } catch (System.Exception e) { SbPad.Say("err " + e.Message); }
+    }
+  }
+}
+`
+
+export const PAD_HELPER: WinHelper = { file: 'Switchboard Controllers', title: 'Switchboard controller bridge', source: CS + MAIN, ps: LOOP }
+
 
 /** Is ViGEmBus installed? Checked from the registry, without starting anything. */
 export function padSupport(): Promise<PadSupport> {
@@ -162,10 +185,7 @@ export class Pads {
   private helper(): ChildProcessWithoutNullStreams | null {
     if (process.platform !== 'win32') return null
     if (this.proc && this.proc.exitCode === null) return this.proc
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(LOOP, 'utf16le').toString('base64')], {
-      windowsHide: true,
-      stdio: 'pipe'
-    })
+    const p = spawnWinHelper(PAD_HELPER)
     p.stdout.setEncoding('utf8')
     p.stdout.on('data', (d: string) => {
       this.buf += d

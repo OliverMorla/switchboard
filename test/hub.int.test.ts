@@ -1180,7 +1180,9 @@ describe.skipIf(!pty)('hub end to end', () => {
     await c.wait('welcome')
     c.send({ t: 'signIn', personId: adminId })
     await c.wait('welcome', (m) => m.me?.id === adminId)
-    c.send({ t: 'resume', id: s.id })
+    // The stopped line says what Enter does, and Enter in it picks the conversation back up.
+    expect(s.recentLines(10).some((l) => l.includes('Switchboard restarted · this line stopped · press Enter to resume the conversation'))).toBe(true)
+    c.send({ t: 'input', id: s.id, data: '\r' })
     await until(() => s.alive && s.recentLines(40).some((l) => l.includes('RESUMED')), 10000)
   }, 30000)
 
