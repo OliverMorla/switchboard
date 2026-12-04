@@ -41,7 +41,7 @@ import {
   type StorageRow,
   type UsageInfo
 } from '../../shared/protocol'
-import { parseGitStatus, tailText } from './activity'
+import { parseGitStatus, tailText, typedByPerson } from './activity'
 import { AuditLog } from './audit'
 import { gitError, normPath, parseBranches, parseWorktrees, runGit, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
 import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
@@ -62,7 +62,7 @@ import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } fr
 import { defaultRoots, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
-import { Session, typedByPerson, type Launch, type LineRecord } from './session'
+import { Session, type Launch, type LineRecord } from './session'
 import { imageType, LineStore } from './store'
 import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'

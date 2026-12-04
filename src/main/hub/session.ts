@@ -900,21 +900,3 @@ export function chunks(text: string, size: number): string[] {
   }
   return out
 }
-
-/**
- * Input a person typed, as opposed to what the terminal sends on its own: focus in and out,
- * answers to the agent's queries (cursor position, device attributes, colours), and mouse reports
- * from clicking or scrolling. Only typing counts as using a line.
- */
-export function typedByPerson(data: string): boolean {
-  const rest = data
-    // OSC and DCS replies (colours, terminal name).
-    .replace(/\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    // SGR and legacy mouse reports.
-    .replace(/\x1b\[<[\d;]*[mM]/g, '')
-    .replace(/\x1b\[M[\s\S]{3}/g, '')
-    // Focus, cursor position, device status and attributes, mode reports.
-    .replace(/\x1b\[[IO]/g, '')
-    .replace(/\x1b\[[?>=]?[\d;]*(?:R|n|c|\$y)/g, '')
-  return rest.length > 0
-}
