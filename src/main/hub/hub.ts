@@ -2189,7 +2189,7 @@ export class Hub extends EventEmitter<HubEvents> {
     })
     s.on('attention', (note) => {
       this.toPerson(s.personId, { t: 'attention', id: s.id, title: s.title, note })
-      if (!this.seenNow(s)) this.notify('attention', `🟠 @${s.name} needs you${s.project ? ` in ${s.project.name}` : ''}${note ? `: ${note}` : ''}`, s)
+      if (!this.seenNow(s)) this.notify('attention', `👋 @${s.name} needs you${s.project ? ` in ${s.project.name}` : ''}${note ? `: ${note}` : ''}`, s)
     })
     s.on('declined', (text) => {
       const next = this.declineTarget(s)
@@ -2200,7 +2200,7 @@ export class Hub extends EventEmitter<HubEvents> {
     })
     s.on('done', (ms) => {
       if (s.base.kind === 'codex') void this.pollCodex(s)
-      if (!this.seenNow(s)) this.notify('done', `✅ @${s.name} finished after ${Math.round(ms / 60000) || '<1'} min${s.project ? ` in ${s.project.name}` : ''}${s.step ? ` (${s.step})` : ''}`, s)
+      if (!this.seenNow(s)) this.notify('done', `👍 @${s.name} finished after ${Math.round(ms / 60000) || '<1'} min${s.project ? ` in ${s.project.name}` : ''}${s.step ? ` (${s.step})` : ''}`, s)
     })
     s.on('history', (lines) => {
       try {
