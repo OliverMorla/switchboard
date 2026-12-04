@@ -4,9 +4,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ── Tokens ──────────────────────────────────────────────────────────────────
-   Neutral greys, black and white. The one colour is the flame: a dark
-   orange burning down to black, kept for primary actions and attention.
-   Names describe roles; values switch with the theme (see :root and .dark). */
+   Matte surfaces: Tailwind neutral, black and white, flat (no gloss). Orange is
+   the accent (primary actions, focus, attention) and lime the "live / done"
+   green, each in the shade that reads on that theme. Names describe roles;
+   values switch with the theme (see :root and .dark), which follows the system. */
 @theme inline {
   --color-screen: var(--sb-screen); /* terminal glass */
   --color-panel: var(--sb-panel); /* app chrome */
@@ -18,10 +19,13 @@
   --color-fog: var(--sb-text-2); /* secondary text */
   --color-smoke: var(--sb-text-3); /* tertiary */
   --color-flame: var(--sb-flame); /* focus, attention */
-  --color-on-flame: #ffffff;
+  --color-on-flame: var(--sb-on-primary);
   --color-danger: var(--sb-danger);
   --color-danger-soft: var(--sb-danger-soft);
   --color-success: var(--sb-success);
+  /* Text on a tint of its own colour (status pills): a step darker in light. */
+  --color-success-ink: var(--sb-success-ink);
+  --color-flame-ink: var(--sb-flame-ink);
 
   /* shadcn/ui names, so its components drop in unchanged. */
   --color-background: var(--sb-panel);
@@ -31,7 +35,7 @@
   --color-popover: var(--sb-raise);
   --color-popover-foreground: var(--sb-text);
   --color-primary: var(--sb-flame);
-  --color-primary-foreground: #ffffff;
+  --color-primary-foreground: var(--sb-on-primary);
   --color-secondary: var(--sb-raise-2);
   --color-secondary-foreground: var(--sb-text);
   --color-muted: var(--sb-raise);
@@ -65,14 +69,21 @@
   --sb-flame: var(--color-orange-700);
   --sb-danger: var(--color-red-600);
   --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 10%, transparent);
-  --sb-success: var(--color-emerald-600);
+  --sb-success: var(--color-lime-700);
+  --sb-success-ink: var(--color-lime-800);
+  --sb-flame-ink: var(--color-orange-800);
+  /* Primary button. White text on deep orange here (5.2:1 at the lightest);
+     hover goes a step darker; pressed is hover at 90%. */
+  --sb-on-primary: var(--color-white);
+  --sb-primary-from: var(--color-orange-700);
+  --sb-primary-to: var(--color-orange-800);
+  --sb-primary-hover-from: var(--color-orange-800);
+  --sb-primary-hover-to: var(--color-orange-900);
   --sb-shadow: 0 18px 40px -16px rgb(0 0 0 / 0.18);
   --sb-shadow-lg: 0 40px 100px -30px rgb(0 0 0 / 0.3);
   --sb-overlay: rgb(0 0 0 / 0.28);
-  /* The signature: a flame, bright at the base and burning out to black. */
-  --flame: linear-gradient(160deg, var(--color-orange-500) 0%, var(--color-orange-700) 38%, #3b1206 78%, var(--color-black) 100%);
-  /* The same flame laid on its side and mirrored, so it can flow sideways and loop without a seam. */
-  --flame-flow: linear-gradient(100deg, var(--color-orange-500) 0%, var(--color-orange-700) 24%, #3b1206 50%, var(--color-orange-700) 76%, var(--color-orange-500) 100%);
+  /* The primary fill, for anything that should look like the primary button. */
+  --flame: linear-gradient(180deg, var(--sb-primary-from), var(--sb-primary-to));
 
   --titlebar: 44px;
   --rail-w: 264px;
@@ -92,7 +103,16 @@
   --sb-flame: var(--color-orange-500);
   --sb-danger: var(--color-red-400);
   --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 14%, transparent);
-  --sb-success: var(--color-emerald-400);
+  --sb-success: var(--color-lime-400);
+  --sb-success-ink: var(--color-lime-400);
+  --sb-flame-ink: var(--color-orange-500);
+  /* Near-black text on bright orange here (5.5:1 at the lightest); hover goes
+     a step brighter; pressed is hover at 90%. */
+  --sb-on-primary: var(--color-neutral-950);
+  --sb-primary-from: var(--color-orange-500);
+  --sb-primary-to: var(--color-orange-600);
+  --sb-primary-hover-from: var(--color-orange-400);
+  --sb-primary-hover-to: var(--color-orange-500);
   --sb-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.8);
   --sb-shadow-lg: 0 40px 100px -30px rgb(0 0 0 / 0.85);
   --sb-overlay: rgb(0 0 0 / 0.6);
@@ -535,33 +555,45 @@ textarea {
   opacity: 0.5;
   pointer-events: none;
 }
-.btn-primary {
-  color: var(--color-on-flame);
-  background: var(--flame-flow);
-  background-size: 200% 100%;
-  background-position: 0 0;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.22),
-    0 0 0 1px color-mix(in oklab, var(--color-orange-700) 70%, black);
-  transition: transform 140ms var(--ease-out-strong);
-  /* Paused, not removed, off hover: the flame stays where it got to instead of snapping back. */
-  animation: flame-flow 3.2s linear infinite paused;
+/* Primary: a gradient at rest, a second gradient on hover, and the hover one at
+   90% while pressed. The two stops are registered colours so the gradient
+   eases between them; a browser without @property just swaps them. */
+@property --btn-from {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
 }
-/* Hover sets the flame flowing to the right. */
+@property --btn-to {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+.btn-primary {
+  --btn-from: var(--sb-primary-from);
+  --btn-to: var(--sb-primary-to);
+  color: var(--color-on-flame);
+  background: linear-gradient(180deg, var(--btn-from), var(--btn-to));
+  box-shadow: none;
+  transition:
+    --btn-from 160ms ease,
+    --btn-to 160ms ease,
+    opacity 80ms ease;
+}
 @media (hover: hover) {
   .btn-primary:hover {
-    animation-play-state: running;
+    --btn-from: var(--sb-primary-hover-from);
+    --btn-to: var(--sb-primary-hover-to);
   }
 }
-@keyframes flame-flow {
-  to {
-    /* One whole tile (twice the button's width) to the right: the loop has no seam. */
-    background-position: -200% 0;
-  }
+.btn-primary:active {
+  --btn-from: var(--sb-primary-hover-from);
+  --btn-to: var(--sb-primary-hover-to);
+  opacity: 0.9;
+  transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .btn-primary {
-    animation: none;
+    transition: none;
   }
 }
 .btn-ghost {
@@ -718,10 +750,8 @@ textarea.field {
   padding: 16px;
   border-radius: 14px;
   text-align: left;
-  background: linear-gradient(180deg, var(--color-raise) 0%, color-mix(in oklab, var(--color-raise) 60%, var(--color-panel)) 100%);
-  box-shadow:
-    inset 0 0 0 1px var(--color-rail),
-    inset 0 1px 0 rgb(255 255 255 / 0.03);
+  background: var(--color-raise);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
   transition:
     box-shadow 200ms ease,
     transform 200ms var(--ease-out-quint);

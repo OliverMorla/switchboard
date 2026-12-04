@@ -159,7 +159,7 @@ function Group({ title, hint, children }: { title: string; hint?: string; childr
 function Found({ v, where }: { v: string | null | undefined; where?: string }) {
   if (v === undefined) return null
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success' : 'bg-raise-2 text-smoke'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success-ink' : 'bg-raise-2 text-smoke'}`}>
       {v ? <Check size={11} /> : null}
       {v ? (where ?? 'Installed') : where ? `${where} · not installed` : 'Not installed'}
       {v ? <span className="font-[family-name:var(--font-term)] opacity-80">{v}</span> : null}
@@ -171,7 +171,7 @@ function Found({ v, where }: { v: string | null | undefined; where?: string }) {
 function SignedIn({ v, where }: { v: boolean | null | undefined; where?: string }) {
   if (v === undefined || v === null) return null
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success' : 'bg-flame/12 text-flame'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success-ink' : 'bg-flame/12 text-flame-ink'}`}>
       {v ? <Check size={11} /> : null}
       {v ? 'Signed in' : 'Not signed in'}
       {where ? ` · ${where}` : ''}

@@ -8,6 +8,14 @@ const KEY = 'sb.theme'
 const media = matchMedia('(prefers-color-scheme: dark)')
 const listeners = new Set<() => void>()
 
+// Once: a light or dark choice saved before the theme followed the system by default is dropped,
+// so every device starts out matching its system. Picking one in Appearance still sticks.
+const FOLLOW = 'sb.theme.followsSystem'
+if (!localStorage.getItem(FOLLOW)) {
+  localStorage.removeItem(KEY)
+  localStorage.setItem(FOLLOW, '1')
+}
+
 const read = (): ThemePref => {
   const v = localStorage.getItem(KEY)
   return v === 'light' || v === 'dark' ? v : 'system'
@@ -36,8 +44,11 @@ export function setTheme(p: ThemePref): void {
   apply()
 }
 
-/** Light ↔ dark, leaving "system" behind once you pick one. */
-export const toggleTheme = (): void => setTheme(resolved === 'dark' ? 'light' : 'dark')
+/** Light ↔ dark. Landing on the system's own theme goes back to following the system. */
+export const toggleTheme = (): void => {
+  const next: Theme = resolved === 'dark' ? 'light' : 'dark'
+  setTheme(next === (media.matches ? 'dark' : 'light') ? 'system' : next)
+}
 
 media.addEventListener('change', () => pref === 'system' && apply())
 // Another window or tab changed it.
