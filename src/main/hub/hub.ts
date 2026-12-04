@@ -46,6 +46,7 @@ import { AuditLog } from './audit'
 import { gitError, normPath, parseBranches, parseWorktrees, runGit, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
 import { choiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
 import { Chats } from './chats'
+import { pickTurns } from './transcript'
 import { AGENT_HOME, carryDest, copyChat, distroOf, folderKey, folderWithin, fromWslPath, sameDir, toLinuxPath, wslCdOf, type Side } from './sides'
 import { cleanRemote, normalizeRemoteUrl, parseRemoteModels, remoteLabel, remoteLaunch } from './remote'
 import { ConfigStore, newId, newToken, type HubConfig } from './config'
@@ -1384,6 +1385,22 @@ export class Hub extends EventEmitter<HubEvents> {
           found.push(...rest.filter((x) => r.hits.has(`${x.agent}:${x.where}:${x.id}`)).map((x) => ({ ...x, snippet: r.hits.get(`${x.agent}:${x.where}:${x.id}`) })))
         }
         return this.send(c, { t: 'chats', rid, chats: found.slice(0, 400), partial })
+      }
+      case 'chatRead': {
+        const rid = num(m.rid, 0)
+        // Only chats this profile may list: the same list as Chats and History.
+        const all = await this.chats.list(await this.chatRoots(me))
+        let chat: ChatInfo | undefined
+        if (typeof m.sessionId === 'string') {
+          const s = this.own(c, m.sessionId) ?? fail('No such line.')
+          if (!s.chatId) fail(`@${s.name} has no conversation Switchboard can read (only Claude Code, Codex and OpenCode keep one).`)
+          chat = all.find((x) => x.id === s.chatId)
+        } else chat = all.find((x) => x.agent === m.agent && x.where === m.where && x.id === m.id)
+        if (!chat) return fail('That conversation isn’t in the list. See sb chats.')
+        const read = await this.chats.read(chat)
+        const n = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+        const picked = pickTurns(read.turns, { q: typeof m.q === 'string' ? m.q.slice(0, 200) : undefined, from: n(m.from), count: n(m.count), around: n(m.around), chars: n(m.chars) })
+        return this.send(c, { t: 'chatRead', rid, chat, total: read.turns.length, ...picked, files: read.files.slice(0, 300), commands: read.commands.slice(-60) })
       }
       case 'machines': {
         const rid = num(m.rid, 0)

@@ -485,6 +485,36 @@ export interface ChatInfo {
   snippet?: string
 }
 
+/** One thing said in a past conversation. */
+export interface ChatTurn {
+  /** Position in the conversation (0 = first). */
+  i: number
+  /** You, the agent, or a summary the agent wrote when it compacted the conversation. */
+  who: 'you' | 'agent' | 'summary'
+  text: string
+  at?: number
+}
+
+/** A file a past conversation changed or read, as that agent's filesystem names it. */
+export interface ChatFile {
+  path: string
+  changed: number
+  read: number
+}
+
+/** A past conversation, read back. */
+export interface ChatRead {
+  chat: ChatInfo
+  /** Turns in the whole conversation. */
+  total: number
+  turns: ChatTurn[]
+  /** With a search: how many turns matched. */
+  matches?: number
+  files: ChatFile[]
+  /** Shell commands it ran, oldest first (the last few hundred). */
+  commands: string[]
+}
+
 /** `git status` for a folder: counts per group, and the first files. */
 export interface GitStatusInfo {
   branch?: string
@@ -912,6 +942,20 @@ export type ClientMsg =
   | { t: 'telegramTest'; rid: number }
   | { t: 'pairInviteTelegram'; rid: number }
   | { t: 'tailscaleFix'; rid: number; step: 'login' | 'up' }
+  | {
+      t: 'chatRead'
+      rid: number
+      /** The chat (as in the list), or a line whose conversation to read. */
+      agent?: string
+      where?: string
+      id?: string
+      sessionId?: string
+      q?: string
+      from?: number
+      count?: number
+      around?: number
+      chars?: number
+    }
   | { t: 'localServer'; rid: number; action: 'start' | 'stop' }
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──
@@ -953,6 +997,7 @@ export type HubMsg =
   | { t: 'attention'; id: string; title: string; note?: string }
   | { t: 'shot'; id: string; name: string; shot: Shot }
   | { t: 'history'; rid: number; hits: HistoryHit[]; more: boolean }
+  | ({ t: 'chatRead'; rid: number } & ChatRead)
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }

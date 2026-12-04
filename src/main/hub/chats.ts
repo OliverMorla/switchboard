@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
-import { promises as fsp } from 'node:fs'
+import { createReadStream, promises as fsp } from 'node:fs'
+import readline from 'node:readline'
 import os from 'node:os'
 import path from 'node:path'
-import type { ChatAgent, ChatInfo } from '../../shared/protocol'
+import type { ChatAgent, ChatFile, ChatInfo, ChatTurn } from '../../shared/protocol'
+import { TranscriptReader } from './transcript'
 
 /**
  * Past Claude Code and Codex conversations, read from the agents' own files so you can jump
@@ -492,6 +494,56 @@ export class Chats {
   /** The transcript file behind a chat seen by the last list. */
   fileOf(agent: string, where: string, id: string): string | undefined {
     return this.known.get(`${agent}:${where}:${id}`)?.file
+  }
+
+  /**
+   * A whole conversation, read back: what was said, the files it changed or read and the
+   * commands it ran. Read line by line, so even a huge transcript doesn't sit in memory.
+   */
+  async read(chat: ChatInfo): Promise<{ turns: ChatTurn[]; files: ChatFile[]; commands: string[] }> {
+    const file = this.fileOf(chat.agent, chat.where, chat.id)
+    if (!file) throw new Error('That conversation’s file is gone.')
+    // Paging through one chat reads it once: kept while the file is unchanged.
+    const st = await fsp.stat(file).catch(() => null)
+    if (!st) throw new Error('That conversation’s file is gone.')
+    const key = `${chat.agent}:${chat.id}:${file}:${st.size}:${st.mtimeMs}`
+    const hit = this.reads.get(key)
+    if (hit) return hit
+    const out = await this.readFresh(chat, file)
+    this.reads.set(key, out)
+    while (this.reads.size > 4) this.reads.delete(this.reads.keys().next().value!)
+    return out
+  }
+
+  private reads = new Map<string, { turns: ChatTurn[]; files: ChatFile[]; commands: string[] }>()
+
+  private async readFresh(chat: ChatInfo, file: string): Promise<{ turns: ChatTurn[]; files: ChatFile[]; commands: string[] }> {
+    const r = new TranscriptReader(chat.agent)
+    if (chat.agent === 'opencode') {
+      const db = await openDb(file)
+      if (!db) throw new Error('Reading OpenCode chats needs a newer Switchboard (built-in SQLite).')
+      try {
+        const rows = db
+          .prepare(
+            `SELECT p.data AS data, json_extract(m.data, '$.role') AS role, p.time_created AS at FROM part p JOIN message m ON m.id = p.message_id
+             WHERE p.session_id = ? ORDER BY p.time_created, p.id`
+          )
+          .all(chat.id) as { data: string; role: string; at: number }[]
+        for (const row of rows) {
+          try {
+            r.openCodePart(JSON.parse(row.data) as Record<string, unknown>, row.role, row.at)
+          } catch {
+            /* one bad row */
+          }
+        }
+      } finally {
+        db.close()
+      }
+      return r.result()
+    }
+    const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
+    for await (const line of lines) r.line(line)
+    return r.result()
   }
 
   /** WSL's home folder as Windows sees it (`\\wsl.localhost\<distro>\home\<user>`), or null. */

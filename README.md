@@ -181,6 +181,10 @@ sb wait codex --timeout 600 ; sb stop codex ; sb close codex ; sb resume codex
 sb open claude --in space-game --model opus --effort high   # any agent that takes them (agents.yaml model/effort)
 sb duplicate claude --fork                       # a second line with a copy of this conversation
 sb chats --in webshop ; sb chats open <id> --here # every agent's past chats for a project; switch to one
+sb chats read --in space-game launcher notes      # read the newest chat that mentions them: what was said,
+                                                 # the files it changed, the commands it ran (no reopening)
+sb chats read <id> --from 40 --count 20          # page through a long one; --files lists every file it touched
+sb chats --since 2d --agent codex ; sb search "cargo build"   # recent chats; what any line printed, ended ones too
 sb split plan.json --wait 1800                   # one line per task, each with its prompt (see /split)
 ```
 
@@ -188,6 +192,7 @@ sb split plan.json --wait 1800                   # one line per task, each with 
 - `send` and `open` with a prompt tell the other agent the text came from an agent, not you (`--as "Desktop Claude"` names the sender). `input` types exactly as you would.
 - `--wait N` returns when the line has stopped working and its screen has been still for 1.5 s, and prints the screen.
 - `sb mcp` serves the same as MCP tools for agents outside Switchboard, e.g. `claude mcp add switchboard -- sb mcp`.
+- **Past conversations for agents:** say "check the last chat about the launcher" and the agent finds it (`switchboard_chats`) and reads it (`switchboard_read_chat`): your prompts and its replies (only the turns that match, with a search), the files it changed, which it can then open, and the commands it ran. It works for Claude Code, Codex and OpenCode chats on Windows and in WSL, and for a line that's open now. `switchboard_search_output` searches what every line printed, for agents that keep no transcript.
 - **`/split <task>`** (a Claude Code and Codex skill, from Settings → Agents → Install): the agent reads the code, cuts the task into pieces that own separate files, writes a complete prompt for each, and runs `sb split` to open one line per piece, with the agent, model, effort and (optionally) git worktree each needs. Add `--plan` to get copy-paste prompts instead. Each piece is told it's part of a split, works only on its part and reports back to the lead.
 - **Settings → Agents → Install** puts `sb` in `~/.local/bin` (on Windows and in WSL; it won't replace an `sb` that isn't Switchboard's) and adds a `/switchboard` skill to Claude Code and Codex that teaches them all of this. Inside a line `sb` is already on PATH.
 - Several profiles or a PIN: set `SWITCHBOARD_PERSON` (and `SWITCHBOARD_PIN`). Another machine: `SWITCHBOARD_URL` and `SWITCHBOARD_TOKEN`.

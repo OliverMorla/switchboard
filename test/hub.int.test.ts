@@ -559,7 +559,20 @@ describe.skipIf(!pty)('hub end to end', () => {
       path.join(projects, `${old}.jsonl`),
       [
         { type: 'user', sessionId: old, cwd: repo, gitBranch: 'main', timestamp: '2026-11-20T10:00:00Z', message: { role: 'user', content: 'Make the webshop header sticky' } },
-        { type: 'assistant', sessionId: old, cwd: repo, timestamp: '2026-11-20T10:05:00Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] } }
+        {
+          type: 'assistant',
+          sessionId: old,
+          cwd: repo,
+          timestamp: '2026-11-20T10:05:00Z',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Done. The sticky header notes are in docs/HEADER.md.' },
+              { type: 'tool_use', name: 'Write', input: { file_path: `${repo}/docs/HEADER.md`, content: '# Header' } },
+              { type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }
+            ]
+          }
+        }
       ]
         .map((x) => JSON.stringify(x))
         .join('\n') + '\n'
@@ -573,12 +586,29 @@ describe.skipIf(!pty)('hub end to end', () => {
       const listed = (await sb(['chats', '--in', 'webshop', '--json'])).json().data
       expect(listed.map((x: { id: string }) => x.id)).toEqual([old]) // not the other folder's
       expect((await sb(['chats', '--all', '--json'])).json().data.length).toBe(2)
+      // Reading one back: no id means the newest here; words find the turns (and the chat).
+      const rd = await sb(['chats', 'read', '--in', 'webshop'])
+      expect(rd.code, rd.err).toBe(0)
+      expect(rd.out).toContain('“Make the webshop header sticky” · Claude Code')
+      expect(rd.out).toContain(`Files it changed (1):\n  ${repo}/docs/HEADER.md`)
+      expect(rd.out).toContain('$ npm test')
+      expect(rd.out).toMatch(/\[0\] You[^\n]*\n  Make the webshop header sticky/)
+      expect(rd.out).toMatch(/\[1\] Claude Code[^\n]*\n  Done\. The sticky header notes/)
+      const hit = (await sb(['chats', 'read', old.slice(0, 8), 'notes', '--around', '0', '--json'])).json().data
+      expect(hit).toMatchObject({ total: 2, matches: 1, turns: [{ i: 1, who: 'agent' }] })
+      expect((await sb(['chats', 'read', 'unrelated', '--all'])).out).toContain('“Unrelated work”')
+      expect((await sb(['chats', 'read', 'nothing-says-this', '--in', 'webshop'])).err).toMatch(/No conversation mentioning "nothing-says-this" in webshop/)
+      expect((await sb(['chats', 'read', old.slice(0, 8), '--files'])).out).not.toContain('[0] You')
+      expect((await sb(['chats', '--since', 'soon'])).err).toMatch(/--since takes a time/)
+      expect((await sb(['search', 'zz-nothing-printed-this'])).out).toMatch(/Nothing any line printed matches/)
       // A working line isn't interrupted (the chat opens beside it); an idle one switches in place.
       await until(() => hub.sessions.get(b.id)!.state !== 'working', 10000)
       const sw = await sb(['chats', 'open', old.slice(0, 8), '--into', b.id])
       expect(sw.out).toMatch(/Switched @claude-2 to “Make the webshop header sticky”/)
       await until(() => args(b.id).includes(`--resume ${old}`), 8000)
       expect(hub.sessions.get(b.id)!.chatId).toBe(old)
+      // An open line's conversation, by the line.
+      expect((await sb(['chats', 'read', '--line', b.id])).out).toContain('“Make the webshop header sticky”')
     } finally {
       process.env.HOME = realHome
     }
