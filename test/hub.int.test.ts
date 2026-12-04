@@ -192,6 +192,25 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect((await post('24681357')).status).toBe(404)
   })
 
+  it('trades a one-time pairing link for the pairing, once', async () => {
+    const at = `http://127.0.0.1:${hub.port}/pair`
+    const post = (invite: unknown): Promise<Response> => fetch(at, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ invite, device: 'Pixel' }) })
+    const invites = (hub as unknown as { invites: { create(): string } }).invites
+    const code = invites.create()
+    const ok = await post(code)
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toEqual({ token: 'tok' })
+    // Used once, it's spent; made-up codes and the wrong type get nothing.
+    const again = await post(code)
+    expect(again.status).toBe(401)
+    expect((await again.json()).error).toMatch(/expired or was already used/)
+    expect((await post('nope')).status).toBe(401)
+    expect((await post(42)).status).toBe(401)
+    // Without Telegram linked, there's nothing to send it to.
+    c.send({ t: 'pairInviteTelegram', rid: 73 })
+    expect((await c.wait('error', (m) => /Link Telegram first/.test(m.message))).message).toBeTruthy()
+  })
+
   it('gives each line a call sign and passes messages between them', async () => {
     c.send({ t: 'create', rid: 1, cols: 100, rows: 30 })
     c.send({ t: 'create', rid: 2, cols: 100, rows: 30 })
@@ -680,6 +699,11 @@ describe.skipIf(!pty)('hub end to end', () => {
     c.send({ t: 'saveProfiles', defaultProfileId: 'codex', profiles: [codex] as never })
     await c.wait('profiles', (m) => !m.profiles.some((p) => p.id === 'claude'))
   }, 120000)
+
+  it('updates agents only when there is something to run, in a line named for it', async () => {
+    c.send({ t: 'setupRun', rid: 191, action: 'update', id: 'all', ids: ['no-such-agent'], cols: 100, rows: 30 })
+    expect((await c.wait('error', (m) => m.rid === 191)).message).toMatch(/nothing to update/)
+  })
 
   it('turns mouse reporting off when a line\'s program dies, so the next one gets no stray keys', async () => {
     c.send({ t: 'create', rid: 70, cols: 100, rows: 30 })

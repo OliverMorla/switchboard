@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { ChevronRight, ClipboardPaste, Laptop, Monitor } from 'lucide-react'
-import { forgetBrowserToken } from '@/lib/hubs'
+import { forgetBrowserToken, inviteError } from '@/lib/hubs'
 import { deviceName } from '@/lib/push'
 
 interface PairInfo {
@@ -48,6 +48,11 @@ export function Pairing({ stale }: { stale?: boolean }) {
             </p>
             {info?.refusal && <p className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-[13.5px] text-danger">{info.refusal}</p>}
           </>
+        )}
+        {inviteError && (
+          <p role="alert" className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-[13.5px] text-danger">
+            {inviteError}
+          </p>
         )}
         {stale && (
           <button className="btn mt-6" onClick={() => (forgetBrowserToken(), location.reload())}>

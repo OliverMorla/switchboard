@@ -63,6 +63,7 @@ export function parseAgent(raw: unknown): { agent: AgentDef } | { error: string 
       gates: gates?.length ? gates : undefined,
       declineTo: strings(r.declineTo)?.map((x) => x.toLowerCase()),
       install: Object.values(install).some(Boolean) ? install : undefined,
+      update: str(r.update),
       strengths: strings(r.strengths, 12),
       sessionId: placeholder(r.sessionId, '{id}'),
       fork: placeholder(r.fork, '{id}'),

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import type { AgentDef, Profile, SetupState } from '../../shared/protocol'
 import { expandHome, which } from './env'
+import { shellQuote } from './mcp'
 
 const isWin = process.platform === 'win32'
 
@@ -155,6 +156,23 @@ export function installFor(a: AgentDef, where: 'local' | 'wsl'): string | undefi
   return isWin ? a.install?.win : process.platform === 'darwin' ? (a.install?.mac ?? a.install?.linux) : a.install?.linux
 }
 
+/** How to bring an agent up to date here: its own updater, else its installer again (they fetch the latest). */
+export function updateFor(a: AgentDef, where: 'local' | 'wsl'): string | undefined {
+  return a.update ?? installFor(a, where)
+}
+
+/** One script that updates several agents in a row, saying which is which, going on after a failure. */
+export function updateScript(steps: { name: string; cmd: string }[], shell: 'powershell' | 'sh'): string {
+  const q = (s: string): string => (shell === 'powershell' ? `'${s.replace(/'/g, "''")}'` : shellQuote(s))
+  return steps
+    .map(({ name, cmd }) =>
+      shell === 'powershell'
+        ? `Write-Host ''; Write-Host ${q(`== Updating ${name} ==`)}; try { ${cmd} } catch { Write-Host $_ }`
+        : `echo; echo ${q(`== Updating ${name} ==`)}; { ${cmd}; } || echo ${q(`${name}: the update didn't finish.`)}`
+    )
+    .join('; ')
+}
+
 /** What's installed, for the Setup page. Takes a few seconds the first time (WSL start-up). */
 export async function scanSetup(o: {
   agents: AgentDef[]
@@ -216,6 +234,7 @@ export async function scanSetup(o: {
       local: local[a.command] ?? null,
       wsl: wsl ? (wsl[a.command] ?? null) : undefined,
       install: a.install,
+      update: a.update,
       login: a.login,
       strengths: a.strengths,
       configEnv: a.configEnv,

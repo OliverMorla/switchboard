@@ -151,6 +151,28 @@ describe('sidebar groups', () => {
     expect(folderName('C:\\a\\b')).toBe('b')
   })
 
+  it('says where a project group runs when its lines agree (Windows hubs)', () => {
+    const win = proj('local:C:/p/site', 'site')
+    const g = railSections(
+      [
+        line({ id: 'w1', project: site, side: 'wsl' }),
+        line({ id: 'w2', project: win, side: 'local' }),
+        line({ id: 'm1', project: { ...proj('general:wsl', 'General') }, side: 'wsl' }),
+        line({ id: 'm2', project: { ...proj('general:local', 'General') }, side: 'local' }),
+        line({ id: 'x', project: api })
+      ],
+      view({}),
+      label
+    )
+    const by = (k: string) => g.find((x) => x.key === k)!
+    expect(by('p:wsl:/p/site').side).toBe('wsl')
+    expect(by('p:local:C:/p/site').side).toBe('local')
+    // Mixed (General on both sides) or unknown (not a Windows hub): each line says it instead.
+    expect(by('general').side).toBeUndefined()
+    expect(by('p:wsl:/p/api').side).toBeUndefined()
+    expect(railSections([line({ id: 'z', side: 'wsl' })], view({ group: 'status' }), label)[0].side).toBeUndefined()
+  })
+
   describe('helpers under the line that opened them', () => {
     const up = (id: string, name = 'claude') => ({ id, name })
     const fam = [

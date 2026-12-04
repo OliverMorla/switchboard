@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Plus, RefreshCw, Star, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Plus, RefreshCw, Send, Star, Trash2, X } from 'lucide-react'
 import { BASE_KINDS, kindMeta, LAMP_SWATCHES } from '@shared/kinds'
-import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere, SharedPort } from '@shared/protocol'
+import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere, SharedPort, TailscaleFix } from '@shared/protocol'
 import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, ScreenDevices, SummonRow, VoiceRow } from './SettingsMore'
 import { SigninAccess } from './SigninAccess'
 import { Field, Row, Section, Switch, ThemePicker } from './ui'
@@ -555,6 +555,7 @@ function DevicesTab() {
       {r.error && (
         <div className="mt-4 flex items-start gap-3 rounded-[11px] bg-danger-soft px-4 py-3 text-[13px] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
           <span className="flex-1">{r.error}</span>
+          {r.fix && <TailscaleFixButton fix={r.fix} />}
           {r.actionUrl && (
             <button className="btn !h-7 flex-none" onClick={() => openLink(r.actionUrl!)}>
               Open Tailscale <ExternalLink size={13} />
@@ -588,6 +589,15 @@ function DevicesTab() {
                   </button>
                 </div>
               </div>
+              {info.options.telegram.linked && (
+                <div>
+                  <div className="font-medium text-chalk">Send it to your phone</div>
+                  <p className="mt-1 text-fog">A link for Telegram that works once, for 10 minutes. Or send /pair to the bot.</p>
+                  <button className="btn mt-2" onClick={() => void hub.pairInviteTelegram().then((d) => d?.message && toast(d.message))}>
+                    <Send size={14} /> Send to Telegram
+                  </button>
+                </div>
+              )}
               <button className="text-[12px] text-smoke hover:text-fog" onClick={() => hub.resetPairing()}>
                 Reset pairing (signs out every other device)
               </button>
@@ -799,6 +809,32 @@ function TerminalTab() {
         </div>
       </div>
     </Section>
+  )
+}
+
+/** The one step that gets Tailscale ready: install it, sign in, or turn it on. */
+function TailscaleFixButton({ fix }: { fix: TailscaleFix }) {
+  const [busy, setBusy] = useState(false)
+  const run = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      if (fix === 'install') {
+        const d = await hub.setupRun('basic', 'tailscale', { where: 'local' })
+        if (d) toast('Installing Tailscale in a new line. Turn access on again when it’s done.')
+        return
+      }
+      const d = await hub.tailscaleFix(fix)
+      if (d?.id) openLink(d.id)
+      if (d?.message) toast(d.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const label = fix === 'install' ? 'Install Tailscale' : fix === 'login' ? 'Sign in to Tailscale' : 'Turn on Tailscale'
+  return (
+    <button className="btn !h-7 flex-none" disabled={busy} aria-busy={busy} onClick={() => void run()}>
+      {busy ? 'Working…' : label}
+    </button>
   )
 }
 

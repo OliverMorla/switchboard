@@ -52,6 +52,19 @@ export interface RailSection {
   kids: Record<string, number>
   /** Lines hidden because a line above them has its helpers folded. */
   hidden: string[]
+  /** On a Windows hub, where a project group's lines run: WSL or Windows itself. */
+  side?: Side
+}
+
+export type Side = 'local' | 'wsl'
+
+/** Where a line runs, on a Windows hub (undefined elsewhere). */
+export const sideOf = (s: SessionInfo): Side | undefined => s.side
+
+/** Short and long names for a side, for tags and screen readers. */
+export const SIDE_LABEL: Record<Side, { tag: string; long: string }> = {
+  wsl: { tag: 'WSL', long: 'Runs in WSL' },
+  local: { tag: 'Win', long: 'Runs on Windows' }
 }
 
 const needsYou = (s: SessionInfo): boolean => s.state === 'waiting' || !!s.limit || !!s.gate
@@ -198,10 +211,13 @@ function flatSections(sessions: SessionInfo[], view: RailView, agentLabel: (kind
     if (cur) cur.items.push(s)
     else groups.set(g.key, { ...g, items: [s] })
   }
-  const list = [...groups.values()].map((g) => ({
-    ...g,
-    items: sortLines(g.items, view.sort)
-  }))
+  const list = [...groups.values()].map((g) => {
+    const items = sortLines(g.items, view.sort)
+    // A project group says where it runs when its lines agree (Windows hubs only).
+    const sides = new Set(items.map(sideOf))
+    const side = view.group === 'project' && sides.size === 1 ? [...sides][0] : undefined
+    return { ...g, items, ...(side ? { side } : {}) }
+  })
   // A group with a live line ranks above one with only ended lines.
   const live = (g: { items: SessionInfo[] }): number => (g.items[0].state === 'exited' ? 1 : 0)
   const lead = sortLines(

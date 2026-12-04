@@ -9,7 +9,7 @@ import { isDesktop } from '@/lib/platform'
 import { keys } from '@/lib/shortcuts'
 import { lineSubtitle, openGeneral, openLine } from '@/lib/lines'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
-import { kidsKey, railOrder, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView } from '@/lib/railGroups'
+import { kidsKey, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
 import { Kbd } from './Kbd'
 import { LineContextMenu } from './LineMenu'
 import { SessionLamp } from './Lamp'
@@ -203,6 +203,7 @@ function Section({ g, open, numbers, inGroup }: { g: RailSection; open: boolean;
         >
           <ChevronRight size={13} aria-hidden className={`flex-none text-smoke transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
           <span className="truncate">{g.label}</span>
+          {g.side && <SideTag side={g.side} />}
           <span className="flex-none text-[11.5px] font-normal text-smoke" aria-label={`${g.items.length} line${g.items.length === 1 ? '' : 's'}${live < g.items.length ? `, ${live} running` : ''}`}>
             {g.items.length}
           </span>
@@ -251,10 +252,21 @@ function Rows({ g, numbers, inGroup }: { g: RailSection; numbers: Map<string, nu
         const through: number[] = []
         for (let l = 1; l < level; l++) if (more(l)) through.push(l)
         return (
-          <LineRow key={s.id} s={s} n={numbers.get(s.id) ?? 99} inGroup={inGroup} depth={depth} last={level > 0 && !more(level)} through={through} nested={!!under} kids={g.kids[s.id] ?? 0} />
+          <LineRow key={s.id} s={s} n={numbers.get(s.id) ?? 99} inGroup={inGroup} depth={depth} last={level > 0 && !more(level)} through={through} nested={!!under} kids={g.kids[s.id] ?? 0} groupSide={g.side} />
         )
       })}
     </>
+  )
+}
+
+/** WSL or Win: where a line (or a project group's lines) runs, on a Windows hub. */
+function SideTag({ side }: { side: Side }) {
+  const l = SIDE_LABEL[side]
+  return (
+    <span className="tag flex-none !h-4 !px-1.5" title={l.long}>
+      <span aria-hidden>{l.tag}</span>
+      <span className="sr-only">, {l.long.toLowerCase()}</span>
+    </span>
   )
 }
 
@@ -270,7 +282,8 @@ function LineRow({
   last = false,
   nested = false,
   kids = 0,
-  through = []
+  through = [],
+  groupSide
 }: {
   s: SessionInfo
   n: number
@@ -281,6 +294,8 @@ function LineRow({
   kids?: number
   /** Shallower levels whose guide runs on past this row. */
   through?: number[]
+  /** Where the group's lines run, when its header already says so. */
+  groupSide?: Side
 }) {
   const level = Math.min(depth, MAX_DEPTH)
   const folded = useStore((st) => st.railView.collapsed.includes(kidsKey(s.id)))
@@ -364,7 +379,10 @@ function LineRow({
           />
         ) : (
           <>
-            <span className={`block truncate text-[13px] ${active || visible ? 'text-chalk' : 'text-chalk/85'} font-medium`}>{s.title}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={`truncate text-[13px] ${active || visible ? 'text-chalk' : 'text-chalk/85'} font-medium`}>{s.title}</span>
+              {s.side && s.side !== groupSide && <SideTag side={s.side} />}
+            </span>
             <span className={`block truncate text-[11.5px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>
               <span className="text-fog/80">@{s.name}</span>
               {s.parent && !nested && <span className="text-fog/80"> · for @{s.parent.name}</span>}

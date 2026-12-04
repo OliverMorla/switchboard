@@ -113,7 +113,7 @@ export function NotifyTab() {
         </div>
       ) : (
         <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-          <Row label={`Linked to ${tg.chat ?? 'your chat'}`} hint="Send /status to the bot to see what every line is doing.">
+          <Row label={`Linked to ${tg.chat ?? 'your chat'}`} hint="Send /status to the bot to see what every line is doing, or /pair for a one-time link to pair a phone (needs control from Telegram).">
             <div className="flex gap-1.5">
               <button className="btn" onClick={() => void hub.telegramTest().then((r) => r?.message && toast(r.message))}>
                 Send test

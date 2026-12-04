@@ -638,7 +638,7 @@ class HubClient {
   setup(): Promise<SetupState | null> {
     return this.request((rid) => ({ t: 'setup', rid }))
   }
-  setupRun(action: 'install' | 'login' | 'basic', id: string, o: { where?: 'local' | 'wsl'; profileId?: string } = {}): Promise<Done | null> {
+  setupRun(action: 'install' | 'login' | 'basic' | 'update', id: string, o: { where?: 'local' | 'wsl'; profileId?: string; ids?: string[] } = {}): Promise<Done | null> {
     return this.request((rid) => ({ t: 'setupRun', rid, action, id, ...o, cols: 120, rows: 32 }))
   }
   addAccount(agent: string, label?: string): Promise<Done | null> {
@@ -652,6 +652,14 @@ class HubClient {
   telegramUnlink = (): void => this.send({ t: 'telegramUnlink' })
   telegramTest(): Promise<Done | null> {
     return this.request((rid) => ({ t: 'telegramTest', rid }))
+  }
+  /** Sign in to Tailscale or turn it on; `id` of the answer is the sign-in page, when there is one. */
+  tailscaleFix(step: 'login' | 'up'): Promise<Done | null> {
+    return this.request((rid) => ({ t: 'tailscaleFix', rid, step }))
+  }
+  /** Send a one-time pairing link to the linked Telegram chat. */
+  pairInviteTelegram(): Promise<Done | null> {
+    return this.request((rid) => ({ t: 'pairInviteTelegram', rid }))
   }
   localServer(action: 'start' | 'stop'): Promise<Done | null> {
     return this.request((rid) => ({ t: 'localServer', rid, action }))

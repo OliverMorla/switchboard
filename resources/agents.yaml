@@ -69,6 +69,8 @@
     mac: curl -fsSL https://claude.ai/install.sh | bash
     linux: curl -fsSL https://claude.ai/install.sh | bash
     url: https://code.claude.com/docs/en/setup
+  # Its own updater (code.claude.com/docs/en/setup). Agents without `update` run their installer again.
+  update: claude update
   color: "#E8875D"
 
 - id: codex

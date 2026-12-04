@@ -20,7 +20,8 @@ const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const background = process.argv.includes('--background')
 
-if (!app.requestSingleInstanceLock()) app.quit()
+// `--quit` (Quit Switchboard in the taskbar icon's menu) goes to the running app; with none running, there's nothing to do.
+if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) app.quit()
 
 const userData = app.getPath('userData')
 // Remote input and the controller bridge build their own small programs here (winhelper.ts).
@@ -205,8 +206,9 @@ function refreshTray(): void {
       ...(sharing ? [{ label: `Stop sharing with ${sharing.name}`, click: () => share.stop(true) }] : []),
       { type: 'separator' },
       { label: 'Open Switchboard', click: showWindow },
-      { label: 'Close window (lines keep running)', click: quitApp },
-      { label: 'Stop hub and end all lines…', click: () => void stopHub() }
+      { label: 'Close app, keep lines running', click: quitApp },
+      { type: 'separator' },
+      { label: 'Quit Switchboard', click: () => void quitAll() }
     ])
   )
 }
@@ -225,17 +227,20 @@ function quitApp(): void {
   app.quit()
 }
 
+/** Quit Switchboard: every line, the hub and the app. Lines can be resumed next time. */
+const quitAll = (): Promise<void> => stopHub()
+
 /** Ends every line (they can resume later) and the hub process. */
 async function stopHub(): Promise<void> {
   const live = link.hub?.live ?? 0
   if (live > 0) {
     const r = await dialog.showMessageBox({
       type: 'warning',
-      buttons: ['Stop hub', 'Cancel'],
+      buttons: ['Quit Switchboard', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
-      message: `End ${live} live line${live === 1 ? '' : 's'}?`,
+      message: `Quit Switchboard and end ${live} live line${live === 1 ? '' : 's'}?`,
       detail: 'Agents that support it can pick their conversation back up next time.'
     })
     if (r.response !== 0) return
@@ -339,7 +344,7 @@ function registerIpc(): void {
   })
 }
 
-app.on('second-instance', showWindow)
+app.on('second-instance', (_e, argv) => (argv.includes('--quit') ? void quitAll() : showWindow()))
 app.on('activate', showWindow)
 // Lines live in the hub; with no window the app stays in the tray.
 app.on('window-all-closed', () => {})
@@ -368,6 +373,11 @@ void app.whenReady().then(async () => {
 
   await ensureHub(hubPaths).catch((e: Error) => dialog.showErrorBox('Switchboard', e.message))
   ensureTray()
+  // Right-click on the taskbar icon: Quit Switchboard, besides Windows' own "Close window".
+  if (process.platform === 'win32')
+    app.setUserTasks([
+      { program: process.execPath, arguments: '--quit', iconPath: process.execPath, iconIndex: 0, title: 'Quit Switchboard', description: 'End every line and close Switchboard' }
+    ])
   link.on('hub', refreshTray)
   // The hub went away (crash, or stopped elsewhere): start it again, its lines come back ready to resume.
   // Not while quitting: an installer closing Switchboard must not see a new hub appear.

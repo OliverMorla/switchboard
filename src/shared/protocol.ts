@@ -50,6 +50,8 @@ export interface AgentDef {
   status?: string[]
   /** Where to get it, for the Setup page. */
   install?: { win?: string; mac?: string; linux?: string; url?: string }
+  /** Its own update command (`claude update`); without one, running `install` again updates it. */
+  update?: string
   /** Arguments that start a new conversation with an id Switchboard picks (`{id}`, a UUID). */
   sessionId?: string[]
   /** Arguments that open a copy of conversation `{id}` (with `sessionId`, the copy gets its id too). */
@@ -208,6 +210,7 @@ export interface SetupAgent {
   /** Version found in WSL (Windows hubs), null when missing, undefined when there's no WSL. */
   wsl?: string | null
   install?: { win?: string; mac?: string; linux?: string; url?: string }
+  update?: string
   login?: string[]
   strengths?: string[]
   /** Signed in, by where it's installed; null when it couldn't tell, undefined when it can't be checked. */
@@ -588,6 +591,9 @@ export interface PersonInfo {
 /** Tailscale HTTPS, the tailnet address over HTTP, or the local network (no Tailscale). */
 export type RemoteMode = 'serve' | 'direct' | 'lan'
 
+/** A step Switchboard can take when Tailscale isn't ready. */
+export type TailscaleFix = 'install' | 'login' | 'up'
+
 export interface RemoteStatus {
   enabled: boolean
   mode: RemoteMode
@@ -599,6 +605,8 @@ export interface RemoteStatus {
   error?: string
   /** A Tailscale page the user must visit (e.g. to enable HTTPS certificates). */
   actionUrl?: string
+  /** What Switchboard can do about the error: install Tailscale, sign in, or turn it on. */
+  fix?: TailscaleFix
   tailnet?: { dnsName: string; ip?: string; peers: { name: string; os: string; online: boolean; dnsName?: string }[] }
 }
 
@@ -873,7 +881,7 @@ export type ClientMsg =
   | { t: 'screenPick'; display: string }
   | { t: 'setup'; rid: number }
   /** Open a line that installs an agent (`install`) or signs in to it (`login`). */
-  | { t: 'setupRun'; rid: number; action: 'install' | 'login' | 'basic'; id: string; where?: 'local' | 'wsl'; profileId?: string; cols: number; rows: number }
+  | { t: 'setupRun'; rid: number; action: 'install' | 'login' | 'basic' | 'update'; id: string; where?: 'local' | 'wsl'; profileId?: string; cols: number; rows: number; ids?: string[] }
   /** Add another account for an agent: a new line with its own config folder. */
   | { t: 'addAccount'; rid: number; agent: string; label?: string }
   | { t: 'saveTools'; tools: SharedTool[] }
@@ -902,6 +910,8 @@ export type ClientMsg =
   | { t: 'telegramLink'; rid: number; token: string }
   | { t: 'telegramUnlink' }
   | { t: 'telegramTest'; rid: number }
+  | { t: 'pairInviteTelegram'; rid: number }
+  | { t: 'tailscaleFix'; rid: number; step: 'login' | 'up' }
   | { t: 'localServer'; rid: number; action: 'start' | 'stop' }
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──

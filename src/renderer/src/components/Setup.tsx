@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Check, Cpu, Download, ExternalLink, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
+import { ArrowUpCircle, Check, Cpu, Download, ExternalLink, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
 import type { SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/platform'
@@ -27,9 +27,20 @@ export function SetupTab() {
   }, [])
   useEffect(() => void scan(), [scan])
 
-  const run = async (action: 'install' | 'login' | 'basic', id: string, where?: 'local' | 'wsl', profileId?: string): Promise<void> => {
+  const run = async (action: 'install' | 'login' | 'basic' | 'update', id: string, where?: 'local' | 'wsl', profileId?: string): Promise<void> => {
     const r = await hub.setupRun(action, id, { where, profileId })
     if (r) useStore.setState({ settings: null })
+  }
+
+  // Update every installed agent: one line on this computer, one in WSL, each agent in turn.
+  const updatable = (where: 'local' | 'wsl'): string[] => (st ? st.agents.filter((a) => (where === 'local' ? a.local : a.wsl) && canUpdate(a, where, st.platform)).map((a) => a.id) : [])
+  const updateAll = async (): Promise<void> => {
+    let opened = false
+    for (const where of ['local', 'wsl'] as const) {
+      const ids = updatable(where)
+      if (ids.length) opened = !!(await hub.setupRun('update', 'all', { where, ids })) || opened
+    }
+    if (opened) useStore.setState({ settings: null })
   }
 
   const o = info?.options
@@ -44,6 +55,11 @@ export function SetupTab() {
         <button className="btn" onClick={() => void scan()} disabled={busy}>
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> {busy ? 'Checking…' : 'Check again'}
         </button>
+        {st && admin && updatable('local').length + updatable('wsl').length > 0 && (
+          <button className="btn" onClick={() => void updateAll()} title="Runs each installed agent's update in a line you can watch">
+            <ArrowUpCircle size={14} /> Update all agents
+          </button>
+        )}
         {st && <span className="text-[12px] text-smoke">{missing ? `${st.agents.length - missing} of ${st.agents.length} agents installed` : 'Every agent is installed'}</span>}
       </div>
 
@@ -71,7 +87,7 @@ export function SetupTab() {
 
           <Group title="Agents" hint="Each one signs in with its own account, through its own sign-in. Switchboard never sees or stores your logins.">
             {st.agents.map((a) => (
-              <AgentRow key={a.id} a={a} wslAvailable={st.wslAvailable} run={run} onAccount={() => void scan()} />
+              <AgentRow key={a.id} a={a} wslAvailable={st.wslAvailable} platform={st.platform} run={run} onAccount={() => void scan()} />
             ))}
           </Group>
 
@@ -184,7 +200,26 @@ function InstallBtn({ onClick, label }: { onClick: () => void; label?: string })
   )
 }
 
-function AgentRow({ a, wslAvailable, run, onAccount }: { a: SetupAgent; wslAvailable: boolean; run: (action: 'install' | 'login', id: string, where?: 'local' | 'wsl', profileId?: string) => Promise<void>; onAccount: () => void }) {
+/** Whether Switchboard can update this agent here: it has its own updater, or an installer for this system. */
+function canUpdate(a: SetupAgent, where: 'local' | 'wsl', platform: string): boolean {
+  if (a.update) return true
+  if (where === 'wsl') return !!a.install?.linux
+  return !!(platform === 'win32' ? a.install?.win : platform === 'darwin' ? (a.install?.mac ?? a.install?.linux) : a.install?.linux)
+}
+
+function AgentRow({
+  a,
+  wslAvailable,
+  platform,
+  run,
+  onAccount
+}: {
+  a: SetupAgent
+  wslAvailable: boolean
+  platform: string
+  run: (action: 'install' | 'login' | 'update', id: string, where?: 'local' | 'wsl', profileId?: string) => Promise<void>
+  onAccount: () => void
+}) {
   const installed = !!a.local || !!a.wsl
   const canWin = !!(a.install?.win || a.install?.mac || a.install?.linux)
   const where: 'local' | 'wsl' = a.local ? 'local' : 'wsl'
@@ -218,6 +253,16 @@ function AgentRow({ a, wslAvailable, run, onAccount }: { a: SetupAgent; wslAvail
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-5">
         {!a.local && canWin && <InstallBtn onClick={() => void run('install', a.id, 'local')} label={wslAvailable ? 'Windows' : undefined} />}
         {wslAvailable && a.wsl === null && a.install?.linux && <InstallBtn onClick={() => void run('install', a.id, 'wsl')} label="WSL" />}
+        {a.local && canUpdate(a, 'local', platform) && (
+          <button className="btn !h-8" onClick={() => void run('update', a.id, 'local')} title={`Get the newest ${a.name}${a.update ? ` (${a.update})` : ' (runs its installer again)'}`}>
+            <ArrowUpCircle size={13} /> Update{wslAvailable ? ' (Windows)' : ''}
+          </button>
+        )}
+        {wslAvailable && a.wsl && canUpdate(a, 'wsl', platform) && (
+          <button className="btn !h-8" onClick={() => void run('update', a.id, 'wsl')} title={`Get the newest ${a.name} in WSL`}>
+            <ArrowUpCircle size={13} /> Update (WSL)
+          </button>
+        )}
         {installed && (
           <button className="btn !h-8" onClick={() => void run('login', a.id, where)}>
             <KeyRound size={13} /> Sign in

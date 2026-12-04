@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { AtSign, Code, Columns2, Copy, CopyPlus, FolderOpen, PanelRight, Pencil, Play, Power, RotateCcw, Trash2 } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { openInEditor, usePreferredEditor } from '@/lib/editors'
+import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem } from './Menu'
@@ -27,6 +27,9 @@ export function LineContextMenu({
   onEdit: (what: 'title' | 'name') => void
 }) {
   const editor = usePreferredEditor()
+  // Every editor found on the hub computer (VS Code, Cursor…), the one you picked first; at most four.
+  const all = useEditors()
+  const editors = editor ? [editor, ...all.filter((e) => e.id !== editor.id)].slice(0, 4) : []
   const visible = useStore((st) => st.panes.includes(s.id))
   const canSplit = useStore((st) => st.panes.length < 4)
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
@@ -92,11 +95,11 @@ export function LineContextMenu({
             Duplicate with this conversation
           </MenuItem>
         )}
-        {editor && (
-          <MenuItem icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: s.id }, editor.id)}>
-            Open in {editor.name}
+        {editors.map((e) => (
+          <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: s.id }, e.id)}>
+            Open in {e.name}
           </MenuItem>
-        )}
+        ))}
         <MenuDivider />
         {ended ? (
           <MenuItem icon={s.resumable ? <Play size={14} /> : <RotateCcw size={14} />} onClick={() => (s.resumable ? hub.resume(s.id) : hub.restart(s.id))}>

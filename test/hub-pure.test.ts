@@ -7,7 +7,7 @@ import { allocName, baseName, checkName } from '../src/main/hub/names'
 import { detectStep, parseGitStatus, tailText } from '../src/main/hub/activity'
 import { briefName, buildBrief, pickupMessage, toWslPath } from '../src/main/hub/handoff'
 import { Attempts, checkPin, hashPin } from '../src/main/hub/people'
-import { onTailnet, pairRefusal } from '../src/main/hub/pairing'
+import { Invites, onTailnet, pairRefusal } from '../src/main/hub/pairing'
 import { History, matchLine, snippet, terms } from '../src/main/hub/history'
 import { migrate } from '../src/main/hub/config'
 import { parseMention, slugName } from '../src/shared/kinds'
@@ -630,5 +630,27 @@ describe('chat history per profile', () => {
     expect(sam).toEqual([path.join(own, 'claude'), path.join(own, 'codex'), path.join(own, 'opencode', 'data', 'opencode')])
     // Nothing of the owner's (or anyone else's) folders.
     for (const d of sam) expect(d.startsWith(own)).toBe(true)
+  })
+})
+
+describe('one-time pairing links', () => {
+  it('work once, inside their time, and only a few stay open', () => {
+    let t = 1000
+    const inv = new Invites(60_000, () => t)
+    const a = inv.create()
+    expect(a).toMatch(/^[\w-]{24}$/)
+    expect(inv.use(a)).toBe(true)
+    expect(inv.use(a)).toBe(false)
+    const late = inv.create()
+    t += 60_000
+    expect(inv.use(late)).toBe(false)
+    const codes = Array.from({ length: 7 }, () => inv.create())
+    expect(codes.filter((c) => inv.use(c))).toEqual(codes.slice(2))
+    expect(inv.use(undefined)).toBe(false)
+    expect(inv.use('')).toBe(false)
+    expect(inv.minutes).toBe(1)
+    const open = inv.create()
+    inv.clear()
+    expect(inv.use(open)).toBe(false)
   })
 })

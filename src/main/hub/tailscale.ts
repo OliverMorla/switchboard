@@ -1,8 +1,9 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { which } from './env'
 
 function binary(): string | null {
+  if (process.env.SB_TAILSCALE) return process.env.SB_TAILSCALE
   const known =
     process.platform === 'win32'
       ? ['C:\\Program Files\\Tailscale\\tailscale.exe']
@@ -30,12 +31,38 @@ export interface TailnetSelf {
   peers: { name: string; os: string; online: boolean; dnsName?: string }[]
 }
 
-export async function tailnetStatus(): Promise<TailnetSelf | { error: string }> {
+export type TailnetProblem = { error: string; fix?: 'install' | 'login' | 'up'; actionUrl?: string }
+
+/** Tailscale's BackendState, said plainly, with what Switchboard can do about it. */
+export function stateProblem(state: string): TailnetProblem {
+  switch (state) {
+    case 'NeedsLogin':
+      return { error: 'Tailscale isn’t signed in on this computer.', fix: 'login' }
+    case 'Stopped':
+      return { error: 'Tailscale is turned off on this computer.', fix: 'up' }
+    case 'NeedsMachineAuth':
+      return { error: 'This computer is waiting for approval in your Tailscale admin console.', actionUrl: 'https://login.tailscale.com/admin/machines' }
+    case 'Starting':
+    case 'NoState':
+      return { error: 'Tailscale is still starting. Try again in a moment.' }
+    default:
+      return { error: `Tailscale is ${state.toLowerCase()}.` }
+  }
+}
+
+export async function tailnetStatus(): Promise<TailnetSelf | TailnetProblem> {
+  if (!binary()) return { error: 'Tailscale isn’t installed on this computer.', fix: 'install' }
   const r = await run(['status', '--json'], 8000)
-  if (!r.ok) return { error: r.out.split('\n')[0] || 'Tailscale is not running.' }
+  if (!r.ok) {
+    // `status` fails outright when the Tailscale service isn't running at all.
+    if (/not running|failed to connect|connection refused|NeedsLogin|Logged out/i.test(r.out)) {
+      return /NeedsLogin|Logged out/i.test(r.out) ? stateProblem('NeedsLogin') : { error: 'Tailscale isn’t running on this computer.', fix: 'up' }
+    }
+    return { error: r.out.split('\n')[0] || 'Tailscale isn’t running.' }
+  }
   try {
     const j = JSON.parse(r.out)
-    if (j.BackendState && j.BackendState !== 'Running') return { error: `Tailscale is ${String(j.BackendState).toLowerCase()}.` }
+    if (j.BackendState && j.BackendState !== 'Running') return stateProblem(String(j.BackendState))
     const self = j.Self ?? {}
     return {
       dnsName: String(self.DNSName ?? '').replace(/\.$/, ''),
@@ -52,6 +79,51 @@ export async function tailnetStatus(): Promise<TailnetSelf | { error: string }> 
   } catch {
     return { error: 'Could not read Tailscale status.' }
   }
+}
+
+/** Tailscale's sign-in page in what `tailscale login` / `up` printed. */
+export function findLoginUrl(out: string): string | undefined {
+  return out.match(/https:\/\/login\.tailscale\.com\/a\/[\w-]+/)?.[0]
+}
+
+let signing: Promise<{ ok: boolean; url?: string; error?: string }> | null = null
+
+/**
+ * Sign this computer in to Tailscale (`login`), or turn it back on (`up`). Resolves with the
+ * sign-in page as soon as Tailscale prints it, or when the command ends. The command keeps
+ * running in the background until you finish in the browser (`done` then fires), five minutes at
+ * most.
+ */
+export function tailscaleSignIn(step: 'login' | 'up', done: (ok: boolean) => void): Promise<{ ok: boolean; url?: string; error?: string }> {
+  const bin = binary()
+  if (!bin) return Promise.resolve({ ok: false, error: 'Tailscale isn’t installed on this computer.' })
+  if (signing) return signing
+  signing = new Promise((resolve) => {
+    let out = ''
+    let answered = false
+    const answer = (r: { ok: boolean; url?: string; error?: string }): void => {
+      if (!answered) (answered = true), resolve(r)
+    }
+    const p = spawn(bin, [step], { windowsHide: true })
+    const kill = setTimeout(() => p.kill(), 5 * 60_000)
+    const read = (d: Buffer): void => {
+      out += d.toString()
+      const url = findLoginUrl(out)
+      if (url) answer({ ok: true, url })
+    }
+    p.stdout.on('data', read)
+    p.stderr.on('data', read)
+    p.on('error', (e) => answer({ ok: false, error: e.message }))
+    p.on('close', (code) => {
+      clearTimeout(kill)
+      signing = null
+      const ok = code === 0
+      const why = out.trim().split('\n').find((l) => /error|requires|denied|access/i.test(l)) ?? out.trim().split('\n')[0]
+      answer(ok ? { ok: true } : { ok: false, error: why ? `Tailscale said: ${why.slice(0, 200)}` : 'Tailscale didn’t start. Open the Tailscale app instead.' })
+      done(ok)
+    })
+  })
+  return signing
 }
 
 /** The Tailscale account behind a tailnet address (the device calling the hub directly). */

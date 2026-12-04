@@ -63,12 +63,12 @@ import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './disco
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
 import { Session, type Launch, type LineRecord } from './session'
 import { imageType, LineStore } from './store'
-import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
-import { onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
+import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
+import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
 import { cleanNics, realPower, restartCommand, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
 import { cleanSchedule, clock, describeSchedule, dueAt, LATE_MS, MAX_SCHEDULES, scheduleInfo, type StoredSchedule } from './schedule'
-import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, wslVersions } from './setup'
+import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, updateFor, updateScript, wslVersions } from './setup'
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
@@ -199,6 +199,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private attempts = new Attempts()
   /** Wrong pairing PINs, for every device together (so trying from many devices doesn't help). */
   private pairAttempts = new Attempts()
+  /** One-time pairing links sent through Telegram. */
+  private invites = new Invites()
   /** This machine's Tailscale account, looked up now and then. */
   private owner: { login?: string; at: number } = { at: 0 }
   private machineCache?: { at: number; list: Promise<{ machines: MachineInfo[]; error?: string }> }
@@ -720,12 +722,13 @@ export class Hub extends EventEmitter<HubEvents> {
       body += d
       if (body.length > 1024) return void req.destroy()
     }
-    let m: { pin?: unknown; device?: unknown } = {}
+    let m: { pin?: unknown; device?: unknown; invite?: unknown } = {}
     try {
       m = JSON.parse(body)
     } catch {
       /* answered below */
     }
+    if (m.invite !== undefined) return this.pairWithInvite(req, res, m)
     const stored = this.config.data.pairPin
     if (!stored) return this.json(res, 404, { error: 'Pairing with a PIN is off on this computer. Turn it on in Settings → Devices.' })
     const caller = await this.caller(req)
@@ -748,6 +751,39 @@ export class Hub extends EventEmitter<HubEvents> {
     this.log('system', 'pair.pin', `Paired a ${device} with the PIN`, { by: who })
     this.notify('security', `📱 A ${device}${who ? ` (${who})` : ''} paired with your PIN.`)
     this.json(res, 200, { token: this.token })
+  }
+
+  /** A device opened a one-time link (sent through Telegram): it gets the pairing, once. */
+  private async pairWithInvite(req: http.IncomingMessage, res: http.ServerResponse, m: { device?: unknown; invite?: unknown }): Promise<void> {
+    const device = typeof m.device === 'string' && m.device ? m.device.slice(0, 60) : uaDeviceName(String(req.headers['user-agent'] ?? ''))
+    const caller = await this.caller(req)
+    const who = caller.kind === 'tailnet' ? caller.login : undefined
+    const wait = this.pairAttempts.wait('invite')
+    if (wait) return this.json(res, 429, { error: `Too many tries. Try again in ${Math.ceil(wait / 1000)} s.`, wait })
+    if (!this.invites.use(m.invite)) {
+      this.pairAttempts.fail('invite')
+      this.log('system', 'pair.failed', `A ${device} opened a pairing link that had expired or was used`, { by: who })
+      return this.json(res, 401, { error: 'This pairing link has expired or was already used. Send /pair to your Switchboard bot for a new one.' })
+    }
+    this.pairAttempts.ok('invite')
+    this.log('system', 'pair.invite', `Paired a ${device} with a one-time link`, { by: who })
+    this.notify('security', `📱 A ${device}${who ? ` (${who})` : ''} paired with a one-time link.`)
+    this.json(res, 200, { token: this.token })
+  }
+
+  /** Send a one-time pairing link to the linked Telegram chat. Returns why it can't, or null. */
+  private async sendPairInvite(): Promise<string | null> {
+    if (!this.telegram.linked) return 'Link Telegram first, in Settings → Notifications.'
+    if (!this.remote.enabled || !this.remote.url) return 'Turn on access from other devices first, in Settings → Devices.'
+    const url = `${this.remote.url}/#invite=${this.invites.create()}`
+    const name = this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname()
+    await this.telegram.send(
+      `📱 Pair a device with Switchboard on ${name}\n\nOpen this on the phone or computer you want to add. It works once, for ${this.invites.minutes} minutes.${
+        this.remote.mode === 'lan' ? ' That device has to be on the same network as this computer.' : ' That device has to be on your tailnet.'
+      }\n\n${url}`
+    )
+    this.log('system', 'pair.invite.sent', 'Sent a one-time pairing link to Telegram')
+    return null
   }
 
   // ── Send my setup to… ──────────────────────────────────────────────────────
@@ -1627,6 +1663,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireLocal(c)
         this.requireAdmin(c)
         this.config.data.token = newToken()
+        this.invites.clear()
         this.config.save()
         this.log('system', 'pairing.reset', 'Reset pairing: every other device has to pair again')
         for (const other of this.clients) if (other.remote) other.ws.close(CLOSE_UNAUTHORIZED, 'Pairing reset')
@@ -1846,6 +1883,27 @@ export class Hub extends EventEmitter<HubEvents> {
         this.config.save()
         this.log('system', 'telegram', 'Unlinked Telegram', { by: c })
         return this.broadcastHub()
+      }
+      case 'tailscaleFix': {
+        this.requireLocal(c)
+        this.requireAdmin(c)
+        const rid = num(m.rid, 0)
+        const step = m.step === 'up' ? 'up' : 'login'
+        const mode = this.remote.mode
+        this.log('system', 'remote', step === 'up' ? 'Turned Tailscale on' : 'Started signing in to Tailscale')
+        // Once Tailscale is up, carry on with what the user asked for: access from other devices.
+        const r = await tailscaleSignIn(step, (ok) => {
+          if (ok && !this.remote.enabled) void this.setRemote(true, mode)
+        })
+        if (!r.ok) fail(r.error ?? 'Tailscale didn’t start.')
+        return this.send(c, { t: 'done', rid, message: r.url ? 'Finish signing in to Tailscale in your browser.' : 'Tailscale is on.', id: r.url })
+      }
+      case 'pairInviteTelegram': {
+        this.requireLocal(c)
+        this.requireAdmin(c)
+        const why = await this.sendPairInvite()
+        if (why) fail(why)
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: 'Sent. Open the link in Telegram on the device you want to add.' })
       }
       case 'telegramTest':
         this.requireAdmin(c)
@@ -3201,7 +3259,15 @@ export class Hub extends EventEmitter<HubEvents> {
       void this.telegram.send(rows.length ? rows.join('\n') : 'No lines are running.').catch(() => {})
       return
     }
-    if (/^\/start\b/.test(text)) return void this.telegram.send(`Linked to Switchboard on ${os.hostname()}. Send /status to see your lines.`).catch(() => {})
+    if (/^\/pair\b/.test(text)) {
+      // A pairing link is full access to this computer: only with control from Telegram on.
+      if (!tg.replies) return void this.telegram.send('Pairing links need "Control from Telegram". Turn it on in Switchboard → Settings → Notifications, or send the link from Settings → Devices.').catch(() => {})
+      this.log(admin.id, 'telegram', 'Asked for a pairing link from Telegram')
+      return void this.sendPairInvite()
+        .then((why) => (why ? this.telegram.send(why) : undefined))
+        .catch(() => {})
+    }
+    if (/^\/start\b/.test(text)) return void this.telegram.send(`Linked to Switchboard on ${os.hostname()}. Send /status to see your lines, or /pair for a link to pair a phone.`).catch(() => {})
     const target = this.telegram.lineFor(msg.reply_to_message?.message_id)
     if (!target) return void this.telegram.send('Reply to one of my messages to answer that line, or send /status.').catch(() => {})
     if (!tg.replies) return void this.telegram.send('Replies are off. Turn on "Control from Telegram" in Switchboard → Settings → Notifications.').catch(() => {})
@@ -3294,11 +3360,29 @@ export class Hub extends EventEmitter<HubEvents> {
       s.rename(`Sign in · ${profile.name}`)
       return s
     }
-    const cmd =
-      m.action === 'basic'
-        ? (basicInstall(m.id, where) ?? fail('Unknown tool.'))
-        : (installFor(this.agents.find((a) => a.id === m.id) ?? fail('Unknown agent.'), where) ?? fail('There’s no install command for this one here. Use its website.'))
-    const done = 'Done. Press Enter to close this line.'
+    const shell = where === 'wsl' || process.platform !== 'win32' ? 'sh' : 'powershell'
+    let cmd: string
+    let what: string
+    if (m.action === 'update') {
+      // One agent (`id`), or several in a row (`ids`, Update all): each with its own updater, else its installer.
+      const ids = Array.isArray(m.ids) ? m.ids.filter((x): x is string => typeof x === 'string').slice(0, 20) : [m.id]
+      const steps = ids.flatMap((id) => {
+        const a = this.agents.find((x) => x.id === id && x.agent)
+        const c = a && updateFor(a, where)
+        return a && c ? [{ name: a.name, cmd: c }] : []
+      })
+      if (!steps.length) fail('There’s nothing to update here. Use the agent’s website.')
+      cmd = updateScript(steps, shell)
+      what = steps.length === 1 ? `Update ${steps[0]!.name}` : 'Update agents'
+    } else {
+      cmd =
+        m.action === 'basic'
+          ? (basicInstall(m.id, where) ?? fail('Unknown tool.'))
+          : (installFor(this.agents.find((a) => a.id === m.id) ?? fail('Unknown agent.'), where) ?? fail('There’s no install command for this one here. Use its website.'))
+      what = `Install ${m.id}`
+    }
+    const done =
+      m.action === 'update' ? 'Done. Lines already running keep the old version until you restart them. Press Enter to close this line.' : 'Done. Press Enter to close this line.'
     let profile: Profile
     if (where === 'wsl') {
       profile = { id: `setup-${m.id}`, name: `Install ${m.id}`, kind: 'wsl', command: 'wsl.exe', args: ['--cd', '~', '-e', 'bash', '-lic', `${cmd}; echo; read -p ${shellQuote(done)} _`], color: BASE_KINDS.wsl!.color, enabled: true, agentKeys: false }
@@ -3309,10 +3393,10 @@ export class Hub extends EventEmitter<HubEvents> {
       const sh = process.env.SHELL || '/bin/zsh'
       profile = { id: `setup-${m.id}`, name: `Install ${m.id}`, kind: 'shell', command: sh, args: ['-lic', `${cmd}; echo; printf '%s' ${shellQuote(done)}; read _`], color: BASE_KINDS.shell!.color, enabled: true, agentKeys: false }
     }
-    const s = this.spawnLine(me, profile, { cols, rows })
-    s.rename(`Install ${m.id}${where === 'wsl' ? ' (WSL)' : ''}`)
+    const s = this.spawnLine(me, { ...profile, name: what }, { cols, rows })
+    s.rename(`${what}${where === 'wsl' ? ' (WSL)' : ''}`)
     this.setupLines.add(s.id)
-    this.log(me.id, 'setup', `Started installing ${m.id}${where === 'wsl' ? ' in WSL' : ''}: ${cmd}`, { sessionId: s.id, by: c })
+    this.log(me.id, 'setup', `${m.action === 'update' ? 'Started updating' : 'Started installing'} ${m.action === 'update' ? what.replace(/^Update /, '') : m.id}${where === 'wsl' ? ' in WSL' : ''}: ${cmd.slice(0, 300)}`, { sessionId: s.id, by: c })
     return s
   }
 
@@ -4150,7 +4234,7 @@ export class Hub extends EventEmitter<HubEvents> {
 
     const ts = await tailnetStatus()
     if ('error' in ts) {
-      this.remote = { enabled: false, mode, error: ts.error }
+      this.remote = { enabled: false, mode, error: ts.error, fix: ts.fix, actionUrl: ts.actionUrl }
       return this.broadcastHub()
     }
     let url: string

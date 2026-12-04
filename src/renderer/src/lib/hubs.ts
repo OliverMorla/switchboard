@@ -1,4 +1,5 @@
-import { desktop } from './platform'
+import { uaDeviceName } from '@shared/kinds'
+import { desktop, isTouch } from './platform'
 
 /** A hub this client can talk to: this machine, or another one on the tailnet. */
 export interface HubTarget {
@@ -11,6 +12,21 @@ export interface HubTarget {
 const SAVED = 'sb.hubs'
 const ACTIVE = 'sb.activeHub'
 const BROWSER_TOKEN = 'sb.token'
+
+/** Why the one-time link this page was opened with didn't work, for the pairing screen. */
+export let inviteError: string | undefined
+
+async function redeemInvite(invite: string): Promise<string | null> {
+  try {
+    const r = await fetch('./pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ invite, device: uaDeviceName(navigator.userAgent, isTouch) }), cache: 'no-store' })
+    const j = (await r.json().catch(() => ({}))) as { token?: unknown; error?: unknown }
+    if (r.ok && typeof j.token === 'string') return j.token
+    inviteError = typeof j.error === 'string' ? j.error : 'That pairing link didn’t work. Ask for a new one.'
+  } catch {
+    inviteError = 'Couldn’t reach this computer to use the pairing link. Check the connection and open it again.'
+  }
+  return null
+}
 
 export function savedHubs(): HubTarget[] {
   try {
@@ -59,6 +75,13 @@ export async function resolveTarget(): Promise<HubTarget | null> {
   if (paired) {
     localStorage.setItem(BROWSER_TOKEN, paired)
     history.replaceState(null, '', location.pathname + location.search)
+  }
+  // A one-time link (from Telegram) is traded for the pairing when it's opened.
+  const invite = hash.get('invite')
+  if (invite) {
+    history.replaceState(null, '', location.pathname + location.search)
+    const token = await redeemInvite(invite)
+    if (token) localStorage.setItem(BROWSER_TOKEN, token)
   }
   const token = localStorage.getItem(BROWSER_TOKEN)
   if (!token) return null
