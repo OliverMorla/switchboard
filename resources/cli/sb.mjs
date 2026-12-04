@@ -1260,7 +1260,7 @@ async function statusLine() {
   } catch {
     /* show what we can */
   }
-  post('usage', [JSON.stringify({ rate_limits: j.rate_limits, cost: j.cost })])
+  post('usage', [JSON.stringify({ rate_limits: j.rate_limits, cost: j.cost, model: j.model ? { id: j.model.id } : undefined })])
   const own = ownStatusLine(j.workspace?.project_dir)
   if (own) {
     const r = spawnSync(own, { shell: hookShell(), input, encoding: 'utf8', timeout: 5000, windowsHide: true })

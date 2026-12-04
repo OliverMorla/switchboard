@@ -21,12 +21,17 @@ function win(used: unknown, resets: unknown): UsageWindow | undefined {
  * What Claude Code passes its status line (code.claude.com/docs/en/statusline): `rate_limits`
  * (claude.ai plans, after the first reply) and `cost.total_cost_usd` (a list-price estimate).
  */
-export function fromStatusLine(j: unknown): { windows: Windows | null; cost?: number } {
-  const o = (j ?? {}) as { rate_limits?: Record<string, { used_percentage?: unknown; resets_at?: unknown }>; cost?: { total_cost_usd?: unknown } }
+export function fromStatusLine(j: unknown): { windows: Windows | null; cost?: number; model?: string } {
+  const o = (j ?? {}) as {
+    rate_limits?: Record<string, { used_percentage?: unknown; resets_at?: unknown }>
+    cost?: { total_cost_usd?: unknown }
+    model?: { id?: unknown }
+  }
   const r = o.rate_limits
   const windows = r && typeof r === 'object' ? { fiveHour: win(r.five_hour?.used_percentage, r.five_hour?.resets_at), week: win(r.seven_day?.used_percentage, r.seven_day?.resets_at) } : null
   const cost = typeof o.cost?.total_cost_usd === 'number' && Number.isFinite(o.cost.total_cost_usd) ? o.cost.total_cost_usd : undefined
-  return { windows: windows && (windows.fiveHour || windows.week) ? windows : null, cost }
+  const model = typeof o.model?.id === 'string' && /^[\w.:/@+=,[\]-]{1,80}$/.test(o.model.id) ? o.model.id : undefined
+  return { windows: windows && (windows.fiveHour || windows.week) ? windows : null, cost, model }
 }
 
 /** Codex's `rate_limits` (in its session logs): `primary` / `secondary`, each with `window_minutes`. */

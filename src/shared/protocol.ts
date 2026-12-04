@@ -60,6 +60,8 @@ export interface AgentDef {
   model?: string[]
   /** Arguments that set the reasoning effort; `{effort}` is replaced. */
   effort?: string[]
+  /** The model and effort every line starts with unless the line or its profile picks one. */
+  defaults?: { model?: string; effort?: string }
   /** What it's good at, shown on the Setup page and used to rank fallbacks. */
   strengths?: string[]
 }
@@ -570,6 +572,8 @@ export interface SessionInfo {
   exitCode: number | null
   createdAt: number
   lastActiveAt: number
+  /** When a person last typed into it: the sidebar's Recent order, so agent work doesn't reshuffle it. */
+  usedAt?: number
   agentKeys: boolean
   /** Message from the agent when it asked for attention (bell / OSC 9 / OSC 777). */
   note?: string
@@ -587,7 +591,16 @@ export interface SessionInfo {
   /** The line that opened this one (an agent starting a helper): its id and call sign then. */
   parent?: { id: string; name: string }
   /** Set when the agent printed its usage-limit message (or, with `warn`, that it's close). */
-  limit?: { text: string; at: number; warn?: boolean; next?: { profileId: string; name: string } }
+  limit?: {
+    text: string
+    at: number
+    warn?: boolean
+    next?: { profileId: string; name: string }
+    /** Only this model is used up (the plan has room left): its name, e.g. "Claude Fable 5.2". */
+    model?: string
+    /** The best model left for the line's task: switching keeps the conversation. */
+    switchTo?: { model: string; name: string }
+  }
   /** The fuller usage window of this line's sign-in (Claude Code and Codex report it). */
   usage?: { pct: number; window: '5h' | 'week'; resetsAt?: number }
   /** Paid API cost of this line today, in US dollars (Claude Code on an API key). */
@@ -846,6 +859,8 @@ export type ClientMsg =
    */
   | { t: 'type'; rid: number; id: string; text: string; submit?: boolean; as?: string; task?: boolean }
   | { t: 'dismissLimit'; id: string }
+  /** Switch a line whose model ran out to the model its limit bar offers (`/model`), and carry on. */
+  | { t: 'switchModel'; id: string }
   | { t: 'historySearch'; rid: number; q: string; everyone?: boolean }
   /** Past conversations; with `projectId` or `sessionId`, only those in that project's (or line's) folder. */
   | { t: 'chats'; rid: number; q?: string; deep?: boolean; projectId?: string; sessionId?: string }

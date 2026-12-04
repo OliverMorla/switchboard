@@ -5,6 +5,7 @@ import {
   ChevronUp,
   ClipboardPaste,
   CornerDownLeft,
+  Delete,
   Expand,
   FileUp,
   Gauge,
@@ -357,7 +358,7 @@ function Viewer() {
         </Trackpad>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8px)] z-10 flex justify-center px-2">
+      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8px)] z-10 flex flex-col items-center gap-2 px-2">
         <motion.div
           layout
           className="glass pointer-events-auto flex max-w-full items-center overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
@@ -438,9 +439,6 @@ function Viewer() {
               )}
               {live && !fine && (
                 <>
-                  <button className="glass-btn" aria-label="Enter" onClick={() => send({ k: 'key', key: 'Enter' })}>
-                    <CornerDownLeft size={17} />
-                  </button>
                   <button className="glass-btn" aria-label="Right click" onClick={() => send({ k: 'click', b: 'right' })}>
                     <MousePointerClick size={18} />
                   </button>
@@ -466,6 +464,8 @@ function Viewer() {
             </motion.div>
           )}
         </motion.div>
+        {/* Under the bar, not at the bottom: a terminal's prompt is at the bottom of the screen. */}
+        <AnimatePresence>{bar && live && !fine && !keyboard && <TypingKeys key="keys" send={send} poke={poke} />}</AnimatePresence>
       </div>
 
       <AnimatePresence>{st.viewing && st.secure && <SecureOverlay key="secure" url={signin} host={host} />}</AnimatePresence>
@@ -735,6 +735,75 @@ function Trackpad({
   )
 }
 
+/** Hold ⌫ this long before it repeats, then repeat this often (faster after a few). */
+const REPEAT_AFTER_MS = 420
+const REPEAT_MS = [90, 40] as const
+
+/**
+ * The keys you need after voice typing, without opening the keyboard: select all, delete (hold to
+ * keep deleting) and Enter. In a terminal, Ctrl+A goes to the start of the line instead of selecting:
+ * hold ⌫ there.
+ */
+function TypingKeys({ send, poke }: { send: (e: ScreenInput) => void; poke: () => void }) {
+  const timer = useRef<number | undefined>(undefined)
+  const back = (): void => send({ k: 'key', key: 'Backspace' })
+  const stop = (): void => {
+    window.clearTimeout(timer.current)
+    timer.current = undefined
+    poke()
+  }
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const hold = (e: React.PointerEvent<HTMLButtonElement>): void => {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    window.clearTimeout(timer.current)
+    back()
+    poke()
+    let n = 0
+    const tick = (): void => {
+      back()
+      // A long hold mustn't let the bar fold away under the thumb.
+      if (++n % 20 === 0) poke()
+      timer.current = window.setTimeout(tick, n < 8 ? REPEAT_MS[0] : REPEAT_MS[1])
+    }
+    timer.current = window.setTimeout(tick, REPEAT_AFTER_MS)
+  }
+  return (
+    <motion.div
+      role="toolbar"
+      aria-label="Typing keys"
+      className="glass pointer-events-auto flex select-none items-center rounded-full p-1 [-webkit-touch-callout:none]"
+      style={{ borderRadius: 999 }}
+      initial={{ opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
+      transition={{ duration: 0.18, ease }}
+      onPointerDown={poke}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <button className="glass-btn !w-auto px-3.5 text-[12.5px] font-medium" onClick={() => send({ k: 'key', key: 'a', mods: ['ctrl'] })}>
+        Select all
+      </button>
+      <button
+        className="glass-btn"
+        aria-label="Delete. Hold to keep deleting"
+        title="Delete (hold to keep deleting)"
+        onPointerDown={hold}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+        onLostPointerCapture={stop}
+        // Pointer presses are sent on the way down; this is for Enter or Space on a keyboard.
+        onClick={(e) => e.detail === 0 && back()}
+      >
+        <Delete size={19} />
+      </button>
+      <button className="glass-btn" aria-label="Enter" onClick={() => send({ k: 'key', key: 'Enter' })}>
+        <CornerDownLeft size={17} />
+      </button>
+    </motion.div>
+  )
+}
+
 const KEYS: [string, ScreenInput][] = [
   ['esc', { k: 'key', key: 'Escape' }],
   ['tab', { k: 'key', key: 'Tab' }],
@@ -744,6 +813,7 @@ const KEYS: [string, ScreenInput][] = [
   ['↑', { k: 'key', key: 'ArrowUp' }],
   ['↓', { k: 'key', key: 'ArrowDown' }],
   ['→', { k: 'key', key: 'ArrowRight' }],
+  ['select all', { k: 'key', key: 'a', mods: ['ctrl'] }],
   ['ctrl c', { k: 'key', key: 'c', mods: ['ctrl'] }],
   ['ctrl v', { k: 'key', key: 'v', mods: ['ctrl'] }],
   ['alt tab', { k: 'key', key: 'Tab', mods: ['alt'] }],

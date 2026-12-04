@@ -1,0 +1,40 @@
+# Which model is best at what, for the agents Switchboard runs. Used to pick the next model when one
+# runs out (a line switches to the best one left for its task) and to rank agents for a handover.
+#
+# Scores are copied from benchlm.ai's Overall, Coding, Agentic and Reasoning leaderboards
+# (verified 2026-12-04). Only models one of the agents in agents.yaml can run are listed. Refresh by
+# hand: Switchboard never fetches these pages itself.
+#
+#   name     as the leaderboard shows it; the word after the vendor ("Fable", "Astra") is the family a
+#            limit message names ("You've hit your Fable limit")
+#   agent    the agents.yaml id that runs it
+#   id       what to pass as `--model` (and `/model`); leave it out when unknown, and the model is
+#            used for ranking agents only
+#   scores   overall, coding, agentic, reasoning (0–100)
+
+source: benchlm.ai (Overall, Coding, Agentic and Reasoning boards), verified 2026-12-04
+models:
+  - name: Claude Fable 5.2
+    agent: claude
+    id: claude-fable-5-2
+    scores: { overall: 93.2, coding: 92.3, agentic: 92.7, reasoning: 93.7 }
+  - name: Claude Opus 5.5
+    agent: claude
+    id: claude-opus-5-5
+    scores: { overall: 82.6, coding: 88.1, agentic: 87, reasoning: 80.7 }
+  - name: Claude Sonnet 5.5
+    agent: claude
+    id: claude-sonnet-5-5
+    scores: { overall: 77.6, coding: 86.3, agentic: 81.8, reasoning: 75 }
+  - name: GPT-6.2 Astra
+    agent: codex
+    scores: { overall: 91.4, coding: 88.6, agentic: 92.9, reasoning: 92.6 }
+  - name: GPT-6.2 Sol
+    agent: codex
+    scores: { overall: 85, coding: 81, agentic: 87, reasoning: 88.9 }
+  - name: Gemini 4 Neon
+    agent: gemini
+    scores: { overall: 92.3, coding: 91.7, agentic: 92.2, reasoning: 93.9 }
+  - name: Gemini 4 Carbon
+    agent: gemini
+    scores: { overall: 88.6, coding: 91.8, agentic: 88.7, reasoning: 89 }

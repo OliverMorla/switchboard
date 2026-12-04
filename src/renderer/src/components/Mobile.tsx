@@ -4,7 +4,7 @@ import { Activity as ActivityIcon, ArrowRightLeft, AtSign, GitBranch, Camera, Ch
 import { toggleTheme, useTheme } from '@/lib/theme'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
-import { contextName, lineSubtitle, openLine, targetLabel, targets } from '@/lib/lines'
+import { contextName, limitLabel, lineSubtitle, openLine, targetLabel, targets } from '@/lib/lines'
 import { showSession, toast, useProfiles, useSessions, useStore } from '@/lib/store'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
 import { StartInPicker } from './StartIn'
@@ -243,7 +243,7 @@ function SessionScreen({ id }: { id: string }) {
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14.5px] font-medium">{s.title}</div>
         </div>
-        <span className={`pr-1 text-[12px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{s.limit ? 'Out of quota' : s.state === 'working' && s.step ? s.step : STATE_TEXT[s.state]}</span>
+        <span className={`pr-1 text-[12px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{s.limit ? (s.limit.model ? 'Model limit' : 'Out of quota') : s.state === 'working' && s.step ? s.step : STATE_TEXT[s.state]}</span>
         <div className="relative">
           <button className="icon-btn !h-10 !w-10" aria-label="More" onClick={() => setMenu((v) => !v)}>
             <MoreHorizontal size={19} />
@@ -312,13 +312,19 @@ function SessionScreen({ id }: { id: string }) {
         {filesOpen && <FilesPanel sessionId={id} sheet />}
       </div>
       <AnimatePresence initial={false}>
-        {s.limit && s.limit.next && (
+        {s.limit && (s.limit.switchTo || s.limit.next) && (
           <motion.div className="pane-bar pane-bar-flame" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
             <div className="flex items-center gap-3 px-4 py-2.5">
-              <span className="min-w-0 flex-1 text-[13px]">@{s.name} {s.limit.warn ? 'is close to its limit' : 'is out of quota'}</span>
-              <button className="btn btn-primary !h-9" onClick={() => hub.continueTo(id, s.limit!.next!.name)}>
-                Continue in @{s.limit.next.name}
-              </button>
+              <span className="min-w-0 flex-1 text-[13px]">@{s.name} {limitLabel(s.limit)}</span>
+              {s.limit.switchTo ? (
+                <button className="btn btn-primary !h-9" onClick={() => hub.switchModel(id)}>
+                  Switch to {s.limit.switchTo.name.replace(/^Claude /, '')}
+                </button>
+              ) : (
+                <button className="btn btn-primary !h-9" onClick={() => hub.continueTo(id, s.limit!.next!.name)}>
+                  Continue in @{s.limit.next!.name}
+                </button>
+              )}
             </div>
           </motion.div>
         )}

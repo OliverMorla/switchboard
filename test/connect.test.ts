@@ -23,7 +23,9 @@ describe('catalog: limits, warnings and setup fields', () => {
     expect(matchLimit(['■ You’ve hit your usage limit. Try again later.'], agent('codex').limits)).toMatch(/^You’ve hit/)
   })
   it('spots "close to the limit" warnings separately', () => {
-    expect(matchLimit(["You've used 85% of your session limit · resets 3:45pm"], agent('claude').warn)).toBeTruthy()
+    // 90% and up: below that the usage meter decides (Settings → Limits).
+    expect(matchLimit(["You've used 95% of your session limit · resets 3:45pm"], agent('claude').warn)).toBeTruthy()
+    expect(matchLimit(["You've used 85% of your session limit · resets 3:45pm"], agent('claude').warn)).toBeNull()
     expect(matchLimit(["You've used 40% of your session limit"], agent('claude').warn)).toBeNull()
     expect(matchLimit(['⚠ Heads up, you have less than 25% of your 5h limit left. Run /status for a breakdown.'], agent('codex').warn)).toBeTruthy()
   })

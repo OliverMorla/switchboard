@@ -84,6 +84,8 @@ export interface LineRecord {
   userTitle: boolean
   createdAt: number
   lastActiveAt: number
+  /** When a person last typed into it: the sidebar's Recent order (agent work doesn't move it). */
+  usedAt?: number
   shots: Shot[]
   handedTo?: SessionInfo['handedTo']
   parent?: SessionInfo['parent']
@@ -127,6 +129,10 @@ export class Session extends EventEmitter<SessionEvents> {
   limit?: SessionInfo['limit']
   /** The fuller usage window of this line's sign-in, from the hub's usage meter. */
   usage?: SessionInfo['usage']
+  /** The model it's running, as its status line reports it (Claude Code) or as last switched to. */
+  model?: string
+  /** The model it switched to after one ran out: restarts and resumes keep it. */
+  switchedTo?: string
   /** Paid API cost today (Claude Code on an API key), and the last running total it reported. */
   spent?: number
   costSeen?: number
@@ -143,6 +149,8 @@ export class Session extends EventEmitter<SessionEvents> {
   level = 0
   watched = false
   lastActiveAt = Date.now()
+  /** When a person last typed into it (set by the hub; the agent's own work doesn't count). */
+  usedAt = Date.now()
   lastOutputAt = 0
   startedAt = 0
   /**
@@ -760,6 +768,7 @@ export class Session extends EventEmitter<SessionEvents> {
       userTitle: this.userTitle,
       createdAt: this.createdAt,
       lastActiveAt: this.lastActiveAt,
+      usedAt: this.usedAt,
       shots: this.shots,
       handedTo: this.handedTo,
       parent: this.parent,
@@ -781,6 +790,7 @@ export class Session extends EventEmitter<SessionEvents> {
       exitCode: this.exitCode,
       createdAt: this.createdAt,
       lastActiveAt: this.lastActiveAt,
+      usedAt: this.usedAt,
       agentKeys: !!this.base.agentKeys,
       note: this.note,
       project: this.projectTag,
@@ -889,4 +899,22 @@ export function chunks(text: string, size: number): string[] {
     i = end
   }
   return out
+}
+
+/**
+ * Input a person typed, as opposed to what the terminal sends on its own: focus in and out,
+ * answers to the agent's queries (cursor position, device attributes, colours), and mouse reports
+ * from clicking or scrolling. Only typing counts as using a line.
+ */
+export function typedByPerson(data: string): boolean {
+  const rest = data
+    // OSC and DCS replies (colours, terminal name).
+    .replace(/\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    // SGR and legacy mouse reports.
+    .replace(/\x1b\[<[\d;]*[mM]/g, '')
+    .replace(/\x1b\[M[\s\S]{3}/g, '')
+    // Focus, cursor position, device status and attributes, mode reports.
+    .replace(/\x1b\[[IO]/g, '')
+    .replace(/\x1b\[[?>=]?[\d;]*(?:R|n|c|\$y)/g, '')
+  return rest.length > 0
 }

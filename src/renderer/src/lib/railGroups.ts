@@ -124,7 +124,8 @@ const byName = (a: string, b: string): number => a.localeCompare(b, undefined, {
 /** Line order inside a group. Live lines stay above ended ones, whatever the sort. */
 export function sortLines(list: SessionInfo[], sort: RailSort): SessionInfo[] {
   const cmp: Record<RailSort, (a: SessionInfo, b: SessionInfo) => number> = {
-    recent: (a, b) => b.lastActiveAt - a.lastActiveAt || b.createdAt - a.createdAt,
+    // When you last typed into it, not when its agent last worked: lines don't jump around on their own.
+    recent: (a, b) => (b.usedAt ?? b.createdAt) - (a.usedAt ?? a.createdAt) || b.createdAt - a.createdAt,
     newest: (a, b) => b.createdAt - a.createdAt,
     oldest: (a, b) => a.createdAt - b.createdAt,
     name: (a, b) => byName(a.title, b.title) || byName(a.name, b.name)

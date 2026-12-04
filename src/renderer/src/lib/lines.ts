@@ -110,11 +110,17 @@ export function targetLabel(t: Target): { name: string; hint: string } {
   return { name: `@${plain}`, hint: t.name === plain && p.name === kindLabel(p.kind) ? 'New line' : p.name }
 }
 
+/** What a line's limit bar says: one model used up, the plan close to its limit, or out of quota. */
+export function limitLabel(l: NonNullable<SessionInfo['limit']>): string {
+  if (l.model) return `used up its ${l.model.replace(/^Claude /, '')} limit`
+  return l.warn ? 'is close to its limit' : 'is out of quota'
+}
+
 /** Second line under a line's title: what it is, and what it's doing. */
 /** The row's second line. `inGroup`: the sidebar already shows the project above it, so leave it out. */
 export function lineSubtitle(s: SessionInfo, inGroup = false): string {
   if (s.handedTo) return `Handed to @${s.handedTo.name}`
-  if (s.limit) return 'Out of quota'
+  if (s.limit) return s.limit.model ? 'Model limit' : 'Out of quota'
   if (s.state === 'working' && s.step) return s.step
   const label = kindLabel(s.kind)
   const what = !inGroup && s.project && s.title !== s.project.name ? s.project.name : s.title !== label ? label : null

@@ -24,7 +24,7 @@ import {
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
-import { kindLabel, targetLabel, targets } from '@/lib/lines'
+import { kindLabel, limitLabel, targetLabel, targets } from '@/lib/lines'
 import { shortPath } from '@/lib/platform'
 import { closePane, focusPane, showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Launcher } from './Launcher'
@@ -348,18 +348,24 @@ function Bar({ tone, children }: { tone: 'flame' | 'quiet'; children: React.Reac
   )
 }
 
-/** The agent printed its usage-limit message (or warned it's close): offer the next agent. */
+/** The agent printed its usage-limit message (or warned it's close): offer the next model or agent. */
 function LimitBar({ s }: { s: SessionInfo }) {
   const next = s.limit!.next
+  const to = s.limit!.switchTo
   return (
     <Bar tone="flame">
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-chalk" title={s.limit!.text}>
-        @{s.name} {s.limit!.warn ? 'is close to its limit' : 'is out of quota'} <span className="text-fog">· {s.limit!.text}</span>
+        @{s.name} {limitLabel(s.limit!)} <span className="text-fog">· {s.limit!.text}</span>
       </span>
       <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={() => hub.dismissLimit(s.id)}>
         Dismiss
       </button>
-      {next && (
+      {to && (
+        <button className="btn btn-primary !h-7 !text-[12.5px]" title="Same conversation, the next best model for this task" onClick={() => hub.switchModel(s.id)}>
+          <ArrowRightLeft size={13} /> Switch to {to.name.replace(/^Claude /, '')}
+        </button>
+      )}
+      {!to && next && (
         <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => hub.continueTo(s.id, next.name)}>
           <ArrowRightLeft size={13} /> Continue in @{next.name}
         </button>

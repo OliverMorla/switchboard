@@ -17,6 +17,7 @@ function line(p: Partial<SessionInfo>): SessionInfo {
     exitCode: null,
     createdAt: n,
     lastActiveAt: n,
+    usedAt: n,
     agentKeys: false,
     resumable: false,
     shots: [],
@@ -42,7 +43,7 @@ const lines = [
     id: 'a',
     project: site,
     title: 'Fix nav',
-    lastActiveAt: 50,
+    usedAt: 50,
     createdAt: 1
   }),
   line({
@@ -51,7 +52,7 @@ const lines = [
     title: 'Add auth',
     kind: 'codex',
     state: 'working',
-    lastActiveAt: 90,
+    usedAt: 90,
     createdAt: 2
   }),
   line({
@@ -60,7 +61,7 @@ const lines = [
     title: 'Tests',
     state: 'exited',
     exitCode: 0,
-    lastActiveAt: 99,
+    usedAt: 99,
     createdAt: 3
   }),
   line({
@@ -68,14 +69,14 @@ const lines = [
     project: { ...proj('general:wsl', 'General') },
     title: 'Question',
     state: 'waiting',
-    lastActiveAt: 10,
+    usedAt: 10,
     createdAt: 4
   }),
   line({
     id: 'e',
     cwd: 'C:\\Users\\me\\Games\\space-game\\',
     title: 'Launcher',
-    lastActiveAt: 70,
+    usedAt: 70,
     createdAt: 5
   })
 ]
@@ -89,6 +90,17 @@ describe('sidebar groups', () => {
       ['site', 'ac'],
       ['General', 'd']
     ])
+  })
+
+  it('keeps its order while agents work: only typing into a line moves it', () => {
+    const before = ids(view({}))
+    // Every agent just started a step (lastActiveAt is now), but nobody typed.
+    // Activity in the opposite order to use, which used to flip the list.
+    const busy = lines.map((s) => ({ ...s, lastActiveAt: 9_000 - (s.usedAt ?? 0), state: s.state === 'exited' ? s.state : ('working' as const) }))
+    expect(railSections(busy, view({}), label).map((g) => [g.label, g.items.map((s) => s.id).join('')])).toEqual(before)
+    // You typed into the General line: it (and its group) go to the top.
+    const typed = lines.map((s) => (s.id === 'd' ? { ...s, usedAt: 5_000 } : s))
+    expect(railSections(typed, view({}), label)[0]!.label).toBe('General')
   })
 
   it('gives each project group a place for its + button', () => {
@@ -176,12 +188,12 @@ describe('sidebar groups', () => {
   describe('helpers under the line that opened them', () => {
     const up = (id: string, name = 'claude') => ({ id, name })
     const fam = [
-      line({ id: 'p', project: site, title: 'Lead', lastActiveAt: 10, createdAt: 1 }),
-      line({ id: 'k1', project: site, title: 'Helper 1', parent: up('p'), lastActiveAt: 95, createdAt: 2 }),
-      line({ id: 'g', project: site, title: 'Grandkid', parent: up('k1', 'helper'), lastActiveAt: 5, createdAt: 3 }),
-      line({ id: 'k2', project: site, title: 'Helper 2', parent: up('p'), lastActiveAt: 20, createdAt: 4 }),
-      line({ id: 'o', project: site, title: 'Other', lastActiveAt: 50, createdAt: 5 }),
-      line({ id: 'x', project: api, title: 'Elsewhere', parent: up('p'), lastActiveAt: 60, createdAt: 6 })
+      line({ id: 'p', project: site, title: 'Lead', usedAt: 10, createdAt: 1 }),
+      line({ id: 'k1', project: site, title: 'Helper 1', parent: up('p'), usedAt: 95, createdAt: 2 }),
+      line({ id: 'g', project: site, title: 'Grandkid', parent: up('k1', 'helper'), usedAt: 5, createdAt: 3 }),
+      line({ id: 'k2', project: site, title: 'Helper 2', parent: up('p'), usedAt: 20, createdAt: 4 }),
+      line({ id: 'o', project: site, title: 'Other', usedAt: 50, createdAt: 5 }),
+      line({ id: 'x', project: api, title: 'Elsewhere', parent: up('p'), usedAt: 60, createdAt: 6 })
     ]
     const siteOf = (v: Partial<RailView> = {}) => railSections(fam, view(v), label).find((g) => g.label === 'site')!
 

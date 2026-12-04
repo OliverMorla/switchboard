@@ -68,9 +68,19 @@ export function parseAgent(raw: unknown): { agent: AgentDef } | { error: string 
       sessionId: placeholder(r.sessionId, '{id}'),
       fork: placeholder(r.fork, '{id}'),
       model: placeholder(r.model, '{model}'),
-      effort: placeholder(r.effort, '{effort}')
+      effort: placeholder(r.effort, '{effort}'),
+      defaults: choiceDefaults(r.defaults)
     }
   }
+}
+
+/** `defaults`: the model and effort a line starts with when nothing else picks one. */
+function choiceDefaults(v: unknown): AgentDef['defaults'] {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const d = v as Record<string, unknown>
+  const ok = (x: unknown): string | undefined => (typeof x === 'string' && MODEL_RE.test(x.trim()) ? x.trim() : undefined)
+  const out = { model: ok(d.model), effort: ok(d.effort) }
+  return out.model || out.effort ? out : undefined
 }
 
 /** `quiet`: variable → value that turns off the CLI's telemetry for one launch. */
@@ -159,6 +169,29 @@ export function choiceArgs(agent: AgentDef | undefined, o: { model?: string; eff
     out.push(...tpl.map((x) => x.replace(`{${k}}`, v)))
   }
   return { args: out }
+}
+
+/**
+ * The agent's default model and effort (agents.yaml `defaults`), for each one the line's own
+ * arguments don't already set: a model or effort picked for the line, or in its profile, wins.
+ */
+export function defaultChoiceArgs(agent: AgentDef | undefined, args: string[]): string[] {
+  const d = agent?.defaults
+  if (!d) return []
+  const flat = ` ${args.join(' ')} `
+  const has = (tpl: string[], token: string): boolean => {
+    const i = tpl.findIndex((x) => x.includes(token))
+    const before = tpl[i]!.slice(0, tpl[i]!.indexOf(token))
+    // `model_reasoning_effort={effort}` is its own marker; `--model {model}` is marked by the flag.
+    if (before) return flat.includes(before)
+    const flag = tpl[i - 1]
+    return !!flag && (flat.includes(` ${flag} `) || flat.includes(` ${flag}=`))
+  }
+  const pick: { model?: string; effort?: string } = {}
+  if (d.model && agent.model && !has(agent.model, '{model}')) pick.model = d.model
+  if (d.effort && agent.effort && !has(agent.effort, '{effort}')) pick.effort = d.effort
+  const r = choiceArgs(agent, pick)
+  return 'args' in r ? r.args : []
 }
 
 /** Fill `{id}` in an argument list (session ids are checked like resume ids). */

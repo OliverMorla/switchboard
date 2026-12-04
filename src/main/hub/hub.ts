@@ -44,7 +44,7 @@ import {
 import { parseGitStatus, tailText } from './activity'
 import { AuditLog } from './audit'
 import { gitError, normPath, parseBranches, parseWorktrees, runGit, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
-import { choiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
+import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
 import { Chats } from './chats'
 import { pickTurns } from './transcript'
 import { AGENT_HOME, carryDest, copyChat, distroOf, folderKey, folderWithin, fromWslPath, sameDir, toLinuxPath, wslCdOf, type Side } from './sides'
@@ -62,7 +62,7 @@ import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } fr
 import { defaultRoots, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
-import { Session, type Launch, type LineRecord } from './session'
+import { Session, typedByPerson, type Launch, type LineRecord } from './session'
 import { imageType, LineStore } from './store'
 import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
@@ -74,6 +74,7 @@ import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
+import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
 import { fromStatusLine, lastCodexLimits, newestCodexLog, Spend, tail, worst } from './usage'
 import { cachePaths, clear, deleteChats, measure, measureChats, type ChatFolder } from './storage'
 import { serveAs, toOpenables, type LineView } from './openables'
@@ -171,6 +172,10 @@ export class Hub extends EventEmitter<HubEvents> {
   readonly sessions = new Map<string, Session>()
   private agents: AgentDef[] = []
   private catalogErrors: string[] = []
+  /** models.yaml: which model is best at what, for switching models and ranking handovers. */
+  private models: ModelEntry[] = []
+  /** Models used up per sign-in (key → model id → when), so a switch never lands on one that's out. */
+  private modelsOut = new Map<string, Map<string, number>>()
   private clients = new Set<Client>()
   private server!: http.Server
   /** Extra listeners for remote access without `tailscale serve`: the tailnet address, or the local network. */
@@ -343,6 +348,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const r = loadCatalog(path.join(this.opts.resourcesDir, 'agents.yaml'), this.agentsFile)
     this.agents = r.agents
     this.catalogErrors = r.errors
+    this.models = loadModels(path.join(this.opts.resourcesDir, 'models.yaml'))
   }
 
   private async detectFor(personId: string): Promise<void> {
@@ -1237,6 +1243,8 @@ export class Hub extends EventEmitter<HubEvents> {
         if (typeof m.data !== 'string' || !s) return
         // An ended line: Enter picks it back up, like its Resume (or Restart) button.
         if (!s.alive && (m.data === '\r' || m.data === '\n')) return this.resumeLine(s, c)
+        // Real keys move it up the sidebar's Recent order; what the terminal answers by itself doesn't.
+        if (typedByPerson(m.data)) s.usedAt = Date.now()
         s.write(m.data)
         return
       case 'resize':
@@ -1306,6 +1314,9 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'dismissLimit':
         return s?.dismissLimit()
+      case 'switchModel':
+        if (s?.limit?.switchTo) this.switchModel(s)
+        return
       case 'storage':
         return this.send(c, { t: 'storage', rid: num(m.rid, 0), rows: await this.storageRows(me) })
       case 'purgeChats': {
@@ -2115,6 +2126,10 @@ export class Hub extends EventEmitter<HubEvents> {
         s.chatId = id
         s.chatStarted = false
       } else if (!pinned) s.chatId = undefined
+      // The agent's default model and effort (agents.yaml `defaults`) unless the line picks its own;
+      // a line that switched models after one ran out keeps the one it switched to.
+      const dflt = defaultChoiceArgs(def && s.switchedTo ? { ...def, defaults: { ...def.defaults, model: s.switchedTo } } : def, s.base.args)
+      if (dflt.length) p = { ...p, args: withArgs(p, dflt) }
       if (p.remote) {
         const r = remoteLaunch(p.remote)
         p = { ...p, args: [...r.args, ...p.args], env: { ...p.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(r.config) } }
@@ -2285,7 +2300,15 @@ export class Hub extends EventEmitter<HubEvents> {
       }
     })
     s.on('limit', () => {
-      const warn = !!s.limit?.warn
+      const lim = s.limit
+      if (!lim) return
+      const mark = this.config.data.options.handoffAt || 90
+      const used = s.usage?.pct
+      // The agent's own "you've used 8x%" note while the meter says the plan is under the mark: not yet.
+      if (lim.warn && used !== undefined && used < mark) return s.dismissLimit()
+      const out = lim.warn ? undefined : this.modelOut(s, lim.text, used, mark)
+      if (out) return this.onModelOut(s, out, used)
+      const warn = !!lim.warn
       this.log(s.personId, 'limit', warn ? `@${s.name} is close to its usage limit` : `@${s.name} ran out of quota`, { sessionId: s.id })
       const next = this.fallbackFor(s)
       if (s.limit) s.limit.next = next
@@ -2937,15 +2960,74 @@ export class Hub extends EventEmitter<HubEvents> {
     const agent = this.agents.find((a) => a.id === s.base.kind)
     const myName = baseName(s.base, this.agents)
     const spent = new Set<string>()
-    for (const x of this.sessions.values()) if (x.personId === s.personId && x.limit && !x.limit.warn) spent.add(baseName(x.base, this.agents))
+    for (const x of this.sessions.values()) if (x.personId === s.personId && x.limit && !x.limit.warn && !x.limit.model) spent.add(baseName(x.base, this.agents))
     const usable = space.profiles.filter((p) => {
       if (!p.enabled || p.kind === 'custom' || !kindMeta(p.kind, this.agents).agent) return false
       const n = baseName(p, this.agents)
       return n !== myName && !spent.has(n)
     })
     const sameAgent = usable.filter((p) => p.kind === s.base.kind)
-    const pick = sameAgent[0] ?? (agent?.fallback ?? []).map((k) => usable.find((p) => p.kind === k)).find(Boolean) ?? usable.find((p) => p.kind !== s.base.kind)
+    // Then the agent best at this line's task (models.yaml), its fallback order breaking ties.
+    const task = taskOf(`${s.title} ${s.step ?? ''}`)
+    const order = agent?.fallback ?? []
+    const rank = (k: string): number => (order.includes(k) ? order.indexOf(k) : order.length)
+    const score = (p: Profile): number => agentScore(this.models, p.kind, task, pinnedModel(p.args, this.agents.find((a) => a.id === p.kind)?.model)) ?? -1
+    const others = usable.filter((p) => p.kind !== s.base.kind && (score(p) >= 0 || order.includes(p.kind)))
+    const pick = sameAgent[0] ?? others.sort((a, b) => score(b) - score(a) || rank(a.kind) - rank(b.kind))[0] ?? usable.find((p) => p.kind !== s.base.kind)
     return pick ? { profileId: pick.id, name: baseName(pick, this.agents) } : undefined
+  }
+
+  /**
+   * Is this limit one model's rather than the plan's? Yes when the message names a model ("your
+   * Fable limit"), or when the meter says the plan is still under the hand-over mark. Returns the
+   * model that's out, when models.yaml knows it.
+   */
+  private modelOut(s: Session, text: string, used: number | undefined, mark: number): ModelEntry | undefined {
+    const kind = s.base.kind
+    const def = this.agents.find((a) => a.id === kind)
+    const current = modelById(this.models, kind, s.model ?? s.switchedTo ?? pinnedModel(s.base.args, def?.model) ?? def?.defaults?.model)
+    const family = limitedFamily(text, this.models, kind)
+    if (family) return current?.family === family ? current : this.models.find((m) => m.agent === kind && m.family === family)
+    return used !== undefined && used < mark ? current : undefined
+  }
+
+  /** One model ran out: offer (or, with automatic hand-over, make) the switch to the best one left. */
+  private onModelOut(s: Session, out: ModelEntry, used: number | undefined): void {
+    const key = this.signIn(s).key
+    const spent = this.modelsOut.get(key) ?? new Map<string, number>()
+    // Reset times aren't in the message: try a used-up model again after five hours.
+    for (const [id, at] of spent) if (Date.now() - at > 5 * 3600_000) spent.delete(id)
+    if (out.id) spent.set(out.id, Date.now())
+    this.modelsOut.set(key, spent)
+    const next = nextModel(this.models, s.base.kind, taskOf(`${s.title} ${s.step ?? ''}`), new Set(spent.keys()))
+    if (s.limit) {
+      s.limit.model = out.name
+      if (next?.id) s.limit.switchTo = { model: next.id, name: next.name }
+      else s.limit.next = this.fallbackFor(s)
+    }
+    const plan = used !== undefined ? ` (the plan is at ${used}%)` : ''
+    this.log(s.personId, 'limit', `@${s.name} used up its ${out.name} limit${plan}`, { sessionId: s.id })
+    if (next?.id && this.config.data.autoContinue) {
+      this.switchModel(s)
+      return void this.notify('limit', `🔁 @${s.name} used up its ${out.name} limit${plan}. It switched to ${next.name} and carried on.`, s)
+    }
+    const offer = next?.id ? `Switch to ${next.name}` : s.limit?.next ? `Continue in ${s.limit.next.name}` : ''
+    this.notify('limit', `⛽ @${s.name} used up its ${out.name} limit${plan}${offer ? `. ${offer}?` : '.'}`, s, offer ? [[{ text: offer, data: `${next?.id ? 'mdl' : 'cont'}:${s.id}` }]] : undefined)
+  }
+
+  /** Switch the line to the model its limit bar offers (`/model`, the same conversation) and carry on. */
+  private switchModel(s: Session): void {
+    const to = s.limit?.switchTo
+    if (!to || !s.alive) return
+    s.dismissLimit()
+    s.switchedTo = to.model
+    s.model = to.model
+    this.log(s.personId, 'limit', `@${s.name} switched to ${to.name}`, { sessionId: s.id })
+    s.whenSettled(() => {
+      s.typeWhenReady(`/model ${to.model}`)
+      // Once the switch has shown, pick the work back up where the limit stopped it.
+      setTimeout(() => s.whenSettled(() => s.typeWhenReady('Continue where you left off.')), 1500)
+    })
   }
 
   /** Who to offer when an agent declines: its declineTo list, else OpenCode (open-weight and local models). */
@@ -3254,6 +3336,15 @@ export class Hub extends EventEmitter<HubEvents> {
         this.log(admin.id, 'approval', `${allow ? 'Allowed' : 'Denied'} @${a.info.line} from Telegram: ${a.info.command.slice(0, 120)}`, { sessionId: a.info.sessionId })
         return a.done(allow, allow ? '' : 'You said no in Telegram.')
       }
+      const sw = /^mdl:([a-z0-9]+)$/.exec(q.data ?? '')
+      if (sw) {
+        const line = this.sessions.get(sw[1]!)
+        const to = line?.limit?.switchTo
+        if (!line || !to || line.personId !== admin.id) return this.telegram.answer(q.id, 'That line has moved on.')
+        this.telegram.answer(q.id, `Switching to ${to.name}…`)
+        this.switchModel(line)
+        return
+      }
       const m = /^(cont|decl):([a-z0-9]+)$/.exec(q.data ?? '')
       const s = m ? this.sessions.get(m[2]!) : undefined
       const declined = m?.[1] === 'decl'
@@ -3535,7 +3626,8 @@ export class Hub extends EventEmitter<HubEvents> {
           } catch {
             return { ok: true, message: '' }
           }
-          const { windows, cost } = fromStatusLine(j)
+          const { windows, cost, model } = fromStatusLine(j)
+          if (model) s.model = model
           if (windows) {
             s.onPlan = true
             this.setUsage(s, windows)
@@ -4035,6 +4127,7 @@ export class Hub extends EventEmitter<HubEvents> {
       s.userTitle = r.userTitle
       s.cwd = r.cwd
       s.lastActiveAt = r.lastActiveAt
+      s.usedAt = typeof r.usedAt === 'number' ? r.usedAt : r.createdAt
       s.shots = Array.isArray(r.shots) ? r.shots : []
       s.handedTo = r.handedTo
       s.parent = r.parent && typeof r.parent.id === 'string' && typeof r.parent.name === 'string' ? { id: r.parent.id, name: r.parent.name } : undefined

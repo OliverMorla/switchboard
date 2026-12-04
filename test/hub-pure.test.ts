@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { choiceArgs, GATE_PATTERNS, idArgs, matchLimit, mergeCatalogs, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
+import { choiceArgs, defaultChoiceArgs, GATE_PATTERNS, idArgs, matchLimit, mergeCatalogs, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
+import { agentScore, familyOf, limitedFamily, nextModel, parseModels, pinnedModel, taskOf } from '../src/main/hub/models'
+import { typedByPerson } from '../src/main/hub/session'
 import { allocName, baseName, checkName } from '../src/main/hub/names'
 import { detectStep, parseGitStatus, tailText } from '../src/main/hub/activity'
 import { briefName, buildBrief, pickupMessage, toWslPath } from '../src/main/hub/handoff'
@@ -652,5 +654,84 @@ describe('one-time pairing links', () => {
     const open = inv.create()
     inv.clear()
     expect(inv.use(open)).toBe(false)
+  })
+})
+
+describe('default model, model limits and model ranking', () => {
+  const claude = agents.find((a) => a.id === 'claude')!
+  const models = parseModels(fs.readFileSync(path.join(__dirname, '../resources/models.yaml'), 'utf8'))
+
+  it('starts Claude Code lines on Opus 5.5 at high effort unless the line picks its own', () => {
+    expect(claude.defaults).toEqual({ model: 'claude-opus-5-5', effort: 'high' })
+    expect(defaultChoiceArgs(claude, [])).toEqual(['--model', 'claude-opus-5-5', '--effort', 'high'])
+    expect(defaultChoiceArgs(claude, ['--model', 'sonnet'])).toEqual(['--effort', 'high'])
+    expect(defaultChoiceArgs(claude, ['--effort=max'])).toEqual(['--model', 'claude-opus-5-5'])
+    // A WSL line's arguments live inside its bash script.
+    expect(defaultChoiceArgs(claude, ['-lic', 'cd x; claude --model fable --effort low'])).toEqual([])
+    // Agents without defaults keep their own.
+    expect(defaultChoiceArgs(agents.find((a) => a.id === 'codex'), [])).toEqual([])
+  })
+
+  it('reads the benchmark table', () => {
+    expect(models.length).toBeGreaterThanOrEqual(7)
+    expect(models.find((m) => m.id === 'claude-opus-5-5')).toMatchObject({ family: 'opus', agent: 'claude' })
+    expect(familyOf('GPT-6.2 Astra')).toBe('astra')
+  })
+
+  it('tells one model running out from the whole plan', () => {
+    expect(limitedFamily("You've hit your Fable limit · resets 6pm", models, 'claude')).toBe('fable')
+    expect(limitedFamily('Opus 5.5 weekly limit reached', models, 'claude')).toBe('opus')
+    expect(limitedFamily("You've hit your usage limit · /model sonnet to keep going", models, 'claude')).toBeNull()
+    expect(limitedFamily("You've hit your weekly limit", models, 'claude')).toBeNull()
+    // The new limit pattern still catches both.
+    expect(matchLimit(["You've hit your Fable limit · resets 6pm"], claude.limits)).toBeTruthy()
+    expect(matchLimit(["You've hit your session limit"], claude.limits)).toBeTruthy()
+  })
+
+  it('warns from the text only at 90% and up', () => {
+    expect(matchLimit(["You've used 81% of your weekly limit"], claude.warn)).toBeNull()
+    expect(matchLimit(["You've used 92% of your weekly limit"], claude.warn)).toBeTruthy()
+  })
+
+  it('picks the next model by task, skipping the ones that are out', () => {
+    expect(nextModel(models, 'claude', 'coding', new Set(['claude-fable-5-2']))?.id).toBe('claude-opus-5-5')
+    expect(nextModel(models, 'claude', 'coding', new Set(['claude-fable-5-2', 'claude-opus-5-5']))?.id).toBe('claude-sonnet-5-5')
+    expect(nextModel(models, 'claude', 'coding', new Set(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']))).toBeUndefined()
+    // Codex models have no known --model id: they only rank agents.
+    expect(nextModel(models, 'codex', 'coding', new Set())).toBeUndefined()
+    expect(agentScore(models, 'claude', 'coding', 'claude-opus-5-5[1m]')).toBe(88.1)
+    expect(agentScore(models, 'opencode', 'coding')).toBeUndefined()
+  })
+
+  it('guesses the task from a line’s title', () => {
+    expect(taskOf('Fix the login bug')).toBe('coding')
+    expect(taskOf('Security review of payments')).toBe('reasoning')
+    expect(taskOf('Deploy the worker')).toBe('agentic')
+  })
+
+  it('finds the model a line is pinned to', () => {
+    expect(pinnedModel(['--model', 'claude-fable-5-2'], claude.model)).toBe('claude-fable-5-2')
+    expect(pinnedModel(['-lic', "claude --model 'opus'"], claude.model)).toBe('opus')
+    expect(pinnedModel([], claude.model)).toBeUndefined()
+  })
+
+  it('reads the model from Claude Code’s status line', async () => {
+    const { fromStatusLine } = await import('../src/main/hub/usage')
+    expect(fromStatusLine({ model: { id: 'claude-opus-5-5' } }).model).toBe('claude-opus-5-5')
+    expect(fromStatusLine({ model: { id: 'bad id; rm' } }).model).toBeUndefined()
+  })
+})
+
+describe('what counts as using a line', () => {
+  it('counts typing, not what the terminal answers by itself', () => {
+    expect(typedByPerson('hello')).toBe(true)
+    expect(typedByPerson('\r')).toBe(true)
+    expect(typedByPerson('\x1b[A')).toBe(true)
+    expect(typedByPerson('\x1b[I')).toBe(false)
+    expect(typedByPerson('\x1b[O')).toBe(false)
+    expect(typedByPerson('\x1b[12;40R')).toBe(false)
+    expect(typedByPerson('\x1b[?1;2c')).toBe(false)
+    expect(typedByPerson('\x1b[<64;10;5M\x1b[<65;10;5M')).toBe(false)
+    expect(typedByPerson('\x1b]11;rgb:0000/0000/0000\x07')).toBe(false)
   })
 })

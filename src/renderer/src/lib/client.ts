@@ -436,6 +436,7 @@ class HubClient {
   setName = (id: string, name: string): void => this.send({ t: 'setName', id, name })
   continueTo = (id: string, to: string): void => this.send({ t: 'continue', id, to })
   dismissLimit = (id: string): void => this.send({ t: 'dismissLimit', id })
+  switchModel = (id: string): void => this.send({ t: 'switchModel', id })
   /** Your answer to a risky step. */
   approve = (id: string, allow: boolean): void => this.send({ t: 'approve', id, allow })
   removeShot = (id: string, shotId: string): void => this.send({ t: 'removeShot', id, shotId })

@@ -58,7 +58,7 @@ export function LimitsTab() {
       </Section>
 
       <Section title="Usage" hint="Claude Code (on a plan) and Codex report how much of their 5-hour and weekly limits you’ve used. Activity shows each sign-in; each line shows its own in its header.">
-        <Row label="Offer the handover at" hint="Before the agent’s own warning. With automatic hand-over (Setup) it just happens.">
+        <Row label="Offer the handover at" hint="Until then, an agent’s own “close to your limit” notes stay quiet, and one model running out (Fable, say) switches the line to the next best model instead. With automatic hand-over (Setup) it just happens.">
           <select
             aria-label="Offer the handover at"
             className="field !h-9 !w-[120px]"

@@ -15,6 +15,7 @@
 #   fork       arguments that open a copy of conversation {id} (Duplicate line → with this chat)
 #   model      arguments that pick a model; {model} is replaced (sb open --model, sb split)
 #   effort     arguments that set the reasoning effort; {effort} is replaced (sb open --effort)
+#   defaults   { model, effort } every line starts with unless the line or its profile picks one
 #   configEnv  variable pointing the CLI at its config folder; each profile and account gets its own
 #   quiet      environment that turns off its telemetry for one launch (Settings → Privacy)
 #   quietArgs  arguments that do the same, for CLIs without a variable for it
@@ -22,7 +23,8 @@
 #              folder for that agent (only for profiles other than the computer owner's)
 #   limits     regexes (case-insensitive) matching the CLI's usage-limit message
 #   warn       regexes matching its "close to your limit" warning (offers a handover early)
-#   fallback   agents to offer when this one runs out of quota, best first
+#   fallback   agents to offer when this one runs out of quota, best first (models.yaml scores
+#              for the line's task rank them; this order breaks ties and covers unscored agents)
 #   mcp        how Switchboard's MCP server is handed to it at launch: claude | codex | opencode | gemini
 #   login      arguments that sign in (empty: it asks on first run)
 #   status     arguments that exit 0 when signed in (shown on the Setup page)
@@ -46,6 +48,8 @@
   fork: [--resume, "{id}", --fork-session]
   model: [--model, "{model}"]
   effort: [--effort, "{effort}"]
+  # Every Claude Code line starts on Opus 5.5 at high effort unless it (or its profile) picks another.
+  defaults: { model: claude-opus-5-5, effort: high }
   configEnv: CLAUDE_CONFIG_DIR
   mcp: claude
   # Usage metrics, error reports, /feedback (which uploads the chat) and the rating survey.
@@ -54,13 +58,15 @@
   login: [auth, login]
   status: [auth, status]
   limits:
-    - you['’]ve hit your (session|weekly|opus|sonnet|usage) limit
+    # A model's own limit ("your Fable limit") is told apart from the plan's in models.yaml terms.
+    - you['’]ve hit your [\w. ]{0,30}limit
     - usage limit reached
     - "\\d+-hour limit reached"
     - weekly limit reached
     - limit reached\s*[·∙|]\s*resets
   warn:
-    - you['’]ve used (8\d|9\d)% of your \w+ limit
+    # 90% and up only: the usage meter (Settings → Limits, "Hand over at") decides before that.
+    - you['’]ve used (9\d)% of your \w+ limit
     - approaching (your )?(\w+ )?usage limit
   fallback: [codex, opencode, antigravity, cursor]
   strengths: [planning, long refactors, security review, tool use]
