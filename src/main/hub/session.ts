@@ -15,6 +15,8 @@ const ECHO_WINDOW_MS = 300
 const ACTIVE_WINDOW_MS = 1400
 const MIN_WORK_MS = 2500
 const HISTORY_EVERY_MS = 4000
+/** First-run questions come right after start; later, the same words are only being quoted. */
+const GATE_WINDOW_MS = 180_000
 
 export interface SessionEvents {
   data: [string]
@@ -54,6 +56,8 @@ export interface SessionOptions {
   warn?: string[]
   /** "I can't help with that" patterns; none for shells. */
   declines?: string[]
+  /** First-run questions (folder trust) a prompt must not be typed into; none for shells. */
+  gates?: string[]
   label: string
   createdAt?: number
 }
@@ -82,8 +86,13 @@ export interface LineRecord {
   lastActiveAt: number
   shots: Shot[]
   handedTo?: SessionInfo['handedTo']
+  parent?: SessionInfo['parent']
   /** The agent's own id for this line's conversation, when known. */
   chatId?: string
+  /** False while the conversation Switchboard named (`--session-id`) has had nothing sent to it. */
+  chatStarted?: boolean
+  /** Its program was running at the last save; a line someone ended (or the whole hub, on purpose) isn't. */
+  running?: boolean
 }
 
 /**
@@ -113,6 +122,8 @@ export class Session extends EventEmitter<SessionEvents> {
   stepFromAgent?: string
   git?: GitStatusInfo
   handedTo?: SessionInfo['handedTo']
+  /** The line that opened this one, when an agent did. */
+  parent?: SessionInfo['parent']
   limit?: SessionInfo['limit']
   /** The fuller usage window of this line's sign-in, from the hub's usage meter. */
   usage?: SessionInfo['usage']
@@ -139,8 +150,15 @@ export class Session extends EventEmitter<SessionEvents> {
    * so a restart resumes exactly this chat even when another line shares the folder.
    */
   chatId?: string
+  /**
+   * False while the conversation Switchboard named at launch (`--session-id`) has had nothing
+   * sent to it: the agent hasn't written it yet, so resuming it by id would fail.
+   */
+  chatStarted = true
   /** Read once by the next fresh start: open that past chat, or a copy (fork) of it. */
   startWith?: { resume?: string; fork?: string }
+  /** A first-run question on screen (folder trust): prompts wait in `held` until it's answered. */
+  gate?: string
 
   private proc?: pty.IPty
   private mirror: Terminal
@@ -164,6 +182,11 @@ export class Session extends EventEmitter<SessionEvents> {
   private limits?: string[]
   private warn?: string[]
   private declines?: string[]
+  private gates?: string[]
+  /** Prompts that came while a gate was up, typed once it's answered. */
+  private held: string[] = []
+  /** Switchboard has typed a prompt into this run, so first-run questions are behind it. */
+  private pastGates = false
   private canResume: boolean
   private limitSeen?: string
   private lastScanAt = 0
@@ -186,6 +209,7 @@ export class Session extends EventEmitter<SessionEvents> {
     this.limits = o.limits
     this.warn = o.warn
     this.declines = o.declines
+    this.gates = o.gates
     this.canResume = o.canResume
     this.label = o.label
     this.cwd = o.project?.where === 'local' ? o.project.path : expandHome(o.base.cwd)
@@ -237,6 +261,9 @@ export class Session extends EventEmitter<SessionEvents> {
     this.note = undefined
     this.limit = undefined
     this.restored = false
+    this.gate = undefined
+    this.held = []
+    this.pastGates = false
     // A new process: its first status line sets the cost baseline (a resumed chat may carry its old total).
     this.costSeen = undefined
     this.onPlan = false
@@ -296,7 +323,10 @@ export class Session extends EventEmitter<SessionEvents> {
       this.state = 'exited'
       this.exitCode = exitCode
       this.step = undefined
-      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode}\x1b[0m\r\n`)
+      // Prompts held for a question the agent quit on (Claude Code's "No, exit") go with it.
+      this.gate = undefined
+      this.held = []
+      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode} · press Enter to ${this.canResume ? 'resume' : 'restart'}\x1b[0m\r\n`)
       this.mirror.write('', () => this.flushHistory(true))
       this.emit('changed')
     })
@@ -317,16 +347,61 @@ export class Session extends EventEmitter<SessionEvents> {
     this.lastActiveAt = this.lastInputAt
     if (this.state === 'waiting') this.setState('idle')
     if ((this.limit || this.declined) && /[\r\n]/.test(data)) this.dismissLimit()
+    // Enter outside a first-run question sends the agent something: its chat exists from here.
+    if (!this.gate && /\r/.test(data)) this.chatStarted = true
     this.proc.write(data)
   }
 
   /** Type a message into the agent and submit it, as if pasted. */
   type(text: string): void {
     if (!this.proc) return
+    this.pastGates = true
+    this.chatStarted = true
     const paste = this.mirror.modes.bracketedPasteMode
-    this.write(paste ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' '))
-    // Give the TUI a moment to take the paste before pressing Enter.
-    setTimeout(() => this.write('\r'), 160)
+    const proc = this.proc
+    const data = paste ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' ')
+    // A long prompt goes in pieces, as a terminal pastes: one big write overflows the terminal's input
+    // buffer on the way (about 4 KB through WSL), and the agent only ever sees the start of it.
+    const pieces = chunks(data, TYPE_CHUNK)
+    const next = (i: number): void => {
+      if (this.proc !== proc) return
+      if (i < pieces.length) {
+        this.write(pieces[i]!)
+        return void setTimeout(() => next(i + 1), pieces.length > 1 ? TYPE_GAP_MS : 0)
+      }
+      // Give the TUI a moment to take the paste before pressing Enter: longer for a long prompt,
+      // which it takes a while to lay out (an Enter that arrives mid-paste is swallowed).
+      const enterIn = Math.min(1500, 160 + Math.round(text.length / 20))
+      setTimeout(() => this.proc === proc && this.write('\r'), enterIn)
+      // Still sitting in the input box, the screen not moving, a moment later: the Enter was lost, so
+      // press it again. (An Enter on an empty prompt does nothing, so a spare one is harmless.)
+      const tail = text.replace(/\s+/g, ' ').trim().slice(-24)
+      const screen = (): string => this.recentLines(12).join(' ').replace(/\s+/g, ' ')
+      let settled = ''
+      setTimeout(() => (settled = screen()), enterIn + 1000)
+      setTimeout(() => {
+        if (this.proc !== proc || this.state === 'working' || this.state === 'exited' || tail.length < 8) return
+        const now = screen()
+        if (now === settled && now.includes(tail)) this.write('\r')
+      }, enterIn + 2500)
+    }
+    next(0)
+  }
+
+  /**
+   * Type a prompt, unless the agent is asking a first-run question like folder trust: typing into
+   * that answers it (Claude Code's trust menu starts on "No, exit"). Then the prompt waits until
+   * the user answers, and this returns the question.
+   */
+  typeWhenReady(text: string): string | undefined {
+    if (!this.proc) return undefined
+    const gate = this.findGate(Date.now())
+    if (gate) {
+      this.held.push(text)
+      return gate
+    }
+    this.type(text)
+    return undefined
   }
 
   /** Run `cb` once the line has started and its output has gone quiet (or after `timeout`). */
@@ -503,6 +578,40 @@ export class Session extends EventEmitter<SessionEvents> {
     this.emit('changed')
   }
 
+  /**
+   * Is a first-run question on screen? Looked for only early in a run, before Switchboard has typed
+   * anything into it, so a conversation that quotes one doesn't count; once seen, it's followed
+   * until it's gone.
+   */
+  private findGate(now: number): string | undefined {
+    if (!this.gates?.length || !this.proc) return undefined
+    if (!this.gate && (this.pastGates || now - this.startedAt > GATE_WINDOW_MS)) return undefined
+    // The question itself: up to its question mark, without the box it's drawn in.
+    const hit = matchLimit(this.screenLines(), this.gates)?.replace(/\?.*$/, '?').replace(/[^\p{L}\p{N}?.!)]+$/u, '') || undefined
+    const was = this.gate
+    if (hit === was) return hit
+    this.gate = hit
+    if (hit && !was) {
+      if (this.state !== 'working') this.ring(hit)
+      else this.emit('changed')
+    } else if (hit) {
+      this.note = this.state === 'waiting' ? hit : this.note
+      this.emit('changed')
+    } else {
+      if (this.state === 'waiting' && this.note === was) this.setState('idle')
+      this.emit('changed')
+      if (this.held.length) this.whenSettled(() => this.typeHeld())
+    }
+    return hit
+  }
+
+  /** The gate is answered: type what waited, one prompt per quiet moment. */
+  private typeHeld(): void {
+    if (!this.proc || !this.held.length || this.findGate(Date.now())) return
+    this.type(this.held.shift()!)
+    if (this.held.length) this.whenSettled(() => this.typeHeld())
+  }
+
   /** After a stretch of work: did the agent end by saying no? */
   private checkDeclined(now: number): void {
     if (!this.declines?.length || this.limit) return
@@ -530,7 +639,8 @@ export class Session extends EventEmitter<SessionEvents> {
         this.setState('working')
       } else if (!active && this.state === 'working') {
         const worked = this.lastWorkAt - this.workStartedAt
-        if (worked > MIN_WORK_MS && !this.watched) this.ring()
+        if (this.gate) this.ring(this.gate)
+        else if (worked > MIN_WORK_MS && !this.watched) this.ring()
         else this.setState('idle')
         if (worked > 45_000) this.emit('done', worked)
         this.checkDeclined(now)
@@ -567,6 +677,7 @@ export class Session extends EventEmitter<SessionEvents> {
       changed = true
       this.emit('limit', text)
     }
+    this.findGate(now)
     const links = findAuthLinks(this.logicalLines())
     // Shown while the link is on screen; gone once the sign-in moves on.
     if (links.join() !== this.links.join()) {
@@ -646,7 +757,9 @@ export class Session extends EventEmitter<SessionEvents> {
       lastActiveAt: this.lastActiveAt,
       shots: this.shots,
       handedTo: this.handedTo,
-      chatId: this.chatId
+      parent: this.parent,
+      chatId: this.chatId,
+      ...(this.chatStarted ? {} : { chatStarted: false })
     }
   }
 
@@ -670,10 +783,12 @@ export class Session extends EventEmitter<SessionEvents> {
       step: this.step,
       git: this.git,
       handedTo: this.handedTo,
+      parent: this.parent,
       limit: this.limit,
       usage: this.usage,
       spent: this.spent ? Math.round(this.spent * 100) / 100 : undefined,
       declined: this.declined,
+      gate: this.gate,
       ports: this.ports.length ? this.ports : undefined,
       links: this.links.length ? this.links : undefined,
       resumable: this.canResume,
@@ -720,6 +835,11 @@ export class Session extends EventEmitter<SessionEvents> {
     this.emit('changed')
   }
 
+  /** A dim note from Switchboard on the line's screen (a scheduled run says why it started). */
+  say(text: string): void {
+    this.emitOut(`\x1b[2m  ${text}\x1b[0m\r\n`)
+  }
+
   private emitOut(d: string): void {
     this.mirror.write(d)
     this.outBuf += d
@@ -747,4 +867,21 @@ export function isGenericTitle(t: string, p: Profile, label: string): boolean {
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, Math.floor(Number.isFinite(n) ? n : lo)))
+}
+
+/** How a long prompt is typed: this many characters at a time, this far apart. */
+const TYPE_CHUNK = 512
+const TYPE_GAP_MS = 12
+
+/** Splits text into pieces of at most `size`, never between the two halves of a surrogate pair. */
+export function chunks(text: string, size: number): string[] {
+  const out: string[] = []
+  for (let i = 0; i < text.length; ) {
+    let end = Math.min(text.length, i + size)
+    const c = text.charCodeAt(end - 1)
+    if (end < text.length && c >= 0xd800 && c <= 0xdbff) end--
+    out.push(text.slice(i, end))
+    i = end
+  }
+  return out
 }

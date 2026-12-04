@@ -2,7 +2,11 @@ import { useState } from 'react'
 import { kindMeta } from '@shared/kinds'
 import { openResearch } from '@/lib/lines'
 import { useProfiles, useStore } from '@/lib/store'
+import type { ResearchServerInfo } from '@shared/protocol'
 import { Kbd } from './Kbd'
+
+// Stable empty list for a selector (a fresh [] each time re-renders forever).
+const NO_SERVERS: ResearchServerInfo[] = []
 
 /**
  * Ctrl ⇧ R: ask a research question. It opens a Research line with the research MCP servers
@@ -12,7 +16,7 @@ export function ResearchBox({ close }: { close: () => void }) {
   const agents = useStore((s) => s.agents)
   const profiles = useProfiles().filter((p) => kindMeta(p.kind, agents).agent)
   const defaultId = useStore((s) => s.defaultProfileId)
-  const servers = useStore((s) => s.hub?.options.research.servers ?? [])
+  const servers = useStore((s) => s.hub?.options.research.servers ?? NO_SERVERS)
   const admin = useStore((s) => !!s.me?.admin)
   const [question, setQuestion] = useState('')
   const [agent, setAgent] = useState(() => (profiles.some((p) => p.id === defaultId) ? defaultId : (profiles.find((p) => p.kind === 'claude') ?? profiles[0])?.id))

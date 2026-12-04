@@ -1,16 +1,19 @@
 import { EventEmitter } from 'node:events'
 import { WebSocket } from 'ws'
-import type { ClientMsg, HubInfo, HubMsg, ScreenInput } from '../shared/protocol'
+import type { ClientMsg, HubInfo, HubMsg, ScreenInput, StreamSignal, StreamStart } from '../shared/protocol'
 
 export interface LinkEvents {
   hub: [HubInfo]
   shot: [number, number | undefined]
   input: [{ x?: number; y?: number; e?: ScreenInput }]
-  screenStart: [{ id: string; name: string }]
+  screenStart: [{ id: string; name: string }, StreamStart | undefined]
+  screenSignal: [StreamSignal]
   screenStop: []
   screenInput: [ScreenInput]
   screenAck: []
   screenPick: [string]
+  screenClipIn: [string, boolean]
+  screenFile: [{ name: string; path: string; from: string }]
   down: []
 }
 
@@ -74,7 +77,9 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
       case 'desktopInput':
         return void this.emit('input', { x: m.x, y: m.y, e: m.e })
       case 'screenStart':
-        return void this.emit('screenStart', m.device)
+        return void this.emit('screenStart', m.device, m.stream)
+      case 'screenSignal':
+        return void this.emit('screenSignal', m.s)
       case 'screenStop':
         return void this.emit('screenStop')
       case 'screenInput':
@@ -83,6 +88,10 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
         return void this.emit('screenAck')
       case 'screenPick':
         return void this.emit('screenPick', m.display)
+      case 'screenClipIn':
+        return void this.emit('screenClipIn', m.text, m.paste === true)
+      case 'screenFile':
+        return void this.emit('screenFile', { name: m.name, path: m.path, from: m.from })
     }
   }
 

@@ -7,6 +7,7 @@ import { resolveTarget, savedHubs, saveHubs, setActiveHubId, type HubTarget } fr
 import { isDesktop, openLink } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 import { SendSetup } from '@/components/SendSetup'
+import { RestartComputer, WakeMachine } from '@/components/Power'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -241,9 +242,17 @@ export function Machines() {
                             <PackagePlus size={13} aria-hidden /> Send my setup…
                           </button>
                         )}
+                        {admin && pk?.state === 'ok' && m.switchboard && savedFor(m) && (
+                          <RestartComputer name={m.name} live={live.length} remote={{ url: m.switchboard.url, token: savedFor(m)!.token }} compact />
+                        )}
                       </motion.div>
                     )}
                   </AnimatePresence>
+                  {admin && !m.online && m.wake && (
+                    <div className="pl-6">
+                      <WakeMachine m={m} />
+                    </div>
+                  )}
                 </div>
               )
             })}

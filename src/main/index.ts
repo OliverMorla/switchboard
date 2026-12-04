@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
 import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
+import { hostInstall, hostState, hostUninstall } from './host'
 import { toggleDictation, stopInput } from './input'
 import { DesktopLink } from './link'
 import { agentInput, captureScreen, ScreenShare } from './screen'
@@ -35,7 +36,13 @@ const hubPaths: HubPaths = {
 interface Prefs {
   autoUpdate?: boolean
   theme?: 'system' | 'light' | 'dark'
+  /** The system-wide key that brings Switchboard forward, or 'off'. */
+  summonKey?: string
 }
+
+/** The keys you can pick for bringing Switchboard forward from any app (Electron accelerators). */
+const SUMMON_KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+`']
+const DEFAULT_SUMMON = 'Control+Alt+Space'
 const prefs = (): Prefs => {
   try {
     return JSON.parse(fs.readFileSync(prefsFile, 'utf8'))
@@ -53,6 +60,8 @@ const token = (): string => JSON.parse(fs.readFileSync(path.join(userData, 'swit
 const frame = (): { bg: string; symbol: string } => (nativeTheme.shouldUseDarkColors ? { bg: '#0a0a0a', symbol: '#a3a3a3' } : { bg: '#fafafa', symbol: '#525252' })
 
 let win: BrowserWindow | null = null
+/** The Switchboard window you used last, which the summon key brings back. */
+let lastFocused: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
 
@@ -105,7 +114,10 @@ function createWindow(second = false): BrowserWindow {
     w.on('closed', () => extra.delete(w))
   } else win = w
   w.once('ready-to-show', () => w.show())
-  w.on('focus', () => w.webContents.send('sb:window-focus', true))
+  w.on('focus', () => {
+    lastFocused = w
+    w.webContents.send('sb:window-focus', true)
+  })
   w.on('blur', () => !w.isDestroyed() && w.webContents.send('sb:window-focus', false))
   // Closing hides the main window: the hub keeps the lines, and notifications keep coming.
   w.on('close', (e) => {
@@ -115,6 +127,7 @@ function createWindow(second = false): BrowserWindow {
   })
   w.on('closed', () => {
     if (win === w) win = null
+    if (lastFocused === w) lastFocused = null
   })
 
   w.webContents.setWindowOpenHandler(({ url }) => {
@@ -140,6 +153,43 @@ function showWindow(): void {
     win.focus()
   }
 }
+
+/**
+ * The summon key: from any app, bring forward the Switchboard window you used last. Pressed while
+ * Switchboard is in front, it steps back again, so you land in the app you came from.
+ */
+function summon(): void {
+  const w = lastFocused && !lastFocused.isDestroyed() ? lastFocused : win
+  if (!w) return void createWindow()
+  if (w.isFocused() && w.isVisible() && !w.isMinimized()) {
+    if (w === win) w.hide()
+    else w.minimize()
+    return
+  }
+  if (w.isMinimized()) w.restore()
+  w.show()
+  // Windows only lets an app take the foreground after its own input; the hotkey counts, but a
+  // window behind others can still just flash in the taskbar, so lift it above everything for a moment.
+  if (isWin) {
+    w.setAlwaysOnTop(true)
+    w.setAlwaysOnTop(false)
+  }
+  w.focus()
+}
+
+/** Registers the summon key; says why not when another app already holds it. */
+function applySummonKey(key = prefs().summonKey ?? DEFAULT_SUMMON): { key: string; error?: string } {
+  globalShortcut.unregisterAll()
+  if (key === 'off') return { key }
+  let ok = false
+  try {
+    ok = globalShortcut.register(key, summon)
+  } catch {
+    ok = false
+  }
+  return ok ? { key } : { key, error: 'Another app already uses this key. Pick a different one.' }
+}
+let summonState: { key: string; error?: string } = { key: DEFAULT_SUMMON }
 
 function refreshTray(): void {
   if (!tray) return
@@ -244,6 +294,30 @@ function registerIpc(): void {
     return app.getLoginItemSettings({ args: ['--background'] }).openAtLogin
   })
   ipcMain.handle('sb:stop-hub', () => stopHub())
+  // Sign-in screen access (Switchboard Host). Turning it on or off asks Windows for permission once.
+  ipcMain.handle('sb:host-state', () => hostState(app.getVersion()))
+  ipcMain.handle('sb:host-install', async (_e, o: unknown) => {
+    const opts = (o ?? {}) as { pin?: unknown; unattended?: unknown; keepDevices?: unknown }
+    const r = await hostInstall({
+      resourcesDir,
+      dataDir: userData,
+      version: app.getVersion(),
+      pin: typeof opts.pin === 'string' ? opts.pin : undefined,
+      unattended: opts.unattended === true,
+      keepDevices: opts.keepDevices === true
+    })
+    // After you sign in, the app has to start by itself to take over from the sign-in page.
+    if (r.ok) app.setLoginItemSettings({ openAtLogin: true, args: ['--background'] })
+    return r
+  })
+  ipcMain.handle('sb:host-uninstall', () => hostUninstall(resourcesDir))
+  ipcMain.handle('sb:summon-key', (_e, key?: unknown) => {
+    if (typeof key === 'string' && (key === 'off' || SUMMON_KEYS.includes(key))) {
+      savePrefs({ summonKey: key })
+      summonState = applySummonKey(key)
+    }
+    return summonState
+  })
   ipcMain.handle('sb:screen-devices', (_e, forget?: unknown) => {
     if (typeof forget === 'string') share.forget(forget)
     return share.devices()
@@ -270,6 +344,7 @@ app.on('before-quit', () => {
   quitting = true
 })
 app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
   share.stop(true)
   stopInput()
   link.close()
@@ -279,6 +354,7 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()
+  summonState = applySummonKey()
 
   // A hub left over from an older version restarts when nothing is running on it.
   const old = await health(userData)

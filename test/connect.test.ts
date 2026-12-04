@@ -204,6 +204,12 @@ describe('ports, Telegram, options', () => {
     expect(o).toMatchObject({ mcp: false, desktopControl: false, catchMentions: true, maxLive: 0 })
     expect(o.telegram).toMatchObject({ replies: false, events: { attention: true, done: false, limit: true, security: true } })
   })
+  it('keeps approvals off unless the user turned them on', () => {
+    // Configs from before 0.2.3 saved `enabled: true` as the default, not as a choice.
+    expect(withOptions({ approvals: { enabled: true, minutes: 10 } } as never).approvals.enabled).toBe(false)
+    expect(withOptions(undefined).approvals.enabled).toBe(false)
+    expect(withOptions({ approvals: { enabled: true, minutes: 5, chosen: true } } as never).approvals).toMatchObject({ enabled: true, minutes: 5 })
+  })
 })
 
 describe('sb mcp (stdio server)', () => {

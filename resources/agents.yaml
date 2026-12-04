@@ -27,6 +27,8 @@
 #   login      arguments that sign in (empty: it asks on first run)
 #   status     arguments that exit 0 when signed in (shown on the Setup page)
 #   declines   regexes for "I can't help with that" (built-in phrases when unset)
+#   gates      regexes for a question it asks before taking a prompt, like folder trust (built-in
+#              phrases when unset); a prompt waits until the user answers it instead of being typed in
 #   declineTo  agents to offer when it declines (default: opencode, for open-weight and local models)
 #   install    one-line installers per OS (run in a visible line from Settings → Setup)
 #   strengths  what it's good at, shown on the Setup page

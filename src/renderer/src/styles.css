@@ -71,6 +71,8 @@
   --sb-overlay: rgb(0 0 0 / 0.28);
   /* The signature: a flame, bright at the base and burning out to black. */
   --flame: linear-gradient(160deg, var(--color-orange-500) 0%, var(--color-orange-700) 38%, #3b1206 78%, var(--color-black) 100%);
+  /* The same flame laid on its side and mirrored, so it can flow sideways and loop without a seam. */
+  --flame-flow: linear-gradient(100deg, var(--color-orange-500) 0%, var(--color-orange-700) 24%, #3b1206 50%, var(--color-orange-700) 76%, var(--color-orange-500) 100%);
 
   --titlebar: 44px;
   --rail-w: 264px;
@@ -309,7 +311,8 @@ textarea {
   cursor: default;
   transition: background 140ms ease;
 }
-.line-row:hover {
+.line-row:hover,
+.line-row-wrap:hover > .line-row:not([data-active='true']) {
   background: var(--color-raise);
 }
 .line-row[data-active='true'] {
@@ -325,11 +328,18 @@ textarea {
   border-radius: 2px;
   background: var(--lamp);
 }
+/* Helper lines under the line that opened them: guide lines in the rail colour, drawn per row. */
+.tree-line {
+  position: absolute;
+  background: var(--color-rail-2);
+  pointer-events: none;
+}
 .line-row .hint {
   opacity: 0;
   transition: opacity 120ms ease;
 }
 .line-row:hover .hint,
+.line-row-wrap:hover .hint,
 .line-row[data-active='true'] .hint {
   opacity: 1;
 }
@@ -527,20 +537,31 @@ textarea {
 }
 .btn-primary {
   color: var(--color-on-flame);
-  background: var(--flame);
-  background-size: 100% 180%;
+  background: var(--flame-flow);
+  background-size: 200% 100%;
   background-position: 0 0;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.22),
     0 0 0 1px color-mix(in oklab, var(--color-orange-700) 70%, black);
-  transition:
-    background-position 260ms var(--ease-out-strong),
-    transform 140ms var(--ease-out-strong);
+  transition: transform 140ms var(--ease-out-strong);
+  /* Paused, not removed, off hover: the flame stays where it got to instead of snapping back. */
+  animation: flame-flow 3.2s linear infinite paused;
 }
-/* Hover lets the flame climb a little: more orange, less black. */
+/* Hover sets the flame flowing to the right. */
 @media (hover: hover) {
   .btn-primary:hover {
-    background-position: 0 -40%;
+    animation-play-state: running;
+  }
+}
+@keyframes flame-flow {
+  to {
+    /* One whole tile (twice the button's width) to the right: the loop has no seam. */
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-primary {
+    animation: none;
   }
 }
 .btn-ghost {
@@ -1091,6 +1112,21 @@ mark {
     inset 0 1px 0 rgb(255 255 255 / 0.18),
     inset 0 0 0 1px rgb(255 255 255 / 0.1),
     0 8px 28px rgb(0 0 0 / 0.35);
+}
+/* The stream settings sheet: the same glass, opaque enough for paragraphs of text over any window. */
+.glass-sheet {
+  color: var(--color-neutral-50);
+  background: rgb(20 20 20 / 0.9);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    0 16px 48px rgb(0 0 0 / 0.45);
+}
+.glass-sheet :focus-visible {
+  outline: 2px solid var(--color-flame);
+  outline-offset: 2px;
 }
 .glass-btn {
   display: grid;

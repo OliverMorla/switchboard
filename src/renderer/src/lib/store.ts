@@ -1,9 +1,11 @@
 import { create } from 'zustand'
+import { kindMeta } from '@shared/kinds'
+import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, UsageInfo } from '@shared/protocol'
+import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
-export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about'
+export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
 export type PaletteMode = 'all' | 'projects' | 'mention' | 'continue' | 'research'
 export type VoiceKey = 'AltRight' | 'ControlRight' | 'off'
 
@@ -65,7 +67,23 @@ interface State {
   /** Lines whose Files and links panel is open. */
   filesOpen: Record<string, boolean>
   /** Remote screen viewer state. */
-  screen: { open: boolean; viewing: boolean; control: boolean; error?: string; displays?: ScreenDisplay[]; display?: string } | null
+  screen: {
+    open: boolean
+    viewing: boolean
+    control: boolean
+    error?: string
+    displays?: ScreenDisplay[]
+    display?: string
+    /** Streaming peer-to-peer (else JPEG pictures over the hub). */
+    rtc?: boolean
+    /** The computer is sending its sound. */
+    audio?: boolean
+    pads?: PadSupport
+    /** A lock screen, sign-in screen or admin prompt is up: the sign-in page shows it instead. */
+    secure?: boolean
+    /** What was last copied on the computer: text, or files to download. */
+    clip?: { text?: string; files?: ClipFile[]; at: number }
+  } | null
   /** Error from the last PIN entry. */
   pinError: string | null
   voiceKey: VoiceKey
@@ -73,6 +91,8 @@ interface State {
   listening: boolean
   /** What this device shows (Settings → Interface). */
   ui: UiPrefs
+  /** How the sidebar groups and sorts lines (this device). */
+  railView: RailView
   /** A newer build is waiting: the hub runs a newer version than this page, or the app downloaded one. */
   update: { kind: 'reload' | 'restart'; version?: string } | null
 }
@@ -83,8 +103,6 @@ export interface UiPrefs {
   railTools: boolean
   /** Your other computers on the tailnet, in the sidebar. */
   machines: boolean
-  /** Double-click a line in the sidebar to remove it. */
-  dblClickRemove: boolean
   /** Windows | WSL switch in each line's header (Windows only). */
   sideToggle: boolean
   /** Continue in Chrome button on lines (Windows only). */
@@ -114,7 +132,6 @@ export interface UiPrefs {
 export const UI_DEFAULTS: UiPrefs = {
   railTools: true,
   machines: true,
-  dblClickRemove: true,
   sideToggle: true,
   chromeButton: true,
   gitChip: true,
@@ -141,6 +158,25 @@ export function setUi(p: Partial<UiPrefs>): void {
   localStorage.setItem(UI, JSON.stringify(ui))
   useStore.setState({ ui })
   document.documentElement.dataset.motion = ui.motion ? 'on' : 'off'
+}
+
+const RAIL = 'sb.railView'
+function loadRailView(): RailView {
+  try {
+    return cleanRailView(JSON.parse(localStorage.getItem(RAIL) ?? '{}'))
+  } catch {
+    return cleanRailView({})
+  }
+}
+export function setRailView(p: Partial<RailView>): void {
+  const railView = { ...useStore.getState().railView, ...p }
+  localStorage.setItem(RAIL, JSON.stringify(railView))
+  useStore.setState({ railView })
+}
+/** Fold or unfold one sidebar group. */
+export function toggleRailGroup(key: string): void {
+  const c = useStore.getState().railView.collapsed
+  setRailView({ collapsed: c.includes(key) ? c.filter((k) => k !== key) : [...c, key] })
 }
 
 const FONT = 'sb.fontSize'
@@ -199,6 +235,7 @@ export const useStore = create<State>(() => ({
   filesOpen: {},
   screen: null,
   ui: loadUi(),
+  railView: loadRailView(),
   update: null,
   pinError: null,
   voiceKey: loadVoice(),
@@ -212,6 +249,16 @@ const get = useStore.getState
 
 export const sortedSessions = (s: Record<string, SessionInfo>): SessionInfo[] =>
   Object.values(s).sort((a, b) => a.createdAt - b.createdAt)
+
+/** The sidebar's sections for this state: grouped and sorted the way this device chose. */
+export const sectionsOf = (st: { sessions: Record<string, SessionInfo>; railView: RailView; agents: AgentDef[] }): RailSection[] =>
+  railSections(Object.values(st.sessions), st.railView, (k) => kindMeta(k, st.agents).label)
+
+/** Lines in sidebar order; with `visibleOnly`, not those in folded groups (what Ctrl+Alt+1–9 count). */
+export const railLines = (visibleOnly = false): SessionInfo[] => {
+  const st = useStore.getState()
+  return railOrder(sectionsOf(st), st.railView.collapsed, visibleOnly)
+}
 
 export const enabledProfiles = (p: Profile[]): Profile[] => p.filter((x) => x.enabled)
 
@@ -287,7 +334,7 @@ export function closePane(i = get().focused): void {
 }
 
 export function cycleSession(dir: 1 | -1): void {
-  const list = sortedSessions(get().sessions)
+  const list = railLines()
   if (!list.length) return
   const cur = get().panes[get().focused]
   const idx = list.findIndex((s) => s.id === cur)

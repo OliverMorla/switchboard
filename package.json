@@ -1,7 +1,7 @@
 {
   "name": "switchboard",
   "productName": "Switchboard",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "One board for every coding agent. Terminals for Claude, Codex, OpenCode and more, on every device on your tailnet.",
   "main": "./out/main/index.js",
   "author": "OliverMorla",
@@ -18,8 +18,8 @@
     "start": "electron-vite preview",
     "icons": "node scripts/make-icons.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dist:win": "electron-vite build && electron-builder --win",
-    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:win": "electron-vite build && electron-builder --config electron-builder.config.cjs --win",
+    "dist:mac": "electron-vite build && electron-builder --config electron-builder.config.cjs --mac",
     "test": "vitest run",
     "check": "tsc --noEmit -p tsconfig.json && vitest run"
   },

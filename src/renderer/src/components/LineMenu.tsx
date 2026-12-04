@@ -1,0 +1,129 @@
+import { createPortal } from 'react-dom'
+import { AtSign, Code, Columns2, Copy, CopyPlus, FolderOpen, PanelRight, Pencil, Play, Power, RotateCcw, Trash2 } from 'lucide-react'
+import type { SessionInfo } from '@shared/protocol'
+import { hub } from '@/lib/client'
+import { openInEditor, usePreferredEditor } from '@/lib/editors'
+import { showSession, splitPane, toast, useStore } from '@/lib/store'
+import { Kbd } from './Kbd'
+import { Menu, MenuDivider, MenuItem } from './Menu'
+
+const WIDTH = 280
+/** About how tall the menu is with every item (12 rows, 4 dividers, padding). */
+const TALL = 440
+
+/**
+ * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
+ * Drawn at the pointer in a portal, so the sidebar's scrolling can't clip it.
+ */
+export function LineContextMenu({
+  s,
+  at,
+  onClose,
+  onEdit
+}: {
+  s: SessionInfo
+  at: { x: number; y: number } | null
+  onClose: () => void
+  onEdit: (what: 'title' | 'name') => void
+}) {
+  const editor = usePreferredEditor()
+  const visible = useStore((st) => st.panes.includes(s.id))
+  const canSplit = useStore((st) => st.panes.length < 4)
+  const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
+  const ended = s.state === 'exited'
+  const busy = s.state === 'working' || s.state === 'waiting'
+
+  const copy = (text: string, what: string): void => {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => toast(`Copied ${what}`))
+      .catch(() => toast(`Couldn't copy ${what}`))
+  }
+
+  // Like a desktop context menu: down from the pointer, moved up just enough to fit on screen (and
+  // scrolling only when the window is shorter than the menu); never past the right edge.
+  const top = at ? Math.max(8, Math.min(at.y, window.innerHeight - TALL - 8)) : 0
+  const style = at
+    ? ({ left: Math.min(at.x, window.innerWidth - WIDTH - 8), top: top - 6, '--menu-max': `${window.innerHeight - top - 8}px` } as React.CSSProperties)
+    : undefined
+
+  return createPortal(
+    // Clicks and keys stay out of the row (React passes them up through the portal), which would open the line.
+    <div className="fixed z-50 h-0 w-0" style={style} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+      {/* Anchored to a 0×0 point (6 px above where it should start, which the menu's own offset adds back). */}
+      <Menu open={!!at} onClose={onClose} align="left" className="w-[280px] !max-h-[var(--menu-max)]">
+        <MenuItem icon={<PanelRight size={14} />} onClick={() => showSession(s.id)}>
+          {visible ? 'Go to line' : 'Open'}
+        </MenuItem>
+        {canSplit && !visible && (
+          <MenuItem
+            icon={<Columns2 size={14} />}
+            onClick={() => {
+              splitPane()
+              showSession(s.id)
+            }}
+          >
+            Open beside
+          </MenuItem>
+        )}
+        <MenuDivider />
+        <MenuItem icon={<Pencil size={14} />} onClick={() => onEdit('title')}>
+          Rename
+        </MenuItem>
+        <MenuItem icon={<AtSign size={14} />} onClick={() => onEdit('name')}>
+          Change call sign
+        </MenuItem>
+        <MenuItem icon={<Copy size={14} />} hint={`@${s.name}`} onClick={() => copy(`@${s.name}`, `@${s.name}`)}>
+          Copy call sign
+        </MenuItem>
+        <MenuItem icon={<FolderOpen size={14} />} onClick={() => copy(s.cwd, 'the folder path')}>
+          Copy folder path
+        </MenuItem>
+        <MenuDivider />
+        <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: false }} />} onClick={() => void hub.duplicate(s.id, false)}>
+          Duplicate line
+        </MenuItem>
+        {canFork && (
+          // No shortcut hint here: four keys would cut the label off (the ⋯ menu and key help show it).
+          <MenuItem
+            icon={<CopyPlus size={14} />}
+            onClick={() => void hub.duplicate(s.id, true).then((id) => id && toast(`Opened a copy of @${s.name}'s conversation`))}
+          >
+            Duplicate with this conversation
+          </MenuItem>
+        )}
+        {editor && (
+          <MenuItem icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: s.id }, editor.id)}>
+            Open in {editor.name}
+          </MenuItem>
+        )}
+        <MenuDivider />
+        {ended ? (
+          <MenuItem icon={s.resumable ? <Play size={14} /> : <RotateCcw size={14} />} onClick={() => (s.resumable ? hub.resume(s.id) : hub.restart(s.id))}>
+            {s.resumable ? 'Resume conversation' : 'Restart'}
+          </MenuItem>
+        ) : (
+          <>
+            <MenuItem icon={<RotateCcw size={14} />} onClick={() => hub.restart(s.id)}>
+              Restart line
+            </MenuItem>
+            <MenuItem icon={<Power size={14} />} onClick={() => hub.kill(s.id)}>
+              End line
+            </MenuItem>
+          </>
+        )}
+        <MenuItem
+          icon={<Trash2 size={14} />}
+          danger
+          onClick={() => {
+            hub.remove(s.id)
+            toast(`Removed @${s.name}`)
+          }}
+        >
+          {busy ? 'End and remove line' : 'Remove line'}
+        </MenuItem>
+      </Menu>
+    </div>,
+    document.body
+  )
+}

@@ -208,7 +208,6 @@ const PREFS: { k: keyof UiPrefs; label: string; hint: string }[] = [
   { k: 'railTools', label: 'Activity and history buttons', hint: 'In the sidebar. The palette and shortcuts still open them.' },
   { k: 'chromeButton', label: 'Continue in Chrome button', hint: 'Hands a line\'s work to Windows Claude Code with Claude in Chrome on.' },
   { k: 'sideToggle', label: 'Windows | WSL switch on lines', hint: 'Move a line to the other side in the same folder. Claude Code and Codex keep the conversation.' },
-  { k: 'dblClickRemove', label: 'Double-click to remove a line', hint: 'In the sidebar. A busy line asks for a second double-click first.' },
   { k: 'machines', label: 'Machines', hint: 'Your other computers on the tailnet, and what’s running on each, in the sidebar.' },
   { k: 'gitChip', label: 'Branch chip', hint: 'Branch and changed files in each line’s header.' },
   { k: 'steps', label: 'What each line is doing', hint: '“Running npm test” under a line’s name.' },

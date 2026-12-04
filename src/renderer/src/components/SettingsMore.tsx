@@ -4,10 +4,11 @@ import { PERSON_SWATCHES } from '@shared/kinds'
 import type { PersonInfo } from '@shared/protocol'
 import type { UpdateView } from '../../../preload/index'
 import { hub } from '@/lib/client'
-import { ago, desktop } from '@/lib/platform'
+import { ago, desktop, isMac } from '@/lib/platform'
 import { setVoiceKey, toast, useStore, type VoiceKey } from '@/lib/store'
 import { Avatar } from './People'
 import { Field, Row, Section, Switch } from './ui'
+import { RestartComputer } from './Power'
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 
@@ -289,6 +290,20 @@ export function AboutTab() {
         )}
       </div>
 
+      {info?.canRestart && me?.admin && (
+        <div className="mt-6 rounded-[12px] px-1">
+          <div className="flex items-center gap-4">
+            <div className="flex-1">
+              <div className="text-[13px] text-chalk">Restart {info.hostname}</div>
+              <div className="text-[11.5px] text-smoke">Restarts the computer this hub runs on, from wherever you are. Written to Activity.</div>
+            </div>
+          </div>
+          <div className="mt-2">
+            <RestartComputer name={info.hostname} live={info.live} />
+          </div>
+        </div>
+      )}
+
       {desktop && info?.local && me?.admin && (
         <div className="mt-6 flex items-center gap-4 rounded-[12px] px-1">
           <div className="flex-1">
@@ -422,6 +437,40 @@ export function VoiceRow() {
             onClick={() => setVoiceKey(v.id)}
           >
             {v.label}
+          </button>
+        ))}
+      </div>
+    </Row>
+  )
+}
+
+/** How each pickable summon key reads on this platform. */
+const SUMMON: { id: string; label: string }[] = [
+  { id: 'Control+Alt+Space', label: isMac ? '⌃⌥ Space' : 'Ctrl+Alt+Space' },
+  { id: 'Control+Shift+Space', label: isMac ? '⌃⇧ Space' : 'Ctrl+Shift+Space' },
+  { id: 'Alt+`', label: isMac ? '⌥ `' : 'Alt+`' },
+  { id: 'off', label: 'Off' }
+]
+
+/** The system-wide key that brings Switchboard forward from any app (desktop app only). */
+export function SummonRow() {
+  const [state, setState] = useState<{ key: string; error?: string } | null>(null)
+  useEffect(() => {
+    void desktop?.summonKey().then(setState)
+  }, [])
+  if (!desktop || !state) return null
+  return (
+    <Row label="Bring Switchboard forward" hint={state.error ?? 'Works from any app. Press it again to go back to where you were.'} hintTone={state.error ? 'danger' : undefined}>
+      <div className="flex h-8 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label="Key that brings Switchboard forward">
+        {SUMMON.map((k) => (
+          <button
+            key={k.id}
+            role="radio"
+            aria-checked={state.key === k.id}
+            className={`rounded-[7px] px-2.5 text-[12px] whitespace-nowrap transition-colors ${state.key === k.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+            onClick={() => void desktop!.summonKey(k.id).then(setState)}
+          >
+            {k.label}
           </button>
         ))}
       </div>

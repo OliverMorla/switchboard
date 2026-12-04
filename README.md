@@ -222,7 +222,7 @@ The paperclip in a line's header (the line's menu on a phone) opens **Files and 
 
 Settings → Limits:
 
-- **Ask before risky steps:** a Claude Code line holds `git push`, `rm -r` (build output like `node_modules` excepted), `git reset --hard`, deploys and publishes, and `DROP`/`TRUNCATE`/`DELETE` without `WHERE` until you allow it, from the app, your phone or Telegram (with control from Telegram on). No answer in 10 minutes means no. It's a Claude Code hook added for that launch only; your own settings aren't changed. Codex and the others ask in their own line.
+- **Ask before risky steps** (off unless you turn it on in Settings → Limits; the agents' own permission modes, like Claude Code's auto mode, already decide, and a line left overnight shouldn't stop on a question): a Claude Code line holds `git push`, `rm -r` (build output like `node_modules` excepted), `git reset --hard`, deploys and publishes, and `DROP`/`TRUNCATE`/`DELETE` without `WHERE` until you allow it, from the app, your phone or Telegram (with control from Telegram on). No answer in 10 minutes means no. It's a Claude Code hook added for that launch only; your own settings aren't changed. Codex and the others ask in their own line.
 - **Daily spending cap:** paid API use (Claude Code on an API key, and what OpenCode records for paid providers). A heads-up at 80%; at the cap, the lines that are spending are stopped until you raise it.
 
 ## Branches and worktrees
@@ -237,6 +237,10 @@ Every worktree (and every branch open in one) shows what's uncommitted there: **
 - When other agents are editing the same folder, the picker offers to give this chat its own worktree.
 
 ## Activity and stop all
+
+**Lines in the sidebar** are grouped by project by default, each group with its count and a + for a new line there. The menu next to "Lines" groups them by status (needs you, working, idle, ended), by agent, or not at all; sorts them by recent activity, newest, oldest or name; and hides ended lines. Click a group's name to fold it; a dot on a folded group means a line inside needs you. Ctrl Alt 1–9 count the rows as you see them. The choice is kept on each device.
+
+**Helper lines** sit under the line that opened them. When an agent starts another line (`switchboard_open`, `sb open`, `sb split`, a duplicate, an `@name` message that opens a new line, or a handoff it starts), the new line is drawn indented under its parent, with guide lines, and the parent shows how many it opened: click that count to fold them. A helper whose parent is in another group says "for @parent" instead, and its header has a "for @parent" link back. `sb lines` marks them "(opened by you)" or "(opened by @parent)". Only a line's own key can claim it as a parent, and the link survives restarts. Subagents an agent runs inside its own terminal (Claude Code's Task agents) aren't separate lines, so they don't show here.
 
 **Activity** in the sidebar shows what's running and a timeline of starts, hand-overs, messages, questions and branch moves. The log lives in your data folder (`audit/audit.jsonl`), and each entry is hash-chained to the one before, so edits show. **Stop all** ends every line at once; admins can also stop everyone's.
 
@@ -258,7 +262,19 @@ Open the hub's Tailscale address and pair: type the PIN you set in Settings → 
 
 **Text size:** pinch the terminal with two fingers to make its text bigger or smaller; the lines rewrap instead of the page zooming.
 
-On the remote screen, turn the phone sideways for the full picture. The screen works as a trackpad (tap to click, two fingers to scroll, hold to drag). Hold the mic to type by voice, and open the keyboard only when you need it. With several monitors, the monitor button flips between them and brings the pointer along. Only changed frames are sent, so a still screen costs almost nothing.
+On the remote screen, turn the phone sideways for the full picture. The screen works as a trackpad (tap to click, two fingers to scroll, hold to drag). Hold the mic to type by voice, and open the keyboard only when you need it. With several monitors, the monitor button flips between them and brings the pointer along.
+
+**Clipboard and files on the remote screen:** text you copy on the computer lands on your device's clipboard (or behind a Copy button, where the browser asks first), and Ctrl+V on a PC, or the paste button, pastes your device's clipboard there. Drop files on the screen, or use the send button, to put them in Downloads\Switchboard on the computer; files you copy in Explorer show up as download links for ten minutes.
+
+**Sign-in screen, lock screen and admin prompts (Windows):** screen capture can't see these, so a small Windows service shows them instead. Turn it on in Settings → Devices → Sign-in screen access with a PIN of its own (one Windows permission prompt). It starts with Windows, before anyone signs in, so after a restart you can open its page on your phone (Switchboard offers the link when it can't reach the computer), type the PIN, then sign in to Windows. While you're watching the screen, a lock screen or admin prompt opens that page over the stream. Only devices on your Tailscale account can reach it, wrong PINs lock it for longer each time, and it needs Tailscale's *Run unattended* so Tailscale stays connected before sign-in.
+
+**Remote screen from another PC, and gaming:** open the remote screen from Switchboard on another computer (switch to that machine in the Machines list, then the command palette's *Screen*). The picture streams directly between the two computers (WebRTC over Tailscale or your local network), encoded in hardware where the computer can. Mouse and keyboard work as if plugged in: the pointer goes where you point, and keys go as physical keys, so games read them. Ctrl+Alt+Shift gives the keyboard back. The sliders button opens **Stream** settings:
+
+- **Mode:** *Balanced* for desktop work; *Gaming* puts frame rate and low delay first, sends the computer's sound, and a click captures the mouse for raw movement (Esc frees it; in full screen it also takes Esc, Alt+Tab and the Windows key, so hold Esc to leave); *Sharp text* sends full 4:4:4 color, so small and colored text stays crisp. It is encoded on the shared computer's processor, so it suits work more than games, and the viewing device must be able to decode it (Chrome and the Switchboard app can).
+- **Resolution** (native, this screen's size, or 2160p down to 720p), **frame rate** (30, 60 or 120 fps; 120 needs a 120 Hz display), **bitrate** (automatic, or a fixed 5 to 150 Mbps), **codec** (Auto picks H.264; AV1 or VP9 if you prefer), **sound**, and **stats** (resolution, frame rate, bitrate, hardware or software encoding and decoding, network delay, and what's holding quality back).
+- **Controllers:** controllers on the viewing device become Xbox controllers on the shared computer, rumble included. This needs Windows and the free [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest) driver installed there once.
+
+If a direct connection can't be made, the picture falls back to images sent through Switchboard (slower, and without sound).
 
 **Machines:** the sidebar lists your other computers on the tailnet and whether Switchboard runs there. Once you've paired one (Settings → Other hubs, with the link from that machine's Devices page), it shows that machine's lines; click one to switch this window there and open it.
 
@@ -280,7 +296,7 @@ Settings → Interface hides what you don't use, per device: the activity and hi
 
 ## Releases
 
-Push a `v*` tag: `.github/workflows/release.yml` builds Windows and macOS installers and publishes a GitHub release that installed apps update from. Code signing and notarization use the `WIN_CSC_*`, `MAC_CSC_*` and `APPLE_*` secrets when they're set. Auto-update needs the releases to be public.
+Push a `v*` tag: `.github/workflows/release.yml` builds Windows and macOS installers and publishes a GitHub release that installed apps update from. Code signing and notarization turn on when their secrets are set: see [docs/signing.md](docs/signing.md). Auto-update needs the releases to be public.
 
 ## Privacy
 

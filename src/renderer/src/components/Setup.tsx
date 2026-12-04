@@ -104,7 +104,10 @@ export function SetupTab() {
           <RemoteModels />
 
           <Group title="Performance" hint="Lines you're not looking at cost almost nothing: their screens aren't drawn and output is batched. A cap keeps a small PC responsive.">
-            <div className="rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+            <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+              <Row label="Pick lines up after a crash or reboot" hint="Lines that were running when this computer restarted or Switchboard stopped unexpectedly start again, with their conversation. Lines you ended stay ended.">
+                <Switch on={o?.autoResume ?? true} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
+              </Row>
               <Row label="Most lines running at once" hint={o?.maxLive ? `${o.maxLive} lines; new ones wait until you end one.` : 'No limit.'}>
                 <select
                   className="field !h-8 !w-32"

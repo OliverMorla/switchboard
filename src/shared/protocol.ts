@@ -40,6 +40,8 @@ export interface AgentDef {
   login?: string[]
   /** Text that means it declined the task (case-insensitive regex); built-in phrases when unset. */
   declines?: string[]
+  /** A question it asks before taking a prompt, like folder trust (case-insensitive regex); built-in phrases when unset. */
+  gates?: string[]
   /** Agents to offer when it declines, best first (default: opencode, for open-weight and local models). */
   declineTo?: string[]
   /** Arguments that open one past conversation; `{id}` is replaced by its session id. */
@@ -86,6 +88,8 @@ export interface HubOptionsInfo {
   catchMentions: boolean
   /** Most lines that may run at once (0 = no limit); keeps a small PC responsive. */
   maxLive: number
+  /** Lines that were running when the hub went down (a crash, a reboot) start again on the next start. */
+  autoResume: boolean
   /** Agents may take screenshots and use the mouse and keyboard (switchboard_desktop_* tools). */
   desktopControl: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
@@ -259,6 +263,40 @@ export interface MachineInfo {
   dnsName?: string
   /** Its Switchboard, when one answered on the tailnet. */
   switchboard?: { url: string; version?: string; live?: number }
+  /**
+   * Waking it while it sleeps (Wake-on-LAN), once its Switchboard has told us its network cards.
+   * `via` is the computer that would send the packet (this one, or another Switchboard on that
+   * network); without one, `why` says what's missing.
+   */
+  wake?: { via?: string; why?: string; seenAt: number }
+}
+
+/** How often a scheduled line runs: once, every day, or Monday to Friday. */
+export type ScheduleRepeat = 'once' | 'daily' | 'weekdays'
+
+/** A prompt that opens a line by itself at a set time (Settings → Schedules, `sb schedule`). */
+export interface ScheduleInfo {
+  id: string
+  prompt: string
+  /** Which line (agent and account) runs it. */
+  profileId: string
+  /** A project from the list; unset runs it in General. */
+  projectId?: string
+  projectName?: string
+  repeat: ScheduleRepeat
+  /** Local time on the hub's computer, `HH:MM`. */
+  time: string
+  /** `YYYY-MM-DD`, for `once`. */
+  date?: string
+  paused: boolean
+  createdAt: number
+  /** When it runs next (ms), unless paused or done. */
+  nextAt?: number
+  lastRunAt?: number
+  /** The line its last run opened. */
+  lastLineId?: string
+  /** A `once` schedule that already ran. */
+  done?: boolean
 }
 
 /** What "Send my setup to…" would send from this machine. */
@@ -480,6 +518,12 @@ export interface Shot {
   source: string
 }
 
+/** Sent by `sb` running inside a line: which line asks, with its key (SWITCHBOARD_SESSION/KEY). */
+export interface LineProof {
+  id: string
+  key: string
+}
+
 export interface SessionInfo {
   id: string
   /** Call sign, unique in its project: `claude`, `codex-2`, `atlas`. */
@@ -507,6 +551,8 @@ export interface SessionInfo {
   git?: GitStatusInfo
   /** Set after `/continue`: who took the work over. */
   handedTo?: { id: string; name: string; at: number }
+  /** The line that opened this one (an agent starting a helper): its id and call sign then. */
+  parent?: { id: string; name: string }
   /** Set when the agent printed its usage-limit message (or, with `warn`, that it's close). */
   limit?: { text: string; at: number; warn?: boolean; next?: { profileId: string; name: string } }
   /** The fuller usage window of this line's sign-in (Claude Code and Codex report it). */
@@ -515,6 +561,8 @@ export interface SessionInfo {
   spent?: number
   /** The agent declined the last request: offer another agent (never switches by itself). */
   declined?: { text: string; at: number; next?: { profileId: string; name: string } }
+  /** A question the agent asks before it takes a prompt (folder trust): prompts wait until it's answered. */
+  gate?: string
   /** Local web servers this line printed (`http://localhost:5173`), for sharing on the tailnet. */
   ports?: number[]
   /** Sign-in links the CLI printed, to open or scan on a phone. */
@@ -563,6 +611,10 @@ export interface HubInfo {
   /** True when this client runs on the hub machine itself. */
   local: boolean
   remoteClients: number
+  /** Your scheduled lines, soonest first. */
+  schedules?: ScheduleInfo[]
+  /** This computer can be restarted from Switchboard (Windows, macOS, Linux). */
+  canRestart?: boolean
   /** Devices connected over the tailnet right now (admin, on the hub machine only). */
   devices?: { device: string; who?: string; since: number }[]
   remote: RemoteStatus
@@ -587,6 +639,32 @@ export interface HubInfo {
   catalogErrors: string[]
   /** Ticket for image URLs (`/shot/...?k=`), bound to the signed-in person. */
   ticket?: string
+  /** This PC's sign-in screen page (Switchboard Host, Windows): reachable before anyone signs in. */
+  signin?: string
+}
+
+/** Switchboard Host on this PC, for its settings (desktop app only). */
+export interface HostState {
+  /** Windows only. */
+  supported: boolean
+  installed?: boolean
+  running?: boolean
+  version?: string
+  /** Installed from another version of the app: update it to match. */
+  outdated?: boolean
+  mode?: 'serve' | 'direct'
+  /** Someone is signed in to the PC right now. */
+  signedIn?: boolean
+  /** Tailscale's "Run unattended": needed for anything to reach the PC before sign-in. */
+  unattended?: boolean
+}
+
+/** A file copied on the computer being shared, offered to the viewer for download. */
+export interface ClipFile {
+  name: string
+  size: number
+  /** Download path on the hub (`/clip/<id>/<name>`), good for a few minutes. */
+  url: string
 }
 
 export interface HistoryHit {
@@ -635,11 +713,63 @@ export type ScreenInput =
   | { k: 'move'; dx: number; dy: number }
   /** Put the pointer at a point on the shared monitor, as fractions of its width and height (0–1). */
   | { k: 'to'; x: number; y: number }
-  | { k: 'button'; b: 'left' | 'right'; down: boolean }
+  | { k: 'button'; b: 'left' | 'right' | 'middle' | 'back' | 'forward'; down: boolean }
   | { k: 'click'; b: 'left' | 'right'; double?: boolean }
+  /** In thirds of a wheel notch; fractions scroll smoothly. */
   | { k: 'scroll'; dy: number; dx?: number }
   | { k: 'text'; s: string }
   | { k: 'key'; key: string; mods?: ('ctrl' | 'alt' | 'shift' | 'win')[] }
+  /** A physical key going down or up, by set-1 scancode (`ext` for the E0 keys): what games read. */
+  | { k: 'kb'; sc: number; ext?: boolean; down: boolean }
+
+/** How the remote screen is streamed. Chosen on the viewer, applied on the computer being shared. */
+export interface StreamSettings {
+  /** balanced: desktop work; gaming: frame rate first, with sound, and a click captures the mouse. */
+  mode: 'balanced' | 'gaming'
+  /** Chroma: 420 is hardware-encoded WebRTC video; 444 is full color (crisp text), encoded on the CPU. */
+  color: '420' | '444'
+  /** Height to stream at: 0 = the monitor's own, -1 = fit this device's screen, else 2160, 1440, 1080 or 720 (never upscaled). */
+  res: number
+  fps: number
+  /** Megabits a second; 0 = automatic. */
+  mbps: number
+  codec: 'auto' | 'h264' | 'av1' | 'vp9'
+  /** Send the computer's sound too (Windows). */
+  audio: boolean
+  /** This device's screen in physical pixels, for res = -1. */
+  fit?: { w: number; h: number }
+}
+
+/** What a viewer that can take a peer-to-peer stream sends when it starts viewing. */
+export interface StreamStart {
+  settings: StreamSettings
+  /** Video codecs this device can decode (`video/H264`, `video/AV1`…). */
+  recv: string[]
+  /** It can decode 4:4:4 (VP9 profile 1 or AV1 High) for Sharp text. */
+  sharp: boolean
+}
+
+/** Setting up the peer-to-peer stream, relayed by the hub between the viewer and the computer. */
+export type StreamSignal =
+  | { kind: 'offer' | 'answer'; sdp: string }
+  | { kind: 'ice'; c: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } | null }
+  /** The direct connection didn't work: go back to pictures over the hub. */
+  | { kind: 'fallback'; reason?: string }
+
+/** Whether the computer can take controllers: ok, needs the ViGEmBus driver installed, or not on this OS. */
+export type PadSupport = 'ok' | 'driver' | 'unsupported'
+
+/** One controller as an Xbox 360 pad report: XInput button bits, triggers 0–255, sticks ±32767 (Y up). */
+export interface PadState {
+  i: number
+  b: number
+  lt: number
+  rt: number
+  lx: number
+  ly: number
+  rx: number
+  ry: number
+}
 
 export type ClientMsg =
   /** `ticket` (from an earlier sign-in on this device) skips the PIN after a reconnect. */
@@ -651,9 +781,9 @@ export type ClientMsg =
    * `general` opens it in General, a folder for questions that aren't about a project; `research` in Research,
    * with the research MCP servers. `prompt` is typed in once the agent is ready.
    */
-  | { t: 'create'; rid: number; profileId?: string; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; cols: number; rows: number; model?: string; effort?: string; worktree?: string }
+  | { t: 'create'; rid: number; profileId?: string; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; cols: number; rows: number; model?: string; effort?: string; worktree?: string; parent?: LineProof }
   /** Another line like this one: same agent, same folder; `fork` starts it with a copy of this line's conversation. */
-  | { t: 'duplicate'; rid: number; id: string; fork?: boolean }
+  | { t: 'duplicate'; rid: number; id: string; fork?: boolean; parent?: LineProof }
   | { t: 'attach'; id: string; cols: number; rows: number }
   | { t: 'detach'; id: string }
   | { t: 'input'; id: string; data: string }
@@ -664,7 +794,7 @@ export type ClientMsg =
   | { t: 'resume'; id: string }
   | { t: 'remove'; id: string }
   | { t: 'rename'; id: string; title: string }
-  | { t: 'setName'; id: string; name: string }
+  | { t: 'setName'; id: string; name: string; rid?: number }
   | { t: 'focus'; id: string | null; visible: boolean }
   /** Hand a line's work to another agent in the same project. */
   | { t: 'continue'; id: string; to: string }
@@ -717,7 +847,19 @@ export type ClientMsg =
   | { t: 'setAutoContinue'; on: boolean }
   | { t: 'installSkills' }
   | { t: 'shutdown' }
-  | { t: 'screen'; action: 'start' | 'stop'; device?: { id: string; name: string } }
+  /** Restart the computer this hub runs on, or (with url and token, admin) a paired one. Answered with `done`. */
+  | { t: 'restartComputer'; rid: number; url?: string; token?: string }
+  /** Wake a sleeping machine from the Machines list by its tailnet name. Answered with `done`. */
+  | { t: 'wake'; rid: number; name: string }
+  /** Add or change a schedule (no id: a new one). Answered with `done`. */
+  | { t: 'saveSchedule'; rid: number; schedule: Omit<ScheduleInfo, 'id' | 'createdAt' | 'nextAt' | 'lastRunAt' | 'lastLineId' | 'done' | 'projectName'> & { id?: string } }
+  | { t: 'pauseSchedule'; rid: number; id: string; paused: boolean }
+  | { t: 'deleteSchedule'; rid: number; id: string }
+  /** Run a schedule now, once, without changing when it runs next. Answered with `done` and the line's id. */
+  | { t: 'runSchedule'; rid: number; id: string }
+  | { t: 'screen'; action: 'start' | 'stop'; device?: { id: string; name: string }; stream?: StreamStart }
+  /** Peer-to-peer stream setup: from the viewer to the computer, or (desktop app) back. */
+  | { t: 'screenSignal'; s: StreamSignal }
   | { t: 'gitRefs'; rid: number; id: string }
   | { t: 'gitSwitch'; rid: number; id: string; branch: string; create?: boolean; remote?: string }
   | { t: 'gitWorktree'; rid: number; id: string; path?: string; branch?: string; mode: 'move' | 'new' }
@@ -725,6 +867,8 @@ export type ClientMsg =
   | { t: 'stopAll'; everyone?: boolean }
   | { t: 'screenAck' }
   | { t: 'screenInput'; e: ScreenInput }
+  /** Clipboard text from the viewer for the computer; `paste` also presses Ctrl+V there once it's set. */
+  | { t: 'screenClip'; text: string; paste?: boolean }
   /** Pick which monitor the remote screen shows. */
   | { t: 'screenPick'; display: string }
   | { t: 'setup'; rid: number }
@@ -762,7 +906,9 @@ export type ClientMsg =
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; data?: string; error?: string; meta?: ShotMeta }
-  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string }
+  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean }
+  /** The computer's clipboard changed while shared: its text, or the files copied in Explorer (full paths). */
+  | { t: 'screenClipOut'; text?: string; files?: string[] }
   /** Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one). */
   | { t: 'screenCursor'; x: number; y: number }
 
@@ -809,19 +955,26 @@ export type HubMsg =
   | { t: 'error'; message: string; rid?: number }
   /** The PIN was wrong, or too many tries. */
   | { t: 'signInFailed'; message: string; wait?: number }
-  | { t: 'screen'; viewing: boolean; error?: string; control: boolean; displays?: ScreenDisplay[]; display?: string }
+  | { t: 'screen'; viewing: boolean; error?: string; control: boolean; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean }
+  /** The shared computer's clipboard: text, or files to download. */
+  | { t: 'screenClip'; text?: string; files?: ClipFile[] }
+  | { t: 'screenSignal'; s: StreamSignal }
   | { t: 'screenCursor'; x: number; y: number }
   | { t: 'setup'; rid: number; setup: SetupState }
-  | { t: 'done'; rid: number; message?: string; id?: string }
+  | { t: 'done'; rid: number; message?: string; id?: string; held?: string }
   | { t: 'discovery'; state: DiscoveryState }
   // ── To the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; maxWidth?: number }
   /** Agent desktop control: move to a point in physical pixels, then do `e`. */
   | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
-  | { t: 'screenStart'; device: { id: string; name: string } }
+  | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart }
   | { t: 'screenStop' }
   | { t: 'screenPick'; display: string }
   | { t: 'screenInput'; e: ScreenInput }
   | { t: 'screenAck' }
+  /** Clipboard text from the viewer: set it here (and press Ctrl+V when `paste`). */
+  | { t: 'screenClipIn'; text: string; paste?: boolean }
+  /** A file from the viewer was saved here. */
+  | { t: 'screenFile'; name: string; path: string; from: string }
 
 export const CLOSE_UNAUTHORIZED = 4401

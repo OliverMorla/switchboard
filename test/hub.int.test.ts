@@ -104,7 +104,8 @@ describe.skipIf(!pty)('hub end to end', () => {
       staticDir: stat,
       resourcesDir: path.join(root, 'resources'),
       version: 'test',
-      pushPost: async (url, init) => (pushed.push({ url, body: init.body, headers: init.headers }), { status: 201 })
+      pushPost: async (url, init) => (pushed.push({ url, body: init.body, headers: init.headers }), { status: 201 }),
+      receivedDir: path.join(dir, 'received')
     })
     await hub.start()
     c = new Client(hub.port, 'tok')
@@ -418,6 +419,44 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(hub.sessions.has(id)).toBe(false)
   }, 90000)
 
+  it('remembers which line opened which, only with that line\'s key', async () => {
+    const s = [...hub.sessions.values()].find((x) => x.name === 'codex')!
+    const base: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok', SWITCHBOARD_INBOX: path.join(data, 'inbox') }
+    const inLine = { ...base, SWITCHBOARD_SESSION: s.id, SWITCHBOARD_KEY: s.key, SWITCHBOARD_NAME: s.name }
+    const sb = (args: string[], e: NodeJS.ProcessEnv): Promise<{ out: string; json: () => any }> =>
+      new Promise((r) => execFile(process.execPath, [path.join(root, 'resources/cli/sb.mjs'), ...args], { env: e, cwd: dir, timeout: 60000 }, (_e, out, err) => r({ out: out + err, json: () => JSON.parse(out) })))
+
+    // switchboard_open / sb open inside a line: the new line is that line's helper.
+    const kid = (await sb(['open', 'codex', '--name', 'kid', '--json'], inLine)).json().data
+    expect(hub.sessions.get(kid.id)!.parent).toEqual({ id: s.id, name: s.name })
+    expect(hub.sessions.get(kid.id)!.info().parent).toEqual({ id: s.id, name: s.name })
+    const listed = (await sb(['lines'], inLine)).out
+    expect(listed).toMatch(/@kid .*\(opened by you\)/)
+
+    // A grandchild, opened from the helper.
+    const k = hub.sessions.get(kid.id)!
+    const grand = (await sb(['open', 'codex', '--name', 'grandkid', '--json'], { ...inLine, SWITCHBOARD_SESSION: k.id, SWITCHBOARD_KEY: k.key, SWITCHBOARD_NAME: k.name })).json().data
+    expect(hub.sessions.get(grand.id)!.parent).toEqual({ id: k.id, name: 'kid' })
+    expect((await sb(['lines'], inLine)).out).toMatch(/@grandkid .*\(opened by @kid\)/)
+
+    // A wrong key, or no line at all: no parent.
+    const forged = (await sb(['open', 'codex', '--name', 'forged', '--json'], { ...inLine, SWITCHBOARD_KEY: 'nope' })).json().data
+    expect(hub.sessions.get(forged.id)!.parent).toBeUndefined()
+    const outside = (await sb(['open', 'codex', '--name', 'outside', '--json'], base)).json().data
+    expect(hub.sessions.get(outside.id)!.parent).toBeUndefined()
+
+    // A line that opens another by messaging a new name (sb send codex-9 …) is its parent too.
+    const before = new Set(hub.sessions.keys())
+    expect((await sb(['send', 'codex-9', 'hello'], inLine)).out).toMatch(/Sent to @/)
+    const made = [...hub.sessions.values()].find((x) => !before.has(x.id))!
+    expect(made.parent).toEqual({ id: s.id, name: s.name })
+
+    // @kid stays, so the restart test checks parents come back.
+    const gone = [forged.id, outside.id, made.id, grand.id]
+    for (const x of gone) c.send({ t: 'remove', id: x })
+    await until(() => !gone.some((x) => hub.sessions.has(x)))
+  }, 60000)
+
   it('gives each line its own conversation: resume, switch, duplicate, fork, peers, split', async () => {
     const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
     for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
@@ -459,12 +498,24 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect((await sb(['lines', '--json'])).json().data.find((l: { id: string }) => l.id === a.id)).toMatchObject({ project: 'webshop' })
 
     // A restart picks up exactly its own chat (not the folder's newest), keeping model and effort.
+    // Something has to have been sent first: until then the agent hasn't written the chat.
     const sa = hub.sessions.get(a.id)!
+    expect((await sb(['input', a.id, 'start', 'the', 'chat'])).code).toBe(0)
+    await until(() => sa.recentLines(20).some((l) => l.includes('GOT: start the chat')), 10000)
     sa.kill()
     await until(() => !sa.alive)
     c.send({ t: 'resume', id: a.id })
     await until(() => sa.alive && args(a.id).includes('--resume'), 8000)
     expect(args(a.id)).toContain(`--model opus --effort high --resume ${idA}`)
+
+    // A line nothing was sent to has no chat to resume (`claude --resume` would say "No conversation
+    // found"): it starts a fresh one instead.
+    const sb2 = hub.sessions.get(b.id)!
+    sb2.kill()
+    await until(() => !sb2.alive)
+    c.send({ t: 'resume', id: b.id })
+    await until(() => sb2.alive && args(b.id).includes('--session-id') && sb2.chatId !== idB, 8000)
+    expect(args(b.id)).not.toContain('--resume')
 
     // Duplicate: same agent and project, a new chat; --fork: a copy of this one's conversation.
     const dup = (await sb(['duplicate', a.id, '--json'])).json().data
@@ -549,6 +600,87 @@ describe.skipIf(!pty)('hub end to end', () => {
     await c.wait('profiles', (m) => !m.profiles.some((p) => p.id === 'claude'))
   }, 120000)
 
+  it('holds a prompt while the agent asks whether to trust the folder, and keeps the name asked for', async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
+    for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
+    const sb = (args: string[]): Promise<{ code: number; out: string; err: string; json: () => any }> =>
+      new Promise((r) =>
+        execFile(process.execPath, [path.join(root, 'resources/cli/sb.mjs'), ...args], { env, cwd: dir, timeout: 90000 }, (err, out, errOut) =>
+          r({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out, err: errOut, json: () => JSON.parse(out || errOut) })
+        )
+      )
+    const repo = path.join(dir, 'untrusted')
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(repo, 'package.json'), '{}')
+    const codex = { id: 'codex', name: 'Codex', kind: 'codex', command: process.execPath, args: [fake], color: '#8EB1FF', enabled: true, agentKeys: true }
+    const gated = { id: 'claude', name: 'Claude', kind: 'claude', command: process.execPath, args: [fake, '--gate'], color: '#E8875D', enabled: true, agentKeys: true }
+    c.send({ t: 'saveProfiles', defaultProfileId: 'codex', profiles: [codex, gated] as never })
+    await c.wait('profiles', (m) => m.profiles.some((p) => p.id === 'claude'))
+    expect((await sb(['projects', 'add', repo])).code).toBe(0)
+
+    // The prompt isn't typed into the question (Enter there means "No, exit"), and sb says so.
+    const r = await sb(['open', 'claude', '--in', 'untrusted', '--name', 'trusty', 'Summarize', 'the', 'README', '--json'])
+    expect(r.code).toBe(1)
+    const res = r.json()
+    expect(res.ok).toBe(false)
+    expect(res.error).toMatch(/^Opened @trusty /)
+    expect(res.error).toMatch(/Prompt not sent yet: @trusty is asking “Quick safety check: Is this a project you created or one you trust\?/)
+    expect(res.error).not.toMatch(/Prompt sent/)
+    const id = res.data.id as string
+    const s = hub.sessions.get(id)!
+    expect(s.alive).toBe(true)
+    expect(s.name).toBe('trusty')
+    expect(s.gate).toMatch(/one you trust\?/)
+    expect(s.info().gate).toBe(s.gate)
+    // Flagged for the user, with the question as the note.
+    expect(s.state).toBe('waiting')
+    expect(s.note).toBe(s.gate)
+    expect((await sb(['lines', '--json'])).json().data.find((l: { id: string }) => l.id === id)).toMatchObject({ gate: s.gate })
+
+    // Once the user trusts the folder, the held prompt goes in by itself.
+    expect((await sb(['press', id, 'y'])).code).toBe(0)
+    await until(() => s.logicalLines().some((l) => l.startsWith('GOT: ') && l.endsWith('Summarize the README')), 15000)
+    expect(s.gate).toBeUndefined()
+
+    // The name is taken in this project now: say so before starting anything, instead of a silent @claude.
+    const before = hub.sessions.size
+    const taken = await sb(['open', 'claude', '--in', 'untrusted', '--name', 'trusty', '--json'])
+    expect(taken.code).toBe(1)
+    expect(taken.json().error).toMatch(/@trusty is already a line in untrusted/)
+    expect(hub.sessions.size).toBe(before)
+
+    // The user says no: the line ends and the held prompt goes with it. Resuming starts a fresh
+    // chat (the agent never wrote the one it was given), and asks again.
+    const r2 = await sb(['open', 'claude', '--in', 'untrusted', '--name', 'doubter', 'Delete', 'everything', '--json'])
+    const id2 = r2.json().data.id as string
+    const s2 = hub.sessions.get(id2)!
+    await until(() => s2.gate)
+    const firstChat = s2.chatId
+    expect((await sb(['press', id2, 'enter'])).code).toBe(0)
+    await until(() => !s2.alive)
+    expect(s2.exitCode).toBe(1)
+    c.send({ t: 'resume', id: id2 })
+    await until(() => s2.alive && s2.gate, 10000)
+    expect(s2.chatId).not.toBe(firstChat)
+    expect(s2.logicalLines().join(' ')).not.toContain('No conversation found')
+    expect((await sb(['press', id2, 'y'])).code).toBe(0)
+    await sleep(2500)
+    expect(s2.recentLines(30).join(' ')).not.toContain('Delete everything')
+
+    // A send to a line that's asking waits too.
+    const r3 = await sb(['open', 'claude', '--in', 'untrusted', '--json'])
+    const id3 = r3.json().data.id as string
+    await until(() => hub.sessions.get(id3)!.gate)
+    const sent = await sb(['send', id3, 'hello', 'there', '--as', 'Desktop Claude', '--json'])
+    expect(sent.code).toBe(1)
+    expect(sent.json().error).toMatch(/Not typed into @\S+ \(untrusted\) yet\.\nPrompt not sent yet/)
+
+    for (const x of [id, id2, id3]) await sb(['close', x])
+    await sb(['projects', 'remove', 'untrusted'])
+    c.send({ t: 'saveProfiles', defaultProfileId: 'codex', profiles: [codex] as never })
+    await c.wait('profiles', (m) => !m.profiles.some((p) => p.id === 'claude'))
+  }, 120000)
+
   it('turns mouse reporting off when a line\'s program dies, so the next one gets no stray keys', async () => {
     c.send({ t: 'create', rid: 70, cols: 100, rows: 30 })
     const made = await c.wait('created', (m) => m.rid === 70)
@@ -561,6 +693,25 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(modes().mouseTrackingMode).toBe('none')
     const snap = await new Promise<string>((r) => s.snapshot((d) => r(d)))
     expect(snap).not.toContain('\x1b[?1003h')
+    c.send({ t: 'remove', id: s.id })
+    await c.wait('gone', (m) => m.id === s.id)
+  }, 20000)
+
+  it('starts an ended line again when you press Enter in it', async () => {
+    c.send({ t: 'create', rid: 171, cols: 100, rows: 30 })
+    const made = await c.wait('created', (m) => m.rid === 171)
+    const s = hub.sessions.get(made.id)!
+    await until(() => s.recentLines(10).some((l) => l.includes('ready')))
+    s.type('quit')
+    await until(() => !s.alive, 8000)
+    await until(() => s.recentLines(10).some((l) => l.includes('Line ended · exit 0 · press Enter to')))
+    // Typing other keys does nothing; Enter brings it back.
+    c.send({ t: 'input', id: s.id, data: 'x' })
+    await sleep(300)
+    expect(s.alive).toBe(false)
+    c.send({ t: 'input', id: s.id, data: '\r' })
+    await until(() => s.alive, 8000)
+    await until(() => s.recentLines(10).filter((l) => l.includes('ready')).length >= 1)
     c.send({ t: 'remove', id: s.id })
     await c.wait('gone', (m) => m.id === s.id)
   }, 20000)
@@ -587,6 +738,118 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(c.msgs.filter((m) => m.t === 'screenCursor').length).toBe(before)
     desk.ws.close()
   }, 15000)
+
+  it('relays the peer-to-peer stream setup between the viewer and the computer, checked', async () => {
+    const desk = new Client(hub.port, 'tok&role=desktop')
+    await desk.open()
+    // What a viewer sends, plus junk a bad one might: an extra field, a number among the codecs.
+    const raw = (m: unknown): void => c.send(m as never)
+    const settings = { mode: 'gaming', res: 1440, fps: 120, mbps: 60, codec: 'av1', audio: true, sneaky: 1 }
+    raw({ t: 'screen', action: 'start', device: { id: 'pc-2', name: 'Laptop' }, stream: { settings, recv: ['video/H264', 'video/AV1', 42], sharp: true } })
+    const start = await desk.wait('screenStart')
+    // Settings arrive cleaned, codecs filtered to strings.
+    expect(start.stream).toEqual({ settings: { mode: 'gaming', res: 1440, fps: 120, mbps: 60, codec: 'av1', color: '420', audio: true }, recv: ['video/H264', 'video/AV1'], sharp: true })
+    desk.send({ t: 'screenState', viewing: true, displays: [], display: '1', rtc: true, audio: true, pads: 'driver' })
+    const shown = await c.wait('screen', (m) => m.viewing && !!m.rtc)
+    expect([shown.rtc, shown.audio, shown.pads]).toEqual([true, true, 'driver'])
+    // Offer from the computer to the viewer, answer and candidates back.
+    desk.send({ t: 'screenSignal', s: { kind: 'offer', sdp: 'v=0 offer' } })
+    expect((await c.wait('screenSignal')).s).toEqual({ kind: 'offer', sdp: 'v=0 offer' })
+    c.send({ t: 'screenSignal', s: { kind: 'answer', sdp: 'v=0 answer' } })
+    expect((await desk.wait('screenSignal')).s).toEqual({ kind: 'answer', sdp: 'v=0 answer' })
+    c.send({ t: 'screenSignal', s: { kind: 'ice', c: { candidate: 'candidate:1 1 udp 1 100.64.0.2 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 } } })
+    const ice = (await desk.wait('screenSignal', (m) => m.s.kind === 'ice')).s
+    expect(ice.kind === 'ice' && ice.c?.candidate).toContain('100.64.0.2')
+    // Junk is dropped, not relayed.
+    const before = desk.msgs.filter((m) => m.t === 'screenSignal').length
+    c.send({ t: 'screenSignal', s: { kind: 'offer', sdp: 'x'.repeat(70_000) } })
+    raw({ t: 'screenSignal', s: { kind: 'shell', cmd: 'calc' } })
+    await sleep(150)
+    expect(desk.msgs.filter((m) => m.t === 'screenSignal').length).toBe(before)
+    c.send({ t: 'screen', action: 'stop' })
+    await desk.wait('screenStop')
+    desk.ws.close()
+  }, 15000)
+
+  it('passes secure screens, the clipboard and files between viewer and computer, only during a share', async () => {
+    const desk = new Client(hub.port, 'tok&role=desktop')
+    await desk.open()
+    const base = `http://127.0.0.1:${hub.port}`
+    const ticket = c.msgs.flatMap((m) => (m.t === 'welcome' || m.t === 'hub' ? [m.hub.ticket] : [])).filter(Boolean).pop()!
+    const upload = (name: string, body: string, k = ticket): Promise<Response> =>
+      fetch(`${base}/screen/upload?k=${encodeURIComponent(k)}&name=${encodeURIComponent(name)}`, { method: 'POST', body })
+    // Nothing moves before someone is watching.
+    expect((await upload('early.txt', 'x')).status).toBe(403)
+
+    c.send({ t: 'screen', action: 'start', device: { id: 'phone-9', name: 'Phone' } })
+    await desk.wait('screenStart', (m) => m.device.id === 'phone-9')
+    desk.send({ t: 'screenState', viewing: true, displays: [], display: '1' })
+    await c.wait('screen', (m) => m.viewing && m.secure === false)
+    // A lock screen or admin prompt comes up on the computer, then goes away.
+    desk.send({ t: 'screenState', viewing: true, displays: [], display: '1', secure: true })
+    await c.wait('screen', (m) => m.viewing && m.secure === true)
+
+    // Clipboard: the viewer's text (with paste) to the computer, the computer's text back.
+    c.send({ t: 'screenClip', text: 'from the phone', paste: true })
+    expect(await desk.wait('screenClipIn')).toMatchObject({ text: 'from the phone', paste: true })
+    desk.send({ t: 'screenClipOut', text: 'from the pc' })
+    expect((await c.wait('screenClip', (m) => !!m.text)).text).toBe('from the pc')
+
+    // A file copied on the computer: a download link for the viewer, useless without its ticket.
+    const copied = path.join(dir, 'copied report.txt')
+    fs.writeFileSync(copied, 'quarterly numbers')
+    desk.send({ t: 'screenClipOut', files: [copied, path.join(dir, 'missing.txt'), 'relative.txt'] })
+    const offer = await c.wait('screenClip', (m) => !!m.files)
+    expect(offer.files!.map((f) => [f.name, f.size])).toEqual([['copied report.txt', 17]])
+    expect(await (await fetch(`${base}${offer.files![0]!.url}?k=${encodeURIComponent(ticket)}`)).text()).toBe('quarterly numbers')
+    expect((await fetch(`${base}${offer.files![0]!.url}?k=wrong`)).status).toBe(404)
+
+    // A file from the viewer lands in the received folder under a safe, unique name.
+    const sent = await upload('..\\notes:v1.txt', 'hello pc')
+    expect(sent.status).toBe(200)
+    const name = (await sent.json()).name
+    expect(name).toBe('notes_v1.txt')
+    expect(fs.readFileSync(path.join(dir, 'received', name), 'utf8')).toBe('hello pc')
+    expect((await (await upload('notes_v1.txt', 'again')).json()).name).toBe('notes_v1 (2).txt')
+    expect(await desk.wait('screenFile')).toMatchObject({ name: 'notes_v1.txt', from: 'Phone' })
+    expect((await upload('x.txt', 'x', 'not-a-ticket')).status).toBe(403)
+
+    // When the share ends, the links stop working.
+    c.send({ t: 'screen', action: 'stop' })
+    await desk.wait('screenStop', (m) => !!m)
+    expect((await fetch(`${base}${offer.files![0]!.url}?k=${encodeURIComponent(ticket)}`)).status).toBe(404)
+    desk.ws.close()
+  }, 15000)
+
+  it('types a long prompt in pieces, and presses Enter again when the first one is lost', async () => {
+    c.send({ t: 'create', rid: 181, cols: 100, rows: 30 })
+    const made = await c.wait('created', (m) => m.rid === 181)
+    const s = hub.sessions.get(made.id)!
+    await until(() => s.recentLines(10).some((l) => l.includes('ready')))
+    // From here the agent draws what's typed, like a TUI's input box.
+    s.write('echo-on\r')
+    // What reaches the terminal, with the first Enter swallowed the way a busy TUI swallows it.
+    const writes: string[] = []
+    const write = s.write.bind(s)
+    let dropped = false
+    s.write = (d: string): void => {
+      writes.push(d)
+      if (d === '\r' && !dropped) return void (dropped = true)
+      write(d)
+    }
+    // Longer than a terminal's input buffer (about 4 KB): one write used to arrive cut short.
+    const long = Array.from({ length: 1000 }, (_, i) => `w${String(i).padStart(4, '0')}`).join(' ') + ' END'
+    s.type(long)
+    await until(() => s.logicalLines().some((l) => l.includes(`LEN ${long.length}`)), 10000)
+    const enter = writes.indexOf('\r')
+    const pieces = writes.slice(0, enter)
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces.every((p) => p.length <= 512)).toBe(true)
+    expect(pieces.join('').replace(/\x1b\[20[01]~/g, '')).toBe(long)
+    expect(writes.filter((w) => w === '\r')).toHaveLength(2)
+    s.write = write
+    c.send({ t: 'kill', id: made.id })
+  }, 20000)
 
   it('keeps the cursor hidden for a window that attaches while a TUI agent works', async () => {
     c.send({ t: 'create', rid: 71, cols: 100, rows: 30 })
@@ -704,7 +967,13 @@ describe.skipIf(!pty)('hub end to end', () => {
       // Usage reports get no reply file.
       await sleep(700)
       expect(fs.readdirSync(path.join(data, 'inbox')).filter((n) => n.endsWith('.reply.json'))).toEqual([])
-      expect(JSON.parse(fs.readFileSync(path.join(data, 'inbox', 'policy.json'), 'utf8'))).toEqual({ approvals: true, minutes: 10 })
+      // Off until the user turns approvals on themselves.
+      expect(JSON.parse(fs.readFileSync(path.join(data, 'inbox', 'policy.json'), 'utf8'))).toEqual({ approvals: false, minutes: 10 })
+      const off = await pipe(['approve-hook'], JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push origin main' } }))
+      expect(off.code).toBe(0)
+      expect(off.out).not.toMatch(/deny/)
+      c.send({ t: 'setOptions', options: { approvals: { enabled: true } } })
+      await until(() => JSON.parse(fs.readFileSync(path.join(data, 'inbox', 'policy.json'), 'utf8')).approvals === true)
 
       // Risky steps wait for an answer from a device; everything else goes straight through.
       const ok = await pipe(['approve-hook'], JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls -la && git status' } }))
@@ -889,13 +1158,17 @@ describe.skipIf(!pty)('hub end to end', () => {
   }, 40000)
 
   it('brings lines back after a restart, ready to resume', async () => {
-    const before = [...hub.sessions.values()].map((s) => ({ id: s.id, name: s.name }))
+    // With "pick lines up after a crash or reboot" off; the next test turns it on.
+    c.send({ t: 'setOptions', options: { autoResume: false } })
+    await c.wait('hub', (m) => m.hub.options.autoResume === false)
+    const before = [...hub.sessions.values()].map((s) => ({ id: s.id, name: s.name, parent: s.parent }))
+    expect(before.some((x) => x.parent)).toBe(true)
     c.ws.close()
     await hub.stop()
     hub = new Hub({ dataDir: data, staticDir: stat, resourcesDir: path.join(root, 'resources'), version: 'test' })
     await hub.start()
     const back = [...hub.sessions.values()]
-    expect(back.map((s) => ({ id: s.id, name: s.name })).sort((a, b) => a.name.localeCompare(b.name))).toEqual(before.sort((a, b) => a.name.localeCompare(b.name)))
+    expect(back.map((s) => ({ id: s.id, name: s.name, parent: s.parent })).sort((a, b) => a.name.localeCompare(b.name))).toEqual(before.sort((a, b) => a.name.localeCompare(b.name)))
     const s = back.find((x) => x.name === 'codex')!
     expect(s.restored).toBe(true)
     expect(s.alive).toBe(false)
@@ -910,4 +1183,48 @@ describe.skipIf(!pty)('hub end to end', () => {
     c.send({ t: 'resume', id: s.id })
     await until(() => s.alive && s.recentLines(40).some((l) => l.includes('RESUMED')), 10000)
   }, 30000)
+
+  it('picks running lines up again after an unexpected restart, but not lines someone ended', async () => {
+    const restart = async (): Promise<void> => {
+      c.ws.close()
+      await hub.stop()
+      hub = new Hub({ dataDir: data, staticDir: stat, resourcesDir: path.join(root, 'resources'), version: 'test' })
+      await hub.start()
+      c = new Client(hub.port, 'tok')
+      await c.open()
+      await c.wait('welcome')
+      c.send({ t: 'signIn', personId: adminId })
+      await c.wait('welcome', (m) => m.me?.id === adminId)
+    }
+    c.send({ t: 'setOptions', options: { autoResume: true } })
+    await c.wait('hub', (m) => m.hub.options.autoResume === true)
+    c.send({ t: 'create', rid: 172, cols: 100, rows: 30 })
+    c.send({ t: 'create', rid: 173, cols: 100, rows: 30 })
+    const keep = hub.sessions.get((await c.wait('created', (m) => m.rid === 172)).id)!
+    const ended = hub.sessions.get((await c.wait('created', (m) => m.rid === 173)).id)!
+    await until(() => keep.alive && ended.alive)
+    c.send({ t: 'kill', id: ended.id })
+    await until(() => !ended.alive)
+    await sleep(1200) // the line store saves shortly after a line ends
+
+    // The hub goes down under its lines (a reboot sends SIGTERM, like stop() here).
+    await restart()
+    const k = hub.sessions.get(keep.id)!
+    const e = hub.sessions.get(ended.id)!
+    await until(() => k.alive && k.recentLines(40).some((l) => l.includes('RESUMED')), 10000)
+    expect(k.restored).toBe(false)
+    expect(e.alive).toBe(false)
+    expect(e.restored).toBe(true)
+    c.send({ t: 'activity', rid: 174 })
+    const log = await c.wait('activity', (m) => m.rid === 174)
+    expect(log.entries.some((x) => x.text.includes(`Resumed @${k.name}’s conversation after Switchboard restarted`))).toBe(true)
+
+    // Shut down on purpose (Stop hub): nothing starts by itself next time.
+    c.send({ t: 'shutdown' })
+    await sleep(200)
+    await restart()
+    await sleep(1500)
+    expect(hub.sessions.get(keep.id)!.alive).toBe(false)
+    expect(hub.sessions.get(keep.id)!.restored).toBe(true)
+  }, 45000)
 })

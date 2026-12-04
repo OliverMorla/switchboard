@@ -111,12 +111,13 @@ export function targetLabel(t: Target): { name: string; hint: string } {
 }
 
 /** Second line under a line's title: what it is, and what it's doing. */
-export function lineSubtitle(s: SessionInfo): string {
+/** The row's second line. `inGroup`: the sidebar already shows the project above it, so leave it out. */
+export function lineSubtitle(s: SessionInfo, inGroup = false): string {
   if (s.handedTo) return `Handed to @${s.handedTo.name}`
   if (s.limit) return 'Out of quota'
   if (s.state === 'working' && s.step) return s.step
   const label = kindLabel(s.kind)
-  const what = s.project && s.title !== s.project.name ? s.project.name : s.title !== label ? label : null
+  const what = !inGroup && s.project && s.title !== s.project.name ? s.project.name : s.title !== label ? label : null
   const state =
     s.state === 'exited'
       ? s.restored

@@ -20,6 +20,9 @@ public static class SbInput {
   public static void Mouse(int dx, int dy, uint flags, int data) {
     var i = new INPUT { type = 0 }; i.u.mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags, mouseData = unchecked((uint)data) }; Send(i);
   }
+  public static void Scan(ushort sc, bool up, bool ext) {
+    var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { wScan = sc, dwFlags = 8u | (up ? 2u : 0u) | (ext ? 1u : 0u) }; Send(i);
+  }
   public static void Key(ushort vk, bool up, bool ext) {
     var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { wVk = vk, dwFlags = (up ? 2u : 0u) | (ext ? 1u : 0u) }; Send(i);
   }
@@ -46,6 +49,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mouse' { [SbInput]::Mouse([int]$p[1], [int]$p[2], [uint32]$p[3], [int]$p[4]) }
       'pos' { [void][SbInput]::SetCursorPos([int]$p[1], [int]$p[2]) }
       'key' { [SbInput]::Key([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
+      'sc' { [SbInput]::Scan([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
       'text' { [SbInput]::Text([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1]))) }
     }
   } catch {}
@@ -57,6 +61,14 @@ const VK: Record<string, number> = {
   Home: 0x24, End: 0x23, PageUp: 0x21, PageDown: 0x22, ArrowLeft: 0x25, ArrowUp: 0x26, ArrowRight: 0x27, ArrowDown: 0x28
 }
 const MOD: Record<string, number> = { ctrl: 0x11, alt: 0x12, shift: 0x10, win: 0x5b }
+/** Mouse button → SendInput flags for down and up, and mouseData (which X button). */
+const BUTTON: Record<string, [number, number, number]> = {
+  left: [0x02, 0x04, 0],
+  right: [0x08, 0x10, 0],
+  middle: [0x20, 0x40, 0],
+  back: [0x80, 0x100, 1],
+  forward: [0x80, 0x100, 2]
+}
 const EXTENDED = new Set([0x2e, 0x2d, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5b])
 
 /** Virtual-key code for a key name: Enter, ArrowUp, F5, a, 7… */
@@ -77,8 +89,8 @@ export function commandsFor(e: ScreenInput): string[] {
     case 'to':
       return [] // needs the shared monitor's bounds: ScreenShare places it
     case 'button': {
-      const f = e.b === 'right' ? (e.down ? 0x08 : 0x10) : e.down ? 0x02 : 0x04
-      return [`mouse 0 0 ${f} 0`]
+      const [d, u, data] = BUTTON[e.b] ?? BUTTON.left!
+      return [`mouse 0 0 ${e.down ? d : u} ${data}`]
     }
     case 'click': {
       const [d, u] = e.b === 'right' ? [0x08, 0x10] : [0x02, 0x04]
@@ -86,8 +98,11 @@ export function commandsFor(e: ScreenInput): string[] {
       return e.double ? [...one, ...one] : one
     }
     case 'scroll': {
-      const out = [`mouse 0 0 ${0x800} ${clamp(-e.dy, 50) * 40}`]
-      if (e.dx) out.push(`mouse 0 0 ${0x1000} ${clamp(e.dx, 50) * 40}`)
+      // A unit is a third of a wheel notch (40 of WHEEL_DELTA's 120); fractions make smooth scrolling.
+      const wheel = (n: number): number => Math.round(Math.max(-50, Math.min(50, Number(n) || 0)) * 40)
+      const out: string[] = []
+      if (wheel(e.dy)) out.push(`mouse 0 0 ${0x800} ${wheel(-e.dy)}`)
+      if (e.dx && wheel(e.dx)) out.push(`mouse 0 0 ${0x1000} ${wheel(e.dx)}`)
       return out
     }
     case 'text':
@@ -99,7 +114,13 @@ export function commandsFor(e: ScreenInput): string[] {
       const ext = (v: number): string => (EXTENDED.has(v) ? '1' : '0')
       return [...mods.map((m) => `key ${m} 0 ${ext(m)}`), `key ${vk} 0 ${ext(vk)}`, `key ${vk} 1 ${ext(vk)}`, ...mods.reverse().map((m) => `key ${m} 1 ${ext(m)}`)]
     }
+    case 'kb': {
+      const sc = Math.round(Number(e.sc))
+      if (!(sc >= 1 && sc <= 0x7f)) return []
+      return [`sc ${sc} ${e.down ? 0 : 1} ${e.ext ? 1 : 0}`]
+    }
   }
+  return []
 }
 
 let proc: ChildProcessWithoutNullStreams | null = null

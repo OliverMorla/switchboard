@@ -1,4 +1,27 @@
 // A stand-in agent CLI: turns on bracketed paste like real TUIs, echoes each submitted message.
+// --gate: first asks Claude Code's folder-trust question, whose menu starts on "No, exit": Enter
+// quits (exit 1, no conversation written), y trusts the folder and carries on.
+if (process.argv.includes('--gate')) {
+  process.stdin.setRawMode?.(true)
+  process.stdout.write(
+    ' Accessing workspace:\r\n /tmp/project\r\n\r\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\r\n' +
+      ' well-known open source project, or work from your team).\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel\r\n'
+  )
+  await new Promise((resolve) => {
+    const onKey = (d) => {
+      const k = d.toString()
+      if (k.includes('y')) {
+        process.stdin.off('data', onKey)
+        process.stdout.write('\x1b[2J\x1b[H')
+        resolve()
+      } else if (k.includes('\r')) {
+        process.stdout.write("Claude Code didn't start because this folder isn't trusted.\r\n")
+        process.exit(1)
+      }
+    }
+    process.stdin.on('data', onKey)
+  })
+}
 process.stdout.write('\x1b[?2004h')
 if (process.argv.includes('--last')) process.stdout.write('RESUMED\r\n')
 process.stdout.write('ready\r\n')
@@ -6,12 +29,24 @@ process.stdout.write('ready\r\n')
 process.stdout.write(`ARGS: ${process.argv.slice(2).join(' ')}\r\n`)
 process.stdin.setRawMode?.(true)
 let buf = ''
+// After `echo-on`: draw typed text like a TUI's input box, and say how long each submitted line was.
+let echo = false
 process.stdin.on('data', (d) => {
   buf += d.toString()
+  if (echo) process.stdout.write(d.toString().replace(/\x1b\[20[01]~/g, '').replace(/\r/g, ''))
   let i
   while ((i = buf.indexOf('\r')) >= 0) {
     const line = buf.slice(0, i).replace(/\x1b\[20[01]~/g, '')
     buf = buf.slice(i + 1)
+    if (line === 'echo-on') {
+      echo = true
+      continue
+    }
+    // Echoing: just how long the line was (a long one would scroll that off the screen).
+    if (echo) {
+      process.stdout.write(`\r\nLEN ${line.length}\r\n`)
+      continue
+    }
     if (line === 'quit') process.exit(0)
     // Like a TUI that turns on mouse reporting and then dies without turning it off.
     if (line === 'mouse-crash') {

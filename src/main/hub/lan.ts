@@ -15,7 +15,7 @@ export function isPrivateV4(addr: string): boolean {
 }
 
 /** Adapters that aren't the network a phone is on: VMs, containers, WSL, VPNs. */
-const VIRTUAL = /vethernet|virtual|vmnet|vbox|docker|br-|veth|wsl|hyper-v|tailscale|utun|tun|tap|zt|wg|loopback/i
+export const VIRTUAL = /vethernet|virtual|vmnet|vbox|docker|br-|veth|wsl|hyper-v|tailscale|utun|tun|tap|zt|wg|loopback/i
 
 /**
  * This computer's addresses on the local network, best first: Wi-Fi and Ethernet before others,

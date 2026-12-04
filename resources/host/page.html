@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Switchboard · Sign-in screen</title>
+    <link rel="icon" href="/icon.png" />
+    <style>
+      @font-face {
+        font-family: 'Inter Variable';
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url(/inter.woff2) format('woff2-variations');
+      }
+      :root {
+        --bg: #0a0a0a;
+        --raise: #171717;
+        --raise-2: #262626;
+        --rail: #262626;
+        --rail-2: #404040;
+        --text: #fafafa;
+        --text-2: #a3a3a3;
+        --flame: #ff6900;
+        --danger: #ff6467;
+        --flame-flow: linear-gradient(100deg, #ff6900 0%, #ca3500 24%, #3b1206 50%, #ca3500 76%, #ff6900 100%);
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font: 16px/1.5 'Inter Variable', system-ui, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+      }
+      main {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      :focus-visible {
+        outline: 2px solid var(--flame);
+        outline-offset: 2px;
+      }
+
+      /* Before the screen: connecting, refused, or the PIN. */
+      .gate {
+        width: min(400px, calc(100vw - 32px));
+        display: grid;
+        gap: 24px;
+        padding: 32px 28px;
+        border-radius: 16px;
+        background: var(--raise);
+        box-shadow: inset 0 0 0 1px var(--rail);
+      }
+      .gate h1 {
+        margin: 0;
+        font-size: 1.375rem;
+        line-height: 1.25;
+        font-weight: 600;
+        text-wrap: balance;
+      }
+      .gate p {
+        margin: 8px 0 0;
+        color: var(--text-2);
+        font-size: 0.9375rem;
+      }
+      form {
+        display: grid;
+        gap: 16px;
+      }
+      label.field {
+        display: grid;
+        gap: 8px;
+        font-size: 0.875rem;
+        color: var(--text-2);
+      }
+      input[type='password'] {
+        height: 48px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 10px;
+        background: var(--bg);
+        box-shadow: inset 0 0 0 1px var(--rail-2);
+        color: var(--text);
+        font: inherit;
+        font-size: 1.25rem;
+        letter-spacing: 0.3em;
+      }
+      input[type='password']:focus-visible {
+        outline: none;
+        box-shadow: inset 0 0 0 2px var(--flame);
+      }
+      .check {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 24px;
+        font-size: 0.9375rem;
+        color: var(--text-2);
+        cursor: pointer;
+      }
+      .check input {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--flame);
+      }
+      .gate .error {
+        margin: 0;
+        color: var(--danger);
+        font-size: 0.875rem;
+      }
+      .gate .error:empty {
+        display: none;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+      .primary {
+        height: 44px;
+        border: 0;
+        border-radius: 10px;
+        color: #fff;
+        font-weight: 600;
+        background: var(--flame-flow);
+        background-size: 200% 100%;
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 0.22),
+          0 0 0 1px #5a1a03;
+        animation: flow 3.2s linear infinite paused;
+      }
+      .primary:hover {
+        animation-play-state: running;
+      }
+      .primary:active {
+        transform: scale(0.98);
+      }
+      .primary:disabled {
+        opacity: 1;
+        background: var(--raise-2);
+        color: var(--text-2);
+        box-shadow: inset 0 0 0 1px var(--rail-2);
+        cursor: default;
+      }
+      @keyframes flow {
+        to {
+          background-position: -200% 0;
+        }
+      }
+      .spinner {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid var(--rail-2);
+        border-top-color: var(--flame);
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .primary,
+        .spinner {
+          animation: none;
+        }
+      }
+
+      /* The screen. Sized in script so a point on it maps exactly to a point on the PC. */
+      canvas {
+        display: block;
+        touch-action: none;
+        background: #000;
+        cursor: default;
+      }
+      .bar {
+        position: fixed;
+        top: max(12px, env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        max-width: calc(100vw - 24px);
+        padding: 4px;
+        border-radius: 999px;
+        background: rgb(23 23 23 / 0.86);
+        backdrop-filter: blur(16px);
+        box-shadow:
+          inset 0 0 0 1px rgb(255 255 255 / 0.08),
+          0 8px 24px rgb(0 0 0 / 0.4);
+        font-size: 0.8125rem;
+        transition: opacity 200ms ease;
+      }
+      .bar.quiet {
+        opacity: 0.35;
+      }
+      .bar:hover,
+      .bar:focus-within {
+        opacity: 1;
+      }
+      .where {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px 0 10px;
+        white-space: nowrap;
+        color: var(--text);
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--flame);
+        flex: none;
+      }
+      .bar button,
+      .bar a {
+        height: 36px;
+        min-width: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--text);
+        white-space: nowrap;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+      }
+      .bar button:hover,
+      .bar a:hover {
+        background: rgb(255 255 255 / 0.1);
+      }
+      .bar a.go {
+        background: var(--flame-flow);
+        background-size: 200% 100%;
+        color: #fff;
+        font-weight: 600;
+      }
+      .note {
+        position: fixed;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100vw - 32px);
+        padding: 10px 16px;
+        border-radius: 12px;
+        background: rgb(23 23 23 / 0.9);
+        box-shadow: inset 0 0 0 1px var(--rail);
+        font-size: 0.875rem;
+        text-align: center;
+      }
+      #kbd {
+        position: fixed;
+        left: -9999px;
+        top: 0;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="gate" id="gate" aria-labelledby="gate-title">
+        <div>
+          <h1 id="gate-title">Connecting to this PC…</h1>
+          <p id="gate-text">Switchboard can show the sign-in screen, the lock screen and admin prompts here.</p>
+        </div>
+        <div id="wait"><div class="spinner" role="presentation"></div></div>
+        <form id="pin-form" hidden>
+          <label class="field">
+            PIN
+            <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]*" minlength="6" maxlength="12" required />
+          </label>
+          <label class="check"><input id="remember" type="checkbox" checked /> Remember this device</label>
+          <p class="error" id="pin-error" role="alert"></p>
+          <button class="primary" id="pin-go" type="submit">Unlock</button>
+        </form>
+      </section>
+
+      <canvas id="screen" hidden aria-label="This PC's screen" tabindex="0"></canvas>
+      <div class="bar" id="bar" hidden>
+        <span class="where"><span class="dot" aria-hidden="true"></span><span id="where">Sign-in screen</span></span>
+        <button id="cad" type="button" title="Send Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+        <button id="kb" type="button" title="Show the keyboard">Keyboard</button>
+        <a id="go" class="go" hidden>Open Switchboard</a>
+      </div>
+      <p class="note" id="note" hidden role="status"></p>
+      <textarea id="kbd" aria-label="Type on this PC" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+      <p class="sr" id="live" role="status" aria-live="polite"></p>
+    </main>
+    <script src="/page.js"></script>
+  </body>
+</html>

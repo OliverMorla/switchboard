@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 
+const ITEM = '[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]'
+
 /** A dropdown anchored to its trigger. Arrow keys move between items; Escape closes it. */
 export function Menu({
   open,
@@ -34,7 +36,7 @@ export function Menu({
     window.addEventListener('pointerdown', down)
     window.addEventListener('keydown', key, true)
     // Keyboard users land on the first item.
-    requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(ITEM)?.focus({ preventScroll: true }))
     return () => {
       window.removeEventListener('pointerdown', down)
       window.removeEventListener('keydown', key, true)
@@ -44,7 +46,7 @@ export function Menu({
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
     e.preventDefault()
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not([disabled])') ?? [])]
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>(`:is(${ITEM}):not([disabled])`) ?? [])]
     const i = items.indexOf(document.activeElement as HTMLElement)
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
     items[next]?.focus()
@@ -79,7 +81,9 @@ export function MenuItem({
   onClick,
   danger,
   hint,
-  disabled
+  disabled,
+  checked,
+  kind = 'radio'
 }: {
   icon?: ReactNode
   children: ReactNode
@@ -87,10 +91,14 @@ export function MenuItem({
   danger?: boolean
   hint?: ReactNode
   disabled?: boolean
+  /** Set to make this a choice (radio) or a switch (checkbox) that shows whether it's on. */
+  checked?: boolean
+  kind?: 'radio' | 'checkbox'
 }) {
   return (
     <button
-      role="menuitem"
+      role={checked === undefined ? 'menuitem' : kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'}
+      aria-checked={checked}
       disabled={disabled}
       className={`flex h-8 w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left text-[13px] outline-none hover:bg-raise-2 focus-visible:bg-raise-2 disabled:opacity-40 ${danger ? 'text-danger' : 'text-chalk'}`}
       onClick={onClick}

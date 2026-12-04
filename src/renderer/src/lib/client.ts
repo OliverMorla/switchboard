@@ -17,12 +17,14 @@ import {
   type ProjectWhere,
   type RemoteMode,
   type ScreenInput,
+  type StreamSignal,
   type SetupState,
   type SharedTool
 } from '@shared/protocol'
 import type { HubTarget } from './hubs'
 import type { Openable } from '@shared/openables'
 import { resyncPush } from './push'
+import { loadSettings, screenFit, viewerCaps } from './stream'
 import { desktop } from './platform'
 import { dropSession, restorePanes, showSession, toast, useStore } from './store'
 
@@ -147,6 +149,9 @@ class HubClient {
     this.waiters.get(rid)?.resolve(v)
     this.waiters.delete(rid)
   }
+
+  /** A request the hub answers with `done` (message, optional line id) or an `error` with the same rid. */
+  ask = (build: (rid: number) => ClientMsg): Promise<{ message?: string; id?: string } | null> => this.request(build)
 
   private request<T>(build: (rid: number) => ClientMsg): Promise<T | null> {
     if (useStore.getState().conn !== 'open') {
@@ -315,11 +320,30 @@ class HubClient {
         return
       case 'screenCursor':
         return this.onCursor?.(m.x, m.y)
+      case 'screenSignal':
+        return this.onSignal?.(m.s)
       case 'screen': {
         const cur = useStore.getState().screen
         useStore.setState({
-          screen: { open: cur?.open ?? m.viewing, viewing: m.viewing, control: m.control, error: m.error, displays: m.displays ?? cur?.displays, display: m.display ?? cur?.display }
+          screen: {
+            open: cur?.open ?? m.viewing,
+            viewing: m.viewing,
+            control: m.control,
+            error: m.error,
+            displays: m.displays ?? cur?.displays,
+            display: m.display ?? cur?.display,
+            rtc: m.rtc,
+            audio: m.audio,
+            pads: m.pads,
+            secure: m.secure,
+            clip: m.viewing ? cur?.clip : undefined
+          }
         })
+        return
+      }
+      case 'screenClip': {
+        const cur = useStore.getState().screen
+        if (cur) useStore.setState({ screen: { ...cur, clip: { text: m.text, files: m.files, at: Date.now() } } })
         return
       }
       case 'error':
@@ -537,10 +561,21 @@ class HubClient {
 
   // ── Remote screen ──────────────────────────────────────────────────────────
 
-  screenStart(device: { id: string; name: string }): void {
+  /** Peer-to-peer stream setup from the computer being viewed. */
+  onSignal: ((s: StreamSignal) => void) | null = null
+
+  /**
+   * Ask to see the computer's screen. A device that can take a peer-to-peer stream says so, with
+   * its settings and codecs; `basic` asks for pictures over the hub (after a direct connection failed).
+   */
+  screenStart(device: { id: string; name: string }, basic = false): void {
     useStore.setState({ screen: { open: true, viewing: false, control: false } })
-    this.send({ t: 'screen', action: 'start', device })
+    void (basic ? Promise.resolve(null) : viewerCaps().catch(() => null)).then((caps) => {
+      const stream = caps ? { settings: { ...loadSettings(), fit: screenFit() }, ...caps } : undefined
+      this.send({ t: 'screen', action: 'start', device, stream })
+    })
   }
+  screenSignal = (s: StreamSignal): void => this.send({ t: 'screenSignal', s })
   screenStop(): void {
     this.send({ t: 'screen', action: 'stop' })
     useStore.setState({ screen: null })
@@ -548,6 +583,34 @@ class HubClient {
   screenAck = (): void => this.send({ t: 'screenAck' })
   screenPick = (display: string): void => this.send({ t: 'screenPick', display })
   screenInput = (e: ScreenInput): void => this.send({ t: 'screenInput', e })
+  /** Text from this device's clipboard onto the computer's; `paste` presses Ctrl+V there too. */
+  screenClip = (text: string, paste = false): void => this.send({ t: 'screenClip', text, paste })
+  /** A link that downloads a file copied on the computer (only while you're watching it). */
+  clipUrl = (path: string): string => `${this.httpBase}${path}?k=${encodeURIComponent(useStore.getState().hub?.ticket ?? '')}`
+
+  /** Sends a file to the computer being viewed (it lands in Downloads\Switchboard). Resolves to the saved name. */
+  screenUpload(file: File, onProgress?: (done: number) => void): Promise<string> {
+    const k = encodeURIComponent(useStore.getState().hub?.ticket ?? '')
+    const url = `${this.httpBase}/screen/upload?k=${k}&name=${encodeURIComponent(file.name)}`
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest()
+      x.open('POST', url)
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
+      x.onload = () => {
+        let body: { name?: string; error?: string } = {}
+        try {
+          body = JSON.parse(x.responseText)
+        } catch {
+          /* not JSON */
+        }
+        if (x.status === 200 && body.name) resolve(body.name)
+        else reject(new Error(body.error ?? `Sending failed (${x.status}).`))
+      }
+      x.onerror = () => reject(new Error('The connection dropped while sending.'))
+      // As plain text so another computer's hub needs no CORS preflight (the hub ignores the type).
+      x.send(new Blob([file], { type: 'text/plain' }))
+    })
+  }
 
   // ── Settings (hub machine only) ────────────────────────────────────────────
 

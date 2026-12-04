@@ -6,7 +6,7 @@ import { lineContext, openGeneral, openLine } from '@/lib/lines'
 import { desktop } from '@/lib/platform'
 import { matchShortcut } from '@/lib/shortcuts'
 import { KeyHelp } from '@/components/KeyHelp'
-import { closePane, cycleSession, dismissToast, showSession, sortedSessions, splitPane, toast, useStore } from '@/lib/store'
+import { closePane, cycleSession, dismissToast, railLines, showSession, splitPane, toast, useStore } from '@/lib/store'
 import { CommandPalette } from './components/CommandPalette'
 import { Approvals } from './components/Approvals'
 import { Desktop } from './components/Desktop'
@@ -18,6 +18,7 @@ import { Activity, openActivity } from './components/Activity'
 import { BranchSheet, openBranchPicker } from './components/BranchPicker'
 import { PeoplePicker } from './components/People'
 import { RemoteScreen } from './components/RemoteScreen'
+import { SigninHint } from './components/ScreenExtras'
 import { Shots } from './components/Shots'
 import { Preview } from './components/Files'
 import { Listening, usePushToTalk } from './components/Voice'
@@ -60,6 +61,7 @@ export function App() {
         </>
       )}
       <UpdateBar />
+      <SigninHint />
       <Toasts />
     </MotionConfig>
   )
@@ -136,7 +138,7 @@ function useShortcuts(): void {
           break
         }
         case 'goto': {
-          const target = sortedSessions(st.sessions)[s.n - 1]
+          const target = railLines(true)[s.n - 1]
           if (target) showSession(target.id)
           break
         }

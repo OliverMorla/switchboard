@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Plus, RefreshCw, Star, Trash2, X } from 'lucide-react'
 import { BASE_KINDS, kindMeta, LAMP_SWATCHES } from '@shared/kinds'
-import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere } from '@shared/protocol'
-import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, ScreenDevices, VoiceRow } from './SettingsMore'
+import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere, SharedPort } from '@shared/protocol'
+import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, ScreenDevices, SummonRow, VoiceRow } from './SettingsMore'
+import { SigninAccess } from './SigninAccess'
 import { Field, Row, Section, Switch, ThemePicker } from './ui'
 import { SetupTab } from './Setup'
 import { QrPopover } from './Qr'
@@ -19,11 +20,16 @@ import { LimitsTab, ResearchTab } from './SettingsLimits'
 import { PrivacyTab } from './SettingsPrivacy'
 import { Lamp } from './Lamp'
 import { FindProjects } from './FindProjects'
+import { SchedulesTab } from './Schedules'
+
+// Stable empty list for a selector (a fresh [] each time re-renders forever).
+const NO_PORTS: SharedPort[] = []
 
 const TABS: { id: SettingsTab; label: string; desktopOnly?: boolean; localOnly?: boolean }[] = [
   { id: 'setup', label: 'Setup', localOnly: true },
   { id: 'lines', label: 'Lines', localOnly: true },
   { id: 'projects', label: 'Projects', localOnly: true },
+  { id: 'schedules', label: 'Schedules' },
   { id: 'agents', label: 'Agents' },
   { id: 'people', label: 'Profiles' },
   { id: 'devices', label: 'Devices' },
@@ -103,6 +109,7 @@ export function Settings() {
               {active === 'people' && <PeopleTab />}
               {active === 'agents' && <AgentsTab />}
               {active === 'about' && <AboutTab />}
+              {active === 'schedules' && <SchedulesTab />}
             </div>
           </motion.div>
         </motion.div>
@@ -591,6 +598,7 @@ function DevicesTab() {
 
       {!!info.devices?.length && <ConnectedNow devices={info.devices} />}
       {desktop && <ScreenDevices />}
+      {desktop && <SigninAccess />}
       {r.enabled && <SharedPorts />}
 
       {r.tailnet && r.tailnet.peers.length > 0 && (
@@ -688,7 +696,7 @@ function PairPin() {
 
 /** Dev servers published on the tailnet: open them from any device. */
 function SharedPorts() {
-  const ports = useStore((s) => s.hub?.ports ?? [])
+  const ports = useStore((s) => s.hub?.ports ?? NO_PORTS)
   const manage = useStore((s) => !!s.hub?.local && !!s.me?.admin)
   const [port, setPort] = useState('')
   return (
@@ -760,6 +768,7 @@ function TerminalTab() {
           <span className="text-flame">●</span> Reading src/main/hub/session.ts
         </div>
         <VoiceRow />
+        <SummonRow />
         <div>
           <div className="mb-3 text-[12.5px] font-medium text-fog">Shortcuts</div>
           <div className="grid gap-x-8 gap-y-2.5 text-[13px] text-fog sm:grid-cols-2">

@@ -1,4 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { HostState } from '../shared/protocol'
+
+export type HostResult = { ok: boolean; error?: string; warnings?: string[] }
 
 function on<T>(channel: string, cb: (v: T) => void): () => void {
   const handler = (_e: IpcRendererEvent, v: T): void => cb(v)
@@ -34,6 +37,14 @@ const api = {
   /** Match the window frame and title-bar buttons to the app's theme. */
   setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('sb:theme', pref),
   loginItem: (on?: boolean): Promise<boolean> => ipcRenderer.invoke('sb:login-item', on),
+  /** The system-wide key that brings Switchboard forward ('off' for none); `error` when another app holds it. */
+  summonKey: (key?: string): Promise<{ key: string; error?: string }> => ipcRenderer.invoke('sb:summon-key', key),
+  /** Sign-in screen access (Switchboard Host, Windows). Install and uninstall show a UAC prompt. */
+  host: {
+    state: (): Promise<HostState> => ipcRenderer.invoke('sb:host-state'),
+    install: (o: { pin?: string; unattended: boolean; keepDevices: boolean }): Promise<HostResult> => ipcRenderer.invoke('sb:host-install', o),
+    uninstall: (): Promise<HostResult> => ipcRenderer.invoke('sb:host-uninstall')
+  },
   stopHub: (): Promise<void> => ipcRenderer.invoke('sb:stop-hub'),
   screenDevices: (forget?: string): Promise<{ id: string; name: string; at: number }[]> => ipcRenderer.invoke('sb:screen-devices', forget),
   updates: {

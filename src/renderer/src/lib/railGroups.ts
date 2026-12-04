@@ -1,0 +1,224 @@
+import type { SessionInfo } from '@shared/protocol'
+
+/** How the sidebar arranges lines. Kept on this device. */
+export type RailGroup = 'project' | 'status' | 'agent' | 'none'
+export type RailSort = 'recent' | 'newest' | 'oldest' | 'name'
+export interface RailView {
+  group: RailGroup
+  sort: RailSort
+  /** Show lines whose agent has exited. */
+  ended: boolean
+  /** Keys of groups folded shut. */
+  collapsed: string[]
+}
+
+export const RAIL_VIEW_DEFAULTS: RailView = {
+  group: 'project',
+  sort: 'recent',
+  ended: true,
+  collapsed: []
+}
+
+const GROUPS: RailGroup[] = ['project', 'status', 'agent', 'none']
+const SORTS: RailSort[] = ['recent', 'newest', 'oldest', 'name']
+
+/** Whatever was stored, as a valid view. */
+export function cleanRailView(v: unknown): RailView {
+  const o = (v && typeof v === 'object' ? v : {}) as Partial<Record<keyof RailView, unknown>>
+  return {
+    group: GROUPS.includes(o.group as RailGroup) ? (o.group as RailGroup) : RAIL_VIEW_DEFAULTS.group,
+    sort: SORTS.includes(o.sort as RailSort) ? (o.sort as RailSort) : RAIL_VIEW_DEFAULTS.sort,
+    ended: typeof o.ended === 'boolean' ? o.ended : RAIL_VIEW_DEFAULTS.ended,
+    collapsed: Array.isArray(o.collapsed) ? o.collapsed.filter((k): k is string => typeof k === 'string').slice(0, 200) : []
+  }
+}
+
+/** Where a new line from a group's + button opens. */
+// A plain folder goes by one of its lines: the hub takes folder paths only from its own computer,
+// but opens a fresh line beside an existing one for any device.
+export type GroupTarget = { projectId: string } | { general: true } | { like: string }
+
+export interface RailSection {
+  key: string
+  label: string
+  /** Full path or longer description, for a tooltip. */
+  title?: string
+  /** Lines in order, each helper right after the line that opened it. */
+  items: SessionInfo[]
+  target?: GroupTarget
+  /** How deep each line sits under the line that opened it (0 for most). */
+  depth: Record<string, number>
+  /** How many helpers each line has here (all levels). */
+  kids: Record<string, number>
+  /** Lines hidden because a line above them has its helpers folded. */
+  hidden: string[]
+}
+
+const needsYou = (s: SessionInfo): boolean => s.state === 'waiting' || !!s.limit || !!s.gate
+const STATUS: {
+  key: string
+  label: string
+  test: (s: SessionInfo) => boolean
+}[] = [
+  {
+    key: 'status:you',
+    label: 'Needs you',
+    test: (s) => s.state !== 'exited' && needsYou(s)
+  },
+  {
+    key: 'status:working',
+    label: 'Working',
+    test: (s) => s.state === 'working' || s.state === 'starting'
+  },
+  { key: 'status:idle', label: 'Idle', test: (s) => s.state === 'idle' },
+  { key: 'status:ended', label: 'Ended', test: (s) => s.state === 'exited' }
+]
+
+/** The last folder of a path, Windows or POSIX. */
+export function folderName(p: string): string {
+  return (
+    p
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || p
+  )
+}
+
+function projectOf(s: SessionInfo): {
+  key: string
+  label: string
+  title?: string
+  target: GroupTarget
+} {
+  if (s.project?.id.startsWith('general:')) return { key: 'general', label: 'General', target: { general: true } }
+  if (s.project)
+    return {
+      key: `p:${s.project.id}`,
+      label: s.project.name,
+      title: s.project.display,
+      target: { projectId: s.project.id }
+    }
+  return {
+    key: `d:${s.cwd}`,
+    label: folderName(s.cwd),
+    title: s.cwd,
+    target: { like: s.id }
+  }
+}
+
+const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+
+/** Line order inside a group. Live lines stay above ended ones, whatever the sort. */
+export function sortLines(list: SessionInfo[], sort: RailSort): SessionInfo[] {
+  const cmp: Record<RailSort, (a: SessionInfo, b: SessionInfo) => number> = {
+    recent: (a, b) => b.lastActiveAt - a.lastActiveAt || b.createdAt - a.createdAt,
+    newest: (a, b) => b.createdAt - a.createdAt,
+    oldest: (a, b) => a.createdAt - b.createdAt,
+    name: (a, b) => byName(a.title, b.title) || byName(a.name, b.name)
+  }
+  const ended = (s: SessionInfo): number => (s.state === 'exited' ? 1 : 0)
+  return [...list].sort((a, b) => ended(a) - ended(b) || cmp[sort](a, b) || (a.id < b.id ? -1 : 1))
+}
+
+/**
+ * The sidebar's sections, in order. With `none` there is one unlabelled section. Empty sections are
+ * left out; groups by project or agent are ordered by the same sort as their lines (a group's
+ * newest or most recent line stands for it), and status groups keep a fixed order.
+ */
+export function railSections(sessions: SessionInfo[], view: RailView, agentLabel: (kind: string) => string): RailSection[] {
+  return flatSections(sessions, view, agentLabel).map((g) => nest(g, view.collapsed))
+}
+
+/** The key that folds a line's helpers. */
+export const kidsKey = (id: string): string => `kids:${id}`
+
+/**
+ * Put helpers under the line that opened them, when both are in this section. A family keeps the
+ * place of its best member (a busy helper keeps its parent near the top); inside it, the sort holds.
+ */
+export function nest(g: Omit<RailSection, 'depth' | 'kids' | 'hidden'>, collapsed: string[]): RailSection {
+  const here = new Set(g.items.map((s) => s.id))
+  const rank = new Map(g.items.map((s, i) => [s.id, i]))
+  const children = new Map<string, SessionInfo[]>()
+  const roots: SessionInfo[] = []
+  for (const s of g.items) {
+    const p = s.parent?.id
+    if (p && p !== s.id && here.has(p)) children.set(p, [...(children.get(p) ?? []), s])
+    else roots.push(s)
+  }
+  const best = new Map<string, number>()
+  const bestOf = (s: SessionInfo, seen: Set<string>): number => {
+    if (best.has(s.id)) return best.get(s.id)!
+    seen.add(s.id)
+    let b = rank.get(s.id)!
+    for (const c of children.get(s.id) ?? []) if (!seen.has(c.id)) b = Math.min(b, bestOf(c, seen))
+    best.set(s.id, b)
+    return b
+  }
+  roots.sort((a, b) => bestOf(a, new Set()) - bestOf(b, new Set()))
+  const shut = new Set(collapsed)
+  const items: SessionInfo[] = []
+  const depth: Record<string, number> = {}
+  const kids: Record<string, number> = {}
+  const hidden: string[] = []
+  const placed = new Set<string>()
+  const walk = (s: SessionInfo, d: number, folded: boolean): number => {
+    if (placed.has(s.id)) return 0
+    placed.add(s.id)
+    items.push(s)
+    depth[s.id] = d
+    if (folded) hidden.push(s.id)
+    let n = 0
+    for (const c of children.get(s.id) ?? []) n += 1 + walk(c, d + 1, folded || shut.has(kidsKey(s.id)))
+    if (n) kids[s.id] = n
+    return n
+  }
+  for (const r of roots) walk(r, 0, false)
+  // Anything left (a loop of parents, which shouldn't happen) still shows, at the top level.
+  for (const s of g.items) if (!placed.has(s.id)) walk(s, 0, false)
+  return { ...g, items, depth, kids, hidden }
+}
+
+function flatSections(sessions: SessionInfo[], view: RailView, agentLabel: (kind: string) => string): Omit<RailSection, 'depth' | 'kids' | 'hidden'>[] {
+  const shown = view.ended ? sessions : sessions.filter((s) => s.state !== 'exited')
+  if (view.group === 'none') return shown.length ? [{ key: 'all', label: 'Lines', items: sortLines(shown, view.sort) }] : []
+
+  if (view.group === 'status') {
+    return STATUS.map((g) => ({
+      key: g.key,
+      label: g.label,
+      items: sortLines(shown.filter(g.test), view.sort)
+    })).filter((g) => g.items.length)
+  }
+
+  const groups = new Map<string, Omit<RailSection, 'depth' | 'kids' | 'hidden'>>()
+  for (const s of shown) {
+    const g = view.group === 'project' ? projectOf(s) : { key: `a:${s.kind}`, label: agentLabel(s.kind) }
+    const cur = groups.get(g.key)
+    if (cur) cur.items.push(s)
+    else groups.set(g.key, { ...g, items: [s] })
+  }
+  const list = [...groups.values()].map((g) => ({
+    ...g,
+    items: sortLines(g.items, view.sort)
+  }))
+  // A group with a live line ranks above one with only ended lines.
+  const live = (g: { items: SessionInfo[] }): number => (g.items[0].state === 'exited' ? 1 : 0)
+  const lead = sortLines(
+    list.map((g) => g.items[0]),
+    view.sort
+  )
+  const rank = new Map(lead.map((s, i) => [s.id, i]))
+  return list.sort((a, b) => (view.sort === 'name' ? byName(a.label, b.label) : live(a) - live(b) || (rank.get(a.items[0].id) ?? 0) - (rank.get(b.items[0].id) ?? 0)))
+}
+
+/** Lines in sidebar order. With `visibleOnly`, lines in folded groups are skipped (for Ctrl+Alt+1–9). */
+export function railOrder(sections: RailSection[], collapsed: string[], visibleOnly: boolean): SessionInfo[] {
+  const shut = new Set(collapsed)
+  if (!visibleOnly) return sections.flatMap((g) => g.items)
+  return sections.flatMap((g) => {
+    if (shut.has(g.key)) return []
+    const off = new Set(g.hidden)
+    return g.items.filter((s) => !off.has(s.id))
+  })
+}

@@ -42,12 +42,16 @@ export function Switch({ on, onChange, disabled, label }: { on: boolean; onChang
   )
 }
 
-export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Row({ label, hint, hintTone, children }: { label: string; hint?: string; hintTone?: 'danger'; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4">
       <div className="flex-1">
         <div className="text-[13px] text-chalk">{label}</div>
-        {hint && <div className="text-[11.5px] text-smoke">{hint}</div>}
+        {hint && (
+          <div className={`text-[11.5px] ${hintTone === 'danger' ? 'text-danger' : 'text-smoke'}`} role={hintTone === 'danger' ? 'alert' : undefined}>
+            {hint}
+          </div>
+        )}
       </div>
       {children}
     </div>

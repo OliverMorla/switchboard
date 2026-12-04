@@ -35,6 +35,7 @@ export function parseAgent(raw: unknown): { agent: AgentDef } | { error: string 
   const limits = regexes(r.limits)
   const warn = regexes(r.warn)
   const declines = regexes(r.declines)
+  const gates = regexes(r.gates)
   const inst = (r.install ?? {}) as Record<string, unknown>
   const str = (v: unknown, max = 400): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined)
   const install = { win: str(inst.win), mac: str(inst.mac), linux: str(inst.linux), url: str(inst.url) }
@@ -59,6 +60,7 @@ export function parseAgent(raw: unknown): { agent: AgentDef } | { error: string 
       login: strings(r.login),
       status: strings(r.status),
       declines: declines?.length ? declines : undefined,
+      gates: gates?.length ? gates : undefined,
       declineTo: strings(r.declineTo)?.map((x) => x.toLowerCase()),
       install: Object.values(install).some(Boolean) ? install : undefined,
       strengths: strings(r.strengths, 12),
@@ -193,6 +195,24 @@ export function matchLimit(lines: string[], patterns: string[] | undefined): str
   }
   return null
 }
+
+/**
+ * First-run questions an agent asks before it takes a prompt: folder trust, mostly. Typing a
+ * prompt into one answers it with the keys of the prompt (Claude Code's trust menu starts on
+ * "No, exit"; Cursor's quits on q), so a prompt waits until the user has answered.
+ * Checked against Claude Code 2.1, Gemini CLI 0.72 and Cursor Agent on 2026-12-03.
+ */
+export const GATE_PATTERNS = [
+  // Gemini CLI, Cursor Agent, Codex, older Claude Code.
+  '\\bdo you trust the (files|contents) (in|of) this (folder|directory|workspace)',
+  '\\bdo you trust this (folder|directory|workspace)\\b',
+  // Claude Code: "Quick safety check: Is this a project you created or one you trust?"
+  '\\bis this a project you created or one you trust\\b',
+  // Cursor Agent's heading.
+  '\\bworkspace trust required\\b',
+  // Older Codex.
+  '\\ballow codex to work in this folder\\b'
+]
 
 /**
  * How assistants usually say no. Matched only on the last lines once the agent goes quiet,

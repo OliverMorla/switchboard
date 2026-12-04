@@ -31,7 +31,7 @@ export function LimitsTab() {
         }
       >
         <div className="flex flex-col gap-5">
-          <Row label="Ask before risky steps" hint="Applies right away, also to lines already running.">
+          <Row label="Ask before risky steps" hint="Off by default: the agents’ own permission modes already decide. Applies right away, also to lines already running.">
             <Switch label="Ask before risky steps" on={a.enabled} disabled={!admin} onChange={(v) => hub.setOptions({ approvals: { enabled: v } })} />
           </Row>
           {RULES.map((r) => (

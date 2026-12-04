@@ -146,6 +146,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             <button className="call-sign" title="Call sign. Other lines reach this one with it. Click to change." onClick={() => setEditing('name')}>
               @{s.name}
             </button>
+            {s.parent && <OpenedBy parent={s.parent} />}
           </>
         )}
         <span className="hidden min-w-0 items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
@@ -425,6 +426,8 @@ function EndedBar({ s }: { s: SessionInfo }) {
             Line ended{s.exitCode !== null && <span className="font-[family-name:var(--font-term)] text-smoke"> · exit {s.exitCode}</span>}
           </>
         )}
+        {/* The hub takes Enter typed into an ended line as this bar's main button. */}
+        <span className="block text-[12px] text-fog">Press Enter in the line to {s.resumable ? 'resume' : 'restart'}</span>
       </span>
       <button className="btn btn-ghost !h-8" onClick={() => hub.remove(s.id)}>
         Remove
@@ -485,5 +488,20 @@ function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
         </button>
       ))}
     </div>
+  )
+}
+
+/** "for @claude" on a line another line opened: click to go to that line, while it's still here. */
+function OpenedBy({ parent }: { parent: { id: string; name: string } }) {
+  const here = useStore((st) => !!st.sessions[parent.id])
+  if (!here) return <span className="flex-none text-[12px] text-smoke">for @{parent.name}</span>
+  return (
+    <button
+      className="flex-none rounded-[6px] px-1.5 py-0.5 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-chalk"
+      title={`@${parent.name} opened this line. Click to go to it.`}
+      onClick={() => showSession(parent.id)}
+    >
+      for @{parent.name}
+    </button>
   )
 }

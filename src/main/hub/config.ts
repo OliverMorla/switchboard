@@ -6,6 +6,8 @@ import type { ApprovalRule, NotifyEvents, Profile, ProjectRoot, RemoteMode } fro
 import { defaultRules } from './approvals'
 import { defaultResearch, type ResearchStored } from './research'
 import type { PersonRecord } from './people'
+import type { KnownMachine } from './power'
+import type { StoredSchedule } from './schedule'
 
 /** One person's own settings. */
 export interface Space {
@@ -15,6 +17,8 @@ export interface Space {
   projectRoots?: ProjectRoot[]
   /** Project id → last time a line was opened in it. */
   projectsOpened?: Record<string, number>
+  /** Prompts that open a line by themselves at a set time. */
+  schedules?: StoredSchedule[]
 }
 
 export interface HubConfig {
@@ -32,6 +36,8 @@ export interface HubConfig {
   sharedPorts: number[]
   /** PIN a device on your Tailscale account types to pair (hashed), instead of scanning the code. */
   pairPin?: { salt: string; hash: string }
+  /** Your other machines' network cards (tailnet name → cards), learned while they were on, to wake them. */
+  machines?: Record<string, KnownMachine>
 }
 
 export interface HubOptionsStored {
@@ -39,11 +45,17 @@ export interface HubOptionsStored {
   handoffOnWarn: boolean
   catchMentions: boolean
   maxLive: number
+  /** Lines running when the hub went down unexpectedly pick up again on the next start. */
+  autoResume: boolean
   desktopControl: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
-  /** Ask before a Claude Code line runs a risky command; denied by itself after `minutes`. */
-  approvals: { enabled: boolean; rules: Record<ApprovalRule, boolean>; minutes: number }
+  /**
+   * Ask before a Claude Code line runs a risky command; denied by itself after `minutes`. Off unless
+   * the user turned it on (`chosen`): the agents' own permission modes (Claude Code's auto mode)
+   * already decide, and a line left overnight shouldn't stop on a question nobody is there to answer.
+   */
+  approvals: { enabled: boolean; rules: Record<ApprovalRule, boolean>; minutes: number; chosen?: boolean }
   /** Daily cap on paid API spend, US dollars (0 = none). */
   dailyBudget: number
   research: ResearchStored
@@ -58,9 +70,10 @@ export const defaultOptions = (): HubOptionsStored => ({
   handoffOnWarn: true,
   catchMentions: true,
   maxLive: 0,
+  autoResume: true,
   desktopControl: false,
   handoffAt: 90,
-  approvals: { enabled: true, rules: defaultRules(), minutes: 10 },
+  approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
   dailyBudget: 0,
   research: defaultResearch(),
   quiet: true,
@@ -73,7 +86,8 @@ export function withOptions(o: Partial<HubOptionsStored> | undefined): HubOption
   return {
     ...d,
     ...o,
-    approvals: { ...d.approvals, ...o?.approvals, rules: { ...d.approvals.rules, ...o?.approvals?.rules } },
+    // Before 0.2.3 approvals were on for everyone; only a choice the user made keeps them on.
+    approvals: { ...d.approvals, ...o?.approvals, enabled: o?.approvals?.chosen === true && o.approvals.enabled === true, rules: { ...d.approvals.rules, ...o?.approvals?.rules } },
     research: { servers: { ...o?.research?.servers }, keys: { ...o?.research?.keys } },
     telegram: { ...d.telegram, ...o?.telegram, events: { ...d.telegram.events, ...o?.telegram?.events } }
   }

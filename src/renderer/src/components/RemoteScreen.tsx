@@ -1,10 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDown, ChevronUp, CornerDownLeft, Expand, Keyboard, Mic, Minimize, Monitor, MousePointerClick, X } from 'lucide-react'
-import type { ScreenInput } from '@shared/protocol'
+import {
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
+  CornerDownLeft,
+  Expand,
+  FileUp,
+  Gauge,
+  Keyboard,
+  Mic,
+  Minimize,
+  Monitor,
+  MousePointerClick,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react'
+import type { ScreenInput, StreamSettings } from '@shared/protocol'
+import { cleanSettings } from '@shared/stream'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
-import { useStore } from '@/lib/store'
+import { toast, useStore } from '@/lib/store'
+import { loadSettings, saveSettings, screenFit, viewerCaps, ViewerStream, type StreamStats } from '@/lib/stream'
+import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInput'
+import { StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
+import { ClipTray, DropHint, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
 
 const ease = [0.23, 1, 0.32, 1] as const
 const TAP_MS = 240
@@ -12,6 +34,7 @@ const SLOP = 7
 const HOLD_MS = 480
 /** The expanded toolbar folds away after this long untouched. */
 const BAR_IDLE_MS = 5000
+const STATS = 'sb.streamStats'
 
 interface Recognition {
   continuous: boolean
@@ -64,16 +87,46 @@ export function RemoteScreen() {
 function Viewer() {
   const st = useStore((s) => s.screen)!
   const host = useStore((s) => s.hub?.hostname ?? 'the computer')
+  const signin = useStore((s) => s.hub?.signin)
+  const files = useFileSend(host)
+  const filePick = useRef<HTMLInputElement>(null)
   const img = useRef<HTMLImageElement>(null)
+  const vid = useRef<HTMLVideoElement>(null)
+  const cvs = useRef<HTMLCanvasElement>(null)
+  const surface = useRef<HTMLElement | null>(null)
+  const stream = useRef<ViewerStream | null>(null)
   const [hasFrame, setHasFrame] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
   const [portrait, setPortrait] = useState(() => matchMedia('(orientation: portrait)').matches)
+  const fine = useFinePointer()
+  const [settings, setSettings] = useState(loadSettings)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+  const [caps, setCaps] = useState<Caps | null>(null)
+  const [sheet, setSheet] = useState(false)
+  const [showStats, setShowStats] = useState(() => localStorage.getItem(STATS) === '1')
+  const showStatsRef = useRef(showStats)
+  showStatsRef.current = showStats
+  const toggleStats = (v: boolean): void => {
+    setShowStats(v)
+    localStorage.setItem(STATS, v ? '1' : '0')
+  }
+  const [stats, setStats] = useState<StreamStats | null>(null)
+  const [sharpOn, setSharpOn] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const rtc = !!st.rtc
   const control = st.control
-  const send = useCallback((e: ScreenInput): void => {
-    if (control) hub.screenInput(e)
-  }, [control])
+  const send = useCallback(
+    (e: ScreenInput): void => {
+      // Straight to the computer when the stream is up; through the hub otherwise.
+      if (control && !stream.current?.input(e)) hub.screenInput(e)
+    },
+    [control]
+  )
 
-  // Frames arrive as JPEGs; show each, then ask for the next.
+  useEffect(() => void viewerCaps().then(setCaps, () => setCaps(null)), [])
+
+  // Frames arrive as JPEGs when there's no direct stream; show each, then ask for the next.
   useEffect(() => {
     let url = ''
     hub.onFrame = (blob) => {
@@ -94,6 +147,68 @@ function Viewer() {
     }
   }, [])
 
+  // The direct stream: made when the computer's first offer arrives.
+  const rumble = useMemo(makeRumble, [])
+  useEffect(() => {
+    hub.onSignal = (s) => {
+      let v = stream.current
+      if (!v) {
+        if (s.kind !== 'offer') return
+        v = stream.current = new ViewerStream(hub.screenSignal)
+        v.attach(vid.current, cvs.current)
+        // Only while they're on screen: a re-render a second is work the picture doesn't need.
+        v.onStats = (x) => showStatsRef.current && setStats(x)
+        v.onSharp = (on) => {
+          setSharpOn(on)
+          if (on) setHasFrame(true)
+        }
+        v.onNotice = (m) => toast(m, 'error')
+        v.onRumble = rumble.set
+        const mine = v
+        v.onPhase = (p) => {
+          if (p !== 'failed' || stream.current !== mine) return
+          toast('A direct connection didn’t work, so the picture comes through Switchboard instead: slower, and without sound.', 'error')
+          hub.screenSignal({ kind: 'fallback', reason: 'no direct path' })
+          mine.close()
+          stream.current = null
+          setSharpOn(false)
+        }
+      }
+      v.signal(s).catch((e: Error) => console.error('[screen] signal', e))
+    }
+    return () => {
+      hub.onSignal = null
+      stream.current?.close()
+      stream.current = null
+      rumble.stop()
+    }
+  }, [rumble])
+
+  // A new viewing session (Try again, or the computer reconnected) starts a new stream.
+  useEffect(() => {
+    if (st.viewing) return
+    stream.current?.close()
+    stream.current = null
+    setSharpOn(false)
+    setHasFrame(false)
+    setStats(null)
+  }, [st.viewing])
+
+  // Whichever element shows the picture is what pointer positions are measured against.
+  useLayoutEffect(() => {
+    surface.current = rtc ? (sharpOn ? cvs.current : vid.current) : img.current
+  })
+
+  const change = (patch: Partial<StreamSettings>): void => {
+    const next = cleanSettings({ ...settings, ...patch })
+    setSettings(next)
+    saveSettings(next)
+    stream.current?.settings({ ...next, fit: screenFit() })
+    if (next.audio && !settings.audio) setMuted(false)
+  }
+
+  const pads = useGamepads(stream, control && rtc && st.viewing)
+
   useEffect(() => {
     const m = matchMedia('(orientation: portrait)')
     const on = (): void => setPortrait(m.matches)
@@ -111,42 +226,116 @@ function Viewer() {
   const at = displays.findIndex((d) => d.id === st.display)
   const nextDisplay = (): void => {
     if (displays.length < 2) return
-    setHasFrame(false)
+    if (!rtc) setHasFrame(false)
     hub.screenPick(displays[(at + 1) % displays.length]!.id)
   }
 
   // The controls live in a glass pill over the screen; tap it to open the toolbar. It folds away
-  // after a few seconds, unless you're typing or talking.
+  // after a few seconds, unless you're typing, talking or changing settings.
   const root = useRef<HTMLDivElement>(null)
   const [bar, setBar] = useState(false)
   const [touched, setTouched] = useState(0)
+  // A dropdown open in the bar keeps it from folding away under it.
+  const [menuOpen, setMenuOpen] = useState(false)
   const poke = (): void => setTouched(Date.now())
   useEffect(() => {
-    if (!bar || keyboard || voice.listening) return
+    if (!bar || keyboard || voice.listening || sheet || menuOpen) return
     const t = setTimeout(() => setBar(false), BAR_IDLE_MS)
     return () => clearTimeout(t)
-  }, [bar, keyboard, voice.listening, touched])
+  }, [bar, keyboard, voice.listening, touched, sheet, menuOpen])
 
-  // Browsers that can (Android, iPad) hide their own bars too.
+  // Browsers that can (Android, iPad, PCs) hide their own bars too. Gaming on a PC also takes
+  // the keys the system would keep (Esc, Alt+Tab, the Windows key); hold Esc to leave.
   const canFull = typeof document !== 'undefined' && !!document.fullscreenEnabled
   const [full, setFull] = useState(false)
   useEffect(() => {
-    const on = (): void => setFull(!!document.fullscreenElement)
+    const on = (): void => {
+      setFull(!!document.fullscreenElement)
+      const kb = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard
+      if (document.fullscreenElement && fine && settingsRef.current.mode === 'gaming') void kb?.lock?.().catch(() => {})
+      else kb?.unlock?.()
+    }
     document.addEventListener('fullscreenchange', on)
     return () => {
       document.removeEventListener('fullscreenchange', on)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
     }
-  }, [])
+  }, [fine])
   const toggleFull = (): void => {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
     else void root.current?.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+  }
+
+  // Sound needs a tap on some browsers: start muted if playing with sound isn't allowed yet.
+  const play = (): void => {
+    const v = vid.current
+    if (!v) return
+    v.play().catch((e: Error) => {
+      if (e.name !== 'NotAllowedError' || v.muted) return
+      v.muted = true
+      setMuted(true)
+      void v.play().catch(() => {})
+      toast('Sound is off until you turn it on with the speaker button.')
+    })
   }
 
   const live = st.control && st.viewing
   const pick = displays[at] ?? displays.find((d) => d.primary) ?? displays[0]
   const shared = useMemo(() => ({ w: pick?.width || 1920, h: pick?.height || 1080 }), [pick?.width, pick?.height])
   const status = st.viewing ? (st.control ? host : `${host} · view only`) : 'Connecting…'
+  const gaming = settings.mode === 'gaming'
+  const sound = rtc && settings.audio && st.audio
+  const padNotice = pads > 0 && st.pads && st.pads !== 'ok'
+
+  const picture = (
+    <>
+      <img
+        ref={img}
+        hidden={rtc}
+        alt={`${host}’s screen`}
+        className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hasFrame && st.viewing ? 'opacity-100' : 'opacity-0'}`}
+        draggable={false}
+      />
+      <video
+        ref={vid}
+        hidden={!rtc || sharpOn}
+        aria-label={`${host}’s screen`}
+        className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hasFrame && st.viewing ? 'opacity-100' : 'opacity-0'}`}
+        playsInline
+        autoPlay
+        muted={muted || !settings.audio}
+        disablePictureInPicture
+        onLoadedData={() => setHasFrame(true)}
+        onCanPlay={play}
+      />
+      <canvas ref={cvs} hidden={!rtc || !sharpOn} role="img" aria-label={`${host}’s screen, in full color`} className="max-h-full max-w-full select-none" />
+      {(waiting || st.error) && (
+        <div className="absolute inset-0 grid place-items-center p-8 text-center">
+          <div className="max-w-[320px]">
+            {st.error ? (
+              <>
+                <p className="text-[15px] text-chalk">{st.error}</p>
+                <div className="mt-5 flex justify-center gap-2">
+                  <button className="btn" onClick={stop}>
+                    Close
+                  </button>
+                  <button className="btn btn-primary" onClick={() => hub.screenStart(deviceInfo())}>
+                    Try again
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="spinner mx-auto mb-4 block" />
+                <p className="text-[15px] text-chalk">Waiting for {host}</p>
+                <p className="mt-1.5 text-[13px] text-fog">The first time, allow this device on the computer.</p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  )
 
   return (
     <motion.div
@@ -156,35 +345,17 @@ function Viewer() {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.14 } }}
       transition={{ duration: 0.2, ease }}
+      {...(live ? files.dropProps : {})}
     >
-      <Trackpad send={send} control={live} img={img} size={shared} dismiss={() => (bar ? (setBar(false), true) : false)}>
-        <img ref={img} alt={`${host}’s screen`} className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hasFrame && st.viewing ? 'opacity-100' : 'opacity-0'}`} draggable={false} />
-        {(waiting || st.error) && (
-          <div className="absolute inset-0 grid place-items-center p-8 text-center">
-            <div className="max-w-[320px]">
-              {st.error ? (
-                <>
-                  <p className="text-[15px] text-chalk">{st.error}</p>
-                  <div className="mt-5 flex justify-center gap-2">
-                    <button className="btn" onClick={stop}>
-                      Close
-                    </button>
-                    <button className="btn btn-primary" onClick={() => hub.screenStart(deviceInfo())}>
-                      Try again
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className="spinner mx-auto mb-4 block" />
-                  <p className="text-[15px] text-chalk">Waiting for {host}</p>
-                  <p className="mt-1.5 text-[13px] text-fog">The first time, allow this device on the computer.</p>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </Trackpad>
+      {fine ? (
+        <DeskInput send={send} control={live} gaming={gaming && rtc} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()}>
+          {picture}
+        </DeskInput>
+      ) : (
+        <Trackpad send={send} control={live} surface={surface} size={shared} dismiss={() => (sheet ? (setSheet(false), true) : bar ? (setBar(false), true) : false)}>
+          {picture}
+        </Trackpad>
+      )}
 
       <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8px)] z-10 flex justify-center px-2">
         <motion.div
@@ -226,12 +397,33 @@ function Viewer() {
                   </span>
                 </button>
               )}
+              {/* On a PC, every stream setting is a dropdown right here; a phone gets the sheet. */}
+              {fine && rtc && st.viewing && (
+                <>
+                  <span className="mx-1 h-5 w-px flex-none bg-white/15" aria-hidden />
+                  <StreamBarMenus settings={settings} onChange={change} caps={caps} native={shared} fit={screenFit()} host={host} onOpen={setMenuOpen} />
+                  <button className="glass-btn" data-on={showStats} aria-label="Stats" aria-pressed={showStats} title="Frame rate, bitrate and delay" onClick={() => toggleStats(!showStats)}>
+                    <Gauge size={17} />
+                  </button>
+                  <span className="mx-1 h-5 w-px flex-none bg-white/15" aria-hidden />
+                </>
+              )}
+              {st.viewing && (
+                <button className="glass-btn" data-on={sheet} aria-label={fine && rtc ? 'More stream settings' : 'Stream settings'} aria-pressed={sheet} onClick={() => setSheet((v) => !v)}>
+                  <SlidersHorizontal size={17} />
+                </button>
+              )}
+              {sound && (
+                <button className="glass-btn" aria-label={muted ? 'Turn sound on' : 'Mute'} aria-pressed={!muted} onClick={() => setMuted((m) => !m)}>
+                  {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                </button>
+              )}
               {canFull && (
                 <button className="glass-btn" aria-label={full ? 'Leave full screen' : 'Full screen'} aria-pressed={full} onClick={toggleFull}>
                   {full ? <Minimize size={17} /> : <Expand size={17} />}
                 </button>
               )}
-              {live && Speech && (
+              {live && Speech && !fine && (
                 <button
                   className="glass-btn"
                   data-on={voice.listening}
@@ -244,7 +436,7 @@ function Viewer() {
                   <Mic size={18} />
                 </button>
               )}
-              {live && (
+              {live && !fine && (
                 <>
                   <button className="glass-btn" aria-label="Enter" onClick={() => send({ k: 'key', key: 'Enter' })}>
                     <CornerDownLeft size={17} />
@@ -257,6 +449,16 @@ function Viewer() {
                   </button>
                 </>
               )}
+              {live && (
+                <>
+                  <button className="glass-btn" aria-label="Paste from this device" title="Paste from this device (Ctrl+V)" onClick={() => void pasteHere()}>
+                    <ClipboardPaste size={17} />
+                  </button>
+                  <button className="glass-btn" aria-label={`Send files to ${host}`} title={`Send files to ${host} (or drop them on the screen)`} onClick={() => filePick.current?.click()}>
+                    <FileUp size={17} />
+                  </button>
+                </>
+              )}
               <button className="glass-btn is-stop ml-1" aria-label="Stop" onClick={stop}>
                 <X size={15} />
                 <span className="max-[400px]:sr-only">Stop</span>
@@ -266,7 +468,51 @@ function Viewer() {
         </motion.div>
       </div>
 
-      <AnimatePresence>{portrait && st.viewing && <Hint key="hint" />}</AnimatePresence>
+      <AnimatePresence>{st.viewing && st.secure && <SecureOverlay key="secure" url={signin} host={host} />}</AnimatePresence>
+      <AnimatePresence>{files.dragging && <DropHint key="drop" host={host} />}</AnimatePresence>
+      <input
+        ref={filePick}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          if (e.target.files?.length) files.sendFiles(e.target.files)
+          e.target.value = ''
+        }}
+      />
+      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+16px)] z-10 flex flex-col items-center gap-2 px-4">
+        <ClipTray clip={st.clip} host={host} />
+        <TransferTray transfers={files.transfers} dismiss={files.dismiss} />
+      </div>
+      {showStats && st.viewing && rtc && <StatsOverlay s={stats} />}
+      {padNotice && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+64px)] z-10 flex justify-center px-4" role="status">
+          <span className="glass max-w-[440px] rounded-[14px] px-4 py-2.5 text-center text-[13px] leading-snug">
+            {st.pads === 'driver' ? `Controllers need the ViGEmBus driver on ${host}. Stream settings has the link.` : `Controllers work when ${host} runs Windows.`}
+          </span>
+        </div>
+      )}
+      <AnimatePresence>
+        {sheet && (
+          <StreamSheet
+            key="sheet"
+            settings={settings}
+            onChange={change}
+            caps={caps}
+            native={shared}
+            fit={screenFit()}
+            host={host}
+            rtc={rtc}
+            audioFromHost={st.audio}
+            pads={pads}
+            padSupport={st.pads}
+            showStats={showStats}
+            onShowStats={toggleStats}
+            onClose={() => setSheet(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>{portrait && st.viewing && !fine && <Hint key="hint" />}</AnimatePresence>
       <AnimatePresence initial={false}>{keyboard && st.control && <KeyPanel key="keys" send={send} />}</AnimatePresence>
     </motion.div>
   )
@@ -304,14 +550,15 @@ function Trackpad({
   send,
   control,
   dismiss,
-  img,
+  surface,
   size,
   children
 }: {
   send: (e: ScreenInput) => void
   control: boolean
   dismiss: () => boolean
-  img: React.RefObject<HTMLImageElement | null>
+  /** The element showing the picture (image, video or canvas). */
+  surface: React.RefObject<HTMLElement | null>
   /** The shared monitor in physical pixels: how far a swipe moves the pointer. */
   size: { w: number; h: number }
   children: React.ReactNode
@@ -321,7 +568,7 @@ function Trackpad({
   const pts = useRef(new Map<number, { x: number; y: number; t: number }>())
   const g = useRef({ start: 0, moved: false, max: 0, sx: 0, sy: 0, acc: { x: 0, y: 0 }, scroll: 0, dragging: false, hold: 0 as unknown as ReturnType<typeof setTimeout> })
   /** The pointer, as fractions of the shared monitor; `known` once the computer said where it is. */
-  const cur = useRef({ x: 0.5, y: 0.5, known: false, sent: '', local: 0, dirty: true })
+  const cur = useRef({ x: 0.5, y: 0.5, known: false, sent: '', local: 0, dirty: true, rect: '' })
   const sizeRef = useRef(size)
   sizeRef.current = size
 
@@ -331,10 +578,14 @@ function Trackpad({
     const tick = (): void => {
       const c = cur.current
       const el = dot.current
-      if (c.dirty && el && pad.current && img.current) {
+      const pic = surface.current
+      const r = pic?.getBoundingClientRect()
+      // The picture can change size (a video's first frame, another monitor) without the pad changing.
+      const rk = r ? `${r.left},${r.top},${r.width},${r.height}` : ''
+      if (rk !== c.rect) (c.rect = rk), (c.dirty = true)
+      if (c.dirty && el && pad.current && r) {
         c.dirty = false
         const box = pad.current.getBoundingClientRect()
-        const r = img.current.getBoundingClientRect()
         const inside = c.x >= 0 && c.x <= 1 && c.y >= 0 && c.y <= 1
         el.hidden = !c.known || !inside || !r.width
         el.style.transform = `translate3d(${r.left - box.left + c.x * r.width}px, ${r.top - box.top + c.y * r.height}px, 0)`
@@ -356,15 +607,12 @@ function Trackpad({
     const redraw = (): void => void (cur.current.dirty = true)
     const ro = new ResizeObserver(redraw)
     if (pad.current) ro.observe(pad.current)
-    const pic = img.current
-    pic?.addEventListener('load', redraw)
     return () => {
       cancelAnimationFrame(raf)
       hub.onCursor = null
       ro.disconnect()
-      pic?.removeEventListener('load', redraw)
     }
-  }, [img, send])
+  }, [surface, send])
 
   /** Send the latest spot now, before a click or a button, so it lands where the pointer is drawn. */
   const flush = (): void => {

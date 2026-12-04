@@ -14,6 +14,7 @@ export function Launcher({ pane, compact }: { pane: number; compact?: boolean })
   useStore((s) => s.startIn)
   useStore((s) => s.projects)
   const here = contextName(pane)
+  const schedules = useStore((s) => s.hub?.schedules?.filter((x) => !x.done && !x.paused).length ?? 0)
 
   return (
     <div className="h-full overflow-auto">
@@ -69,6 +70,12 @@ export function Launcher({ pane, compact }: { pane: number; compact?: boolean })
             </motion.button>
           ))}
         </div>
+
+        {!compact && (
+          <button className="mt-5 self-start text-[13px] text-fog underline-offset-4 hover:text-chalk hover:underline" onClick={() => useStore.setState({ settings: 'schedules' })}>
+            {schedules ? `${schedules} scheduled line${schedules === 1 ? '' : 's'} · Schedule one…` : 'Schedule a line for later…'}
+          </button>
+        )}
       </div>
     </div>
   )

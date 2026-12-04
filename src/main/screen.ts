@@ -1,9 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { BrowserWindow, desktopCapturer, dialog, ipcMain, screen } from 'electron'
+import { execFile } from 'node:child_process'
+import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, screen, shell } from 'electron'
 import type { DesktopLink } from './link'
-import type { ScreenDisplay, ScreenInput, ShotMeta } from '../shared/protocol'
+import type { PadSupport, ScreenDisplay, ScreenInput, ShotMeta, StreamStart } from '../shared/protocol'
+import { cleanSignal, isPadState, isScreenInput } from '../shared/stream'
 import { inputSupported, moveCursorTo, sendInput, warmInput } from './input'
+import { padSupport, Pads } from './gamepad'
+import { hostLive, hostPublic } from './host'
 
 interface Prefs {
   screenDevices?: { id: string; name: string; at: number }[]
@@ -21,6 +25,9 @@ export class ScreenShare {
   /** Reports where the pointer is, so the phone can draw it without waiting for a frame. */
   private cursorTimer?: NodeJS.Timeout
   private lastCursor = ''
+  /** Controllers on the viewer, as virtual Xbox pads here. */
+  private pads = new Pads()
+  private padState: PadSupport = 'unsupported'
 
   constructor(
     private link: DesktopLink,
@@ -28,20 +35,41 @@ export class ScreenShare {
     private paths: { preload: string; load: (w: BrowserWindow) => Promise<void> },
     private onChange: () => void
   ) {
-    link.on('screenStart', (d) => void this.start(d))
+    link.on('screenStart', (d, stream) => void this.start(d, stream))
+    link.on('screenSignal', (sig) => this.win?.webContents.send('cap:signal', sig))
     link.on('screenStop', () => this.stop(false))
     link.on('screenAck', () => this.win?.webContents.send('cap:ack'))
-    link.on('screenInput', (e) => {
-      if (!this.win || !inputSupported) return
-      if (e.k === 'to') this.pointTo(e.x, e.y)
-      else sendInput(e)
+    link.on('screenInput', (e) => this.input(e))
+    // Straight from the viewer over the peer connection, so checked here as well as in the hub.
+    ipcMain.on('cap:input', (e, raw: unknown) => {
+      if (this.win && e.sender === this.win.webContents && isScreenInput(raw)) this.input(raw)
     })
+    ipcMain.on('cap:signal', (e, raw: unknown) => {
+      const sig = this.win && e.sender === this.win.webContents ? cleanSignal(raw) : null
+      if (sig) this.link.send({ t: 'screenSignal', s: sig })
+    })
+    ipcMain.on('cap:pad', (e, raw: unknown) => {
+      if (this.win && e.sender === this.win.webContents && inputSupported && isPadState(raw)) this.pads.update(raw)
+    })
+    ipcMain.on('cap:padOff', (e, i: unknown) => {
+      if (this.win && e.sender === this.win.webContents && typeof i === 'number') this.pads.unplug(i)
+    })
+    this.pads.onRumble = (i, large, small) => this.win?.webContents.send('cap:rumble', { i, large, small })
+    this.pads.onMissing = () => {
+      this.padState = 'driver'
+      this.announce()
+    }
     link.on('screenPick', (id) => void this.pick(id))
+    link.on('screenClipIn', (text, paste) => this.clipIn(text, paste))
+    link.on('screenFile', (f) => this.received(f))
     ipcMain.on('cap:frame', (e, buf: ArrayBuffer) => {
       if (this.win && e.sender === this.win.webContents) this.link.sendBinary(Buffer.from(buf))
     })
-    ipcMain.on('cap:started', (e) => {
-      if (this.win && e.sender === this.win.webContents) this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: this.display })
+    ipcMain.on('cap:started', (e, o?: { rtc?: boolean; audio?: boolean }) => {
+      if (!this.win || e.sender !== this.win.webContents) return
+      this.rtc = o?.rtc === true
+      this.audio = o?.audio === true
+      this.announce()
     })
     ipcMain.on('cap:stop', (e) => {
       if (this.win && e.sender === this.win.webContents) this.stop(true)
@@ -51,6 +79,87 @@ export class ScreenShare {
       this.link.send({ t: 'screenState', viewing: false, error: String(msg).slice(0, 200) })
       this.stop(false)
     })
+  }
+
+  private rtc = false
+  private audio = false
+  /** A lock screen, sign-in screen or admin prompt is up (seen by Switchboard Host; capture can't show those). */
+  private secure = false
+  private watchTimer?: NodeJS.Timeout
+  /** The clipboard as last seen or set here, so changes go to the viewer once and its own text doesn't echo back. */
+  private clipText = ''
+  private clipFile = ''
+
+  /** Tell the viewer what it's watching and what works here. */
+  private announce(): void {
+    if (this.win)
+      this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: this.display, rtc: this.rtc, audio: this.audio, pads: this.padState, secure: this.secure })
+  }
+
+  /** While shared: notice secure screens (through Switchboard Host) and clipboard changes. */
+  private watch(): void {
+    clearInterval(this.watchTimer)
+    this.secure = false
+    void clipboard
+      .readText()
+      .then((t) => (this.clipText = t))
+      .catch(() => {})
+    void copiedFile()
+      .then((f) => (this.clipFile = f))
+      .catch(() => {})
+    const host = hostPublic()
+    let busy = false
+    this.watchTimer = setInterval(async () => {
+      if (!this.win || busy) return
+      busy = true
+      try {
+        if (host) {
+          const live = await hostLive(host.port)
+          const secure = !!live?.secure
+          if (secure !== this.secure) {
+            this.secure = secure
+            this.announce()
+          }
+        }
+        const text = await clipboard.readText()
+        if (text !== this.clipText) {
+          this.clipText = text
+          if (text && text.length <= 1_000_000) this.link.send({ t: 'screenClipOut', text })
+        }
+        const file = await copiedFile()
+        if (file !== this.clipFile) {
+          this.clipFile = file
+          if (file) this.link.send({ t: 'screenClipOut', files: await copiedFiles(file) })
+        }
+      } catch {
+        /* the clipboard was busy; look again next time */
+      } finally {
+        busy = false
+      }
+    }, 700)
+  }
+
+  /** Text from the viewer: onto this clipboard, and pasted where the cursor is when asked. */
+  private clipIn(text: string, paste: boolean): void {
+    if (!this.win) return
+    this.clipText = text
+    void clipboard.writeText(text).then(() => {
+      if (paste && inputSupported) sendInput({ k: 'key', key: 'v', mods: ['ctrl'] })
+    })
+  }
+
+  /** A file the viewer sent was saved: say so, and show it in its folder on a click. */
+  private received(f: { name: string; path: string; from: string }): void {
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title: `${f.from} sent ${f.name}`, body: 'Saved in Downloads\\Switchboard. Click to show it.' })
+    n.on('click', () => shell.showItemInFolder(f.path))
+    n.show()
+  }
+
+  private input(e: ScreenInput): void {
+    if (!this.win || !inputSupported) return
+    if (e.k === 'to') this.pointTo(e.x, e.y)
+    else sendInput(e)
   }
 
   private prefs(): Prefs {
@@ -74,7 +183,7 @@ export class ScreenShare {
     this.savePrefs({ screenDevices: this.devices().filter((d) => d.id !== id) })
   }
 
-  async start(device: { id: string; name: string }): Promise<void> {
+  async start(device: { id: string; name: string }, stream?: StreamStart): Promise<void> {
     this.stop(false)
     const known = this.devices().some((d) => d.id === device.id)
     if (!known) {
@@ -131,13 +240,17 @@ export class ScreenShare {
         this.onChange()
       }
     })
+    this.padState = await padSupport()
+    this.rtc = false
+    this.audio = false
     await this.paths.load(win)
     win.showInactive()
-    win.webContents.send('cap:start', { sourceId: source.id, device: device.name })
+    win.webContents.send('cap:start', { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform })
     warmInput()
     this.lastCursor = ''
     clearInterval(this.cursorTimer)
     this.cursorTimer = setInterval(() => this.reportCursor(), 33)
+    this.watch()
     this.onChange()
   }
 
@@ -149,13 +262,13 @@ export class ScreenShare {
     const d = screen.getAllDisplays().find((x) => String(x.id) === id)
     if (!source || !d || !this.win) return
     this.display = id
-    this.win.webContents.send('cap:switch', { sourceId: source.id })
+    this.win.webContents.send('cap:switch', { sourceId: source.id, size: sizeOf(id) })
     if (inputSupported) {
       const mid = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 }
       const phys = process.platform === 'win32' ? screen.dipToScreenPoint(mid) : mid
       moveCursorTo(phys.x, phys.y)
     }
-    this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: id })
+    this.announce()
   }
 
   private shared(): Electron.Display | undefined {
@@ -186,6 +299,8 @@ export class ScreenShare {
 
   stop(tellHub: boolean): void {
     clearInterval(this.cursorTimer)
+    clearInterval(this.watchTimer)
+    this.pads.reset()
     const w = this.win
     this.win = null
     this.device = null
@@ -193,6 +308,41 @@ export class ScreenShare {
     if (tellHub) this.link.send({ t: 'screenState', viewing: false, error: 'Stopped on the computer.' })
     this.onChange()
   }
+}
+
+/** Explorer's FileNameW: the first file copied, kept next to the full list (CF_HDROP). */
+const FILE_NAME_W = 'electron application/osclipboard;format="FileNameW"'
+
+/** The first file copied in Explorer, or ''. */
+async function copiedFile(): Promise<string> {
+  if (process.platform !== 'win32' || !(await clipboard.has(FILE_NAME_W))) return ''
+  const item = (await clipboard.read()).find((i) => i.types.includes(FILE_NAME_W))
+  if (!item) return ''
+  const blob = (await item.getType(FILE_NAME_W)) as Blob
+  return Buffer.from(await blob.arrayBuffer())
+    .toString('utf16le')
+    .replace(/\0[\s\S]*$/, '')
+}
+
+/** Every file copied in Explorer (the raw format names only the first), falling back to that first one. */
+function copiedFiles(first: string): Promise<string[]> {
+  return new Promise((resolve) =>
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }'],
+      { timeout: 5000, windowsHide: true },
+      (err, out) => {
+        const list = err ? [] : String(out).split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+        resolve(list.length ? list : [first])
+      }
+    )
+  )
+}
+
+/** A monitor's size in physical pixels. */
+function sizeOf(id?: string): { w: number; h: number } {
+  const d = screen.getAllDisplays().find((x) => String(x.id) === id) ?? screen.getPrimaryDisplay()
+  return { w: Math.round(d.size.width * d.scaleFactor), h: Math.round(d.size.height * d.scaleFactor) }
 }
 
 /** The monitors, left to right, for the viewer's picker. */

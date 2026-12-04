@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { choiceArgs, idArgs, matchLimit, mergeCatalogs, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
+import { choiceArgs, GATE_PATTERNS, idArgs, matchLimit, mergeCatalogs, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
 import { allocName, baseName, checkName } from '../src/main/hub/names'
 import { detectStep, parseGitStatus, tailText } from '../src/main/hub/activity'
 import { briefName, buildBrief, pickupMessage, toWslPath } from '../src/main/hub/handoff'
@@ -78,6 +78,25 @@ describe('agents.yaml catalog', () => {
     expect(matchLimit(["■ You've hit your usage limit. Try again in 2 days."], agents[1]!.limits)).toMatch(/^You've hit/)
     expect(matchLimit(['all good here'], claude)).toBeNull()
     expect(matchLimit(['usage limit reached'], undefined)).toBeNull()
+  })
+
+  it('spots each agent asking to trust the folder (screens as the CLIs drew them, 2026-12-03)', () => {
+    const claude = [
+      ' Accessing workspace:',
+      ' /var/tmp/probe',
+      ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source',
+      ' project, or work from your team). If not, take a moment to review what\'s in this folder first.',
+      ' ❯ No, exit',
+      '   Yes, I trust this folder'
+    ]
+    expect(matchLimit(claude, GATE_PATTERNS)).toMatch(/^Quick safety check: Is this a project you created or one you trust\?/)
+    const gemini = [' │ Do you trust the files in this folder?                     │', ' │ ● 1. Trust folder (probe)                     │', ' │   3. Don\'t trust     │']
+    expect(matchLimit(gemini, GATE_PATTERNS)).toMatch(/^Do you trust the files in this folder\?/)
+    const cursor = ['  │  ⚠ Workspace Trust Required          │', '  │  Do you trust the contents of this directory?        │', '  │    [q] Quit       │']
+    expect(matchLimit(cursor, GATE_PATTERNS)).toMatch(/^Do you trust the contents of this directory\?/)
+    expect(matchLimit(['  │  ⚠ Workspace Trust Required          │'], GATE_PATTERNS)).toMatch(/^Workspace Trust Required/)
+    // Ordinary screens don't count.
+    expect(matchLimit(['❯ ', '  ⏵⏵ auto mode on (shift+tab to cycle)', '› Ask Codex to do anything', 'I trust the tests pass now.'], GATE_PATTERNS)).toBeNull()
   })
 })
 

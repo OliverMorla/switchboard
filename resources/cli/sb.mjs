@@ -48,6 +48,12 @@ Works anywhere on the hub machine (Windows, WSL, macOS), inside a Switchboard li
   sb wait <line> [--timeout N]              wait until it stops working; exit 2 on timeout
   sb stop <line> | sb close <line> | sb resume <line>
                                             end it, remove it, or start an ended line again
+  sb schedule                               scheduled lines: when each runs next, and its id
+  sb schedule add <HH:MM> [--daily | --weekdays | --on YYYY-MM-DD] [--agent A] [--in <project>] <prompt…>
+                                            open a line at that time and send it the prompt (once
+                                            by default: the next HH:MM); missed runs happen at start
+  sb schedule pause|resume|delete|run <id>  pause, resume or delete one, or run it now
+  sb wake <machine>                         wake one of your machines that sleeps (Wake-on-LAN)
 
 Only inside a line:
 
@@ -437,7 +443,11 @@ function lineRow(s) {
     side: s.side,
     step: s.step,
     note: s.note,
+    gate: s.gate,
     handedTo: s.handedTo?.name,
+    parent: s.parent?.name,
+    parentId: s.parent?.id,
+    yours: (inLine && s.parent?.id === session) || undefined,
     limit: s.limit ? true : undefined,
     you: s.id === session || undefined
   }
@@ -532,6 +542,28 @@ async function readLine(c, s, n = 60) {
   return r.lines.join('\n').replace(/\s+$/, '')
 }
 
+/**
+ * The hub kept a prompt back: the agent is asking a first-run question (folder trust), and typing
+ * into it would have answered it. Not a success, and not something to send again.
+ */
+function heldResult(head, s, gate) {
+  return {
+    ok: false,
+    code: 1,
+    message:
+      `${head}\nPrompt not sent yet: @${s.name} is asking “${gate}” before it starts. Ask the user to answer it on that line in Switchboard (it's flagged there); ` +
+      `the prompt goes in by itself once they do, so don't send it again. If they say no, the line ends and the prompt is dropped.`,
+    data: { ...lineRow(s), held: gate }
+  }
+}
+
+/** Taken in the project (or folder) the line will open in? Checked before starting anything. */
+function nameTaken(c, msg, name) {
+  const n = String(name).trim().replace(/^@/, '').toLowerCase()
+  const group = msg.projectId ? (s) => s.project?.id === msg.projectId : msg.cwd ? (s) => !s.project && s.cwd === msg.cwd : null
+  return group ? [...c.sessions.values()].find((s) => group(s) && s.name === n) : undefined
+}
+
 /** Start a line on an open connection (sb open, and each piece of sb split). */
 async function openWith(c, a = {}) {
   await loadProjects(c)
@@ -539,7 +571,7 @@ async function openWith(c, a = {}) {
   if (a.prompt) needApi(c, 'send a prompt to a line')
   const profile = findProfile(c, a.agent)
   if (!profile) throw new SbError(`No agent called "${a.agent}". Agents: ${c.profiles.map((p) => p.id).join(', ')}.`)
-  const msg = { t: 'create', profileId: profile.id, cols: 120, rows: 34, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) }
+  const msg = { t: 'create', profileId: profile.id, cols: 120, rows: 34, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...openedBy() }
   let where
   // General: a folder for questions and research, not a project (unless a project is called that).
   const general = a.in && /^general$/i.test(String(a.in).trim()) && !findProject(c, a.in)
@@ -569,19 +601,39 @@ async function openWith(c, a = {}) {
     if (!msg.projectId) throw new SbError('--worktree needs a project: add --in <project>, or run it from inside one.')
     msg.worktree = a.worktree
   }
+  if (a.name && !a.worktree) {
+    const t = nameTaken(c, msg, a.name)
+    if (t)
+      throw new SbError(
+        `@${t.name} is already a line in ${where ?? t.cwd}${t.state === 'exited' ? ' (it has ended)' : ''} · id ${t.id}. ` +
+          `${t.state === 'exited' ? `Start it again with sb resume ${t.id}, remove it with sb close ${t.id}, or pick` : 'Pick'} another --name.`
+      )
+  }
   const made = await c.call(msg, ['created'], a.worktree ? 200000 : 15000)
   let s = await c.until(() => c.sessions.get(made.id), 10000).catch(() => undefined)
   if (!s) throw new SbError('The line started but Switchboard lost track of it.')
+  let unnamed
   if (a.name) {
-    c.send({ t: 'setName', id: s.id, name: String(a.name) })
+    // With a rid, a refused name (taken, or not a call sign) comes back as an error instead of vanishing.
+    const rid = ++c.rid
     const was = s
-    s = await c.until(() => (c.sessions.get(was.id)?.name !== was.name ? c.sessions.get(was.id) : undefined), 4000).catch(() => c.sessions.get(was.id) ?? was)
+    c.send({ t: 'setName', id: s.id, name: String(a.name), rid })
+    const r = await c
+      .next((x) => (x.t === 'error' && x.rid === rid ? { error: x.message } : c.sessions.get(was.id)?.name !== was.name ? { s: c.sessions.get(was.id) } : undefined), 4000)
+      .catch(() => ({ error: `Switchboard didn't confirm the name @${String(a.name).replace(/^@/, '')}.` }))
+    s = r.s ?? c.sessions.get(was.id) ?? was
+    if (r.error) unnamed = r.error
   }
   const extras = [a.model && `model ${a.model}`, a.effort && `effort ${a.effort}`, a.worktree && `worktree ${a.worktree}`].filter(Boolean).join(', ')
   let text = `Opened @${s.name} (${profile.name}${extras ? `, ${extras}` : ''}) in ${where ?? s.cwd} · id ${s.id}`
+  if (unnamed) text += `\nIt kept the name @${s.name}: ${unnamed}`
   if (a.prompt) {
     const before = a.wait ? await look(c, s.id) : undefined
-    await c.call({ t: 'type', id: s.id, text: a.prompt, ...(a.as !== undefined ? { as: a.as } : {}) }, ['done'], 45000)
+    const done = await c.call({ t: 'type', id: s.id, text: a.prompt, ...(a.as !== undefined ? { as: a.as } : {}) }, ['done'], 45000)
+    if (done.held) return heldResult(text, c.sessions.get(s.id) ?? s, done.held)
+    const now = c.sessions.get(s.id)
+    // The agent quit while the prompt went in (an older hub typed into its trust question).
+    if (now?.state === 'exited') return bad(`${text}\nThe prompt didn't go in: @${s.name} ended (exit ${now.exitCode ?? '?'}). Its screen:\n\n${await readLine(c, now, 20).catch(() => '')}`)
     text += '\nPrompt sent.'
     if (a.wait) {
       const w = await settle(c, s.id, a.wait * 1000, true, 45000, before)
@@ -593,7 +645,65 @@ async function openWith(c, a = {}) {
   return ok(text, lineRow(c.sessions.get(s.id) ?? s))
 }
 
+/** `HH:MM` today, or tomorrow when that's past: what a one-off schedule without --on means. */
+function nextDate(time) {
+  const [h, m] = time.split(':').map(Number)
+  const d = new Date()
+  if (d.getHours() * 60 + d.getMinutes() >= h * 60 + m) d.setDate(d.getDate() + 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const when = (s) => (s.repeat === 'daily' ? `every day at ${s.time}` : s.repeat === 'weekdays' ? `weekdays at ${s.time}` : `once on ${s.date} at ${s.time}`)
+const scheduleRow = (s) => ({ id: s.id, when: when(s), project: s.projectName ?? 'General', agent: s.profileId, prompt: s.prompt, paused: s.paused || undefined, done: s.done || undefined, next: s.nextAt ? new Date(s.nextAt).toISOString() : undefined, lastRun: s.lastRunAt ? new Date(s.lastRunAt).toISOString() : undefined })
+
 const ops = {
+  async schedules() {
+    return withHub(async (c) => {
+      const data = (c.hub.schedules ?? []).map(scheduleRow)
+      if (!data.length) return ok('No scheduled lines. Add one with: sb schedule add 09:00 --weekdays --in <project> "<prompt>"', data)
+      const text = data.map((s) => `${s.id}  ${s.when.padEnd(28)} ${s.paused ? 'paused  ' : s.done ? 'done    ' : '        '}${String(s.project).padEnd(18)} ${s.agent.padEnd(12)} ${s.prompt.replace(/\s+/g, ' ').slice(0, 60)}`)
+      return ok(text.join('\n'), data)
+    })
+  },
+
+  async scheduleAdd(a) {
+    return withHub(async (c) => {
+      const time = String(a.time ?? '').trim().replace(/^(\d):/, '0$1:')
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new SbError('Give the time as HH:MM, like 09:00 or 18:30.')
+      const profile = findProfile(c, a.agent)
+      if (!profile) throw new SbError(a.agent ? `No agent "${a.agent}". See sb agents.` : 'No agents are set up yet.')
+      let projectId
+      if (a.in && !/^general$/i.test(String(a.in).trim())) {
+        await loadProjects(c)
+        const p = findProject(c, a.in)
+        if (!p) throw new SbError(`No project matches "${a.in}". See sb projects.`)
+        projectId = p.id
+      } else if (!a.in) projectId = projectAt(c)?.id
+      const repeat = ['daily', 'weekdays'].includes(a.repeat) ? a.repeat : 'once'
+      const date = repeat === 'once' ? (a.date ? String(a.date) : nextDate(time)) : undefined
+      const r = await c.call({ t: 'saveSchedule', schedule: { prompt: String(a.prompt), profileId: profile.id, projectId, repeat, time, date, paused: false } }, ['done'], 10000)
+      const s = (c.hub.schedules ?? []).find((x) => x.prompt === String(a.prompt).trim() && x.time === time)
+      return ok(`${r.message}${s ? ` (id ${s.id})` : ''}.`, s ? scheduleRow(s) : null)
+    })
+  },
+
+  async scheduleAct(a) {
+    return withHub(async (c) => {
+      const s = (c.hub.schedules ?? []).find((x) => x.id === a.id)
+      if (!s) throw new SbError(`No schedule ${a.id}. See sb schedule.`)
+      const m = a.action === 'run' ? { t: 'runSchedule', id: s.id } : a.action === 'delete' ? { t: 'deleteSchedule', id: s.id } : { t: 'pauseSchedule', id: s.id, paused: a.action === 'pause' }
+      const r = await c.call(m, ['done'], 20000)
+      return ok(`${r.message}.`, { id: s.id, line: r.id })
+    })
+  },
+
+  async wake(a) {
+    return withHub(async (c) => {
+      const r = await c.call({ t: 'wake', name: String(a.machine) }, ['done'], 30000)
+      return ok(r.message)
+    })
+  },
+
   async hub() {
     return withHub(async (c) => {
       const h = c.hub
@@ -614,7 +724,7 @@ const ops = {
       rows.sort((x, y) => (x.project?.name ?? '').localeCompare(y.project?.name ?? '') || x.name.localeCompare(y.name))
       const data = rows.map(lineRow)
       if (!data.length) return ok('No lines are open. Start one with sb open <agent>.', data)
-      const text = data.map((l) => `@${l.name.padEnd(14)} ${String(l.agent).padEnd(12)} ${String(l.state).padEnd(8)} ${(l.project ?? l.cwd ?? '').padEnd(24)} ${l.id}${l.you ? '  (you)' : ''}${l.step ? `  · ${l.step}` : ''}`)
+      const text = data.map((l) => `@${l.name.padEnd(14)} ${String(l.agent).padEnd(12)} ${String(l.state).padEnd(8)} ${(l.project ?? l.cwd ?? '').padEnd(24)} ${l.id}${l.you ? '  (you)' : ''}${l.yours ? '  (opened by you)' : l.parent ? `  (opened by @${l.parent})` : ''}${l.step ? `  · ${l.step}` : ''}`)
       return ok(text.join('\n'), data)
     })
   },
@@ -716,7 +826,8 @@ const ops = {
       if (s.state === 'exited') throw new SbError(`@${s.name} has ended. Start it again with: sb resume ${s.id}`)
       if (!sent) needApi(c, 'type into a line')
       const before = a.wait && !sent ? await look(c, s.id) : undefined
-      if (!sent) await c.call({ t: 'type', id: s.id, text: a.text, submit: a.enter !== false, ...(a.as !== undefined ? { as: a.as } : {}) }, ['done'], 45000)
+      const done = sent ? {} : await c.call({ t: 'type', id: s.id, text: a.text, submit: a.enter !== false, ...(a.as !== undefined ? { as: a.as } : {}) }, ['done'], 45000)
+      if (done.held) return heldResult(`Not typed into @${s.name}${s.project ? ` (${s.project.name})` : ''} yet.`, c.sessions.get(s.id) ?? s, done.held)
       const head = `${a.as !== undefined ? 'Sent to' : 'Typed into'} @${s.name}${s.project ? ` (${s.project.name})` : ''}.`
       if (!a.wait) return ok(head, lineRow(s))
       const w = await settle(c, s.id, a.wait * 1000, true, 15000, before)
@@ -735,7 +846,7 @@ const ops = {
   async duplicate(a) {
     return withHub(async (c) => {
       const s = findLine(c, a.line, a.in)
-      const r = await c.call({ t: 'duplicate', id: s.id, fork: !!a.fork }, ['created'], 30000)
+      const r = await c.call({ t: 'duplicate', id: s.id, fork: !!a.fork, ...openedBy() }, ['created'], 30000)
       const n = await c.until(() => c.sessions.get(r.id), 10000)
       return ok(`Opened @${n.name}, ${a.fork ? `with a copy of @${s.name}'s conversation` : `a fresh ${n.title || s.title} line`} in ${n.project?.name ?? n.cwd} · id ${n.id}`, lineRow(n))
     })
@@ -799,9 +910,14 @@ const ops = {
       // …then hand every line its prompt at once; each goes in as soon as that agent is ready.
       await Promise.all(
         opened.map((o) =>
-          c.call({ t: 'type', id: o.line.id, text: o.task.prompt, as: a.as ?? '', task: true }, ['done'], 60000).catch((err) => {
-            o.error = err.message
-          })
+          c
+            .call({ t: 'type', id: o.line.id, text: o.task.prompt, as: a.as ?? '', task: true }, ['done'], 60000)
+            .then((d) => {
+              if (d.held) o.error = `it's asking “${d.held}” first. Ask the user to answer it there; the prompt goes in after (don't send it again)`
+            })
+            .catch((err) => {
+              o.error = err.message
+            })
         )
       )
       for (const o of opened.filter((x) => x.error)) failed.push({ task: o.task, error: `opened as @${o.line.name}, but the prompt didn't go in: ${o.error}` })
@@ -1141,8 +1257,8 @@ async function cli(argv) {
 
 // ── Hub commands from the shell ─────────────────────────────────────────────
 
-const VALUE_FLAGS = new Set(['--as', '--in', '--name', '--wait', '--timeout', '-n', '--lines', '--file', '--model', '--effort', '--worktree', '--agent', '--into'])
-const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here'])
+const VALUE_FLAGS = new Set(['--as', '--in', '--name', '--wait', '--timeout', '-n', '--lines', '--file', '--model', '--effort', '--worktree', '--agent', '--into', '--on'])
+const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here', '--daily', '--weekdays'])
 
 /** Split hub-command arguments into flags and words; `--` ends the flags. */
 function parseFlags(args) {
@@ -1184,6 +1300,9 @@ function textArg(words, f) {
   if (words.length === 1 && words[0] === '-') return fs.readFileSync(0, 'utf8')
   return words.join(' ')
 }
+
+/** Run inside a line: tell the hub which line opens the new one, so it shows as that line's helper. */
+const openedBy = () => (inLine ? { parent: { id: session, key } } : {})
 
 /** Who a message is from: --as, SWITCHBOARD_AS, this line's call sign, or nobody in particular. */
 const sender = (f) => f.as ?? env.SWITCHBOARD_AS ?? (inLine && env.SWITCHBOARD_NAME ? `@${env.SWITCHBOARD_NAME}` : '')
@@ -1290,6 +1409,25 @@ async function hubCli(cmd, args) {
     case 'resume':
       if (!words[0]) fail(`Usage: sb ${cmd} <line>`)
       return out(await ops.lifecycle({ line: words[0], in: f.in, action: cmd }))
+    case 'schedule':
+    case 'schedules': {
+      const [sub, ...rest] = words
+      if (!sub || sub === 'list') return out(await ops.schedules())
+      if (sub === 'add') {
+        const [time, ...prompt] = rest
+        const text = prompt.length || f.file ? textArg(prompt, f) : ''
+        if (!time || !text.trim()) fail('Usage: sb schedule add <HH:MM> [--daily | --weekdays | --on YYYY-MM-DD] [--agent A] [--in <project>] <prompt…>')
+        return out(await ops.scheduleAdd({ time, repeat: f.daily ? 'daily' : f.weekdays ? 'weekdays' : 'once', date: f.on, agent: f.agent, in: f.in, prompt: text }))
+      }
+      if (['pause', 'resume', 'delete', 'rm', 'run'].includes(sub)) {
+        if (!rest[0]) fail(`Usage: sb schedule ${sub} <id>`)
+        return out(await ops.scheduleAct({ id: rest[0], action: sub === 'rm' ? 'delete' : sub }))
+      }
+      return fail(`Unknown "sb schedule ${sub}". Use list, add, pause, resume, delete or run.`)
+    }
+    case 'wake':
+      if (!words[0]) fail('Usage: sb wake <machine>')
+      return out(await ops.wake({ machine: words.join(' ') }))
     default:
       return false
   }
@@ -1532,6 +1670,33 @@ TOOLS.push(
     run: (a) => ops.addProject({ folder: String(a.folder) })
   }
 )
+TOOLS.push({
+  name: 'switchboard_schedule',
+  description:
+    'Scheduled lines: a prompt that opens a line by itself at a set time, in a project, with a chosen agent. action "list" shows them (ids, next run); "add" needs time (HH:MM, the hub computer\'s local time) and prompt, with repeat once (default: the next HH:MM, or date YYYY-MM-DD), daily or weekdays; "pause", "resume", "delete" and "run" need id. Add one only when the user asks for it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['list', 'add', 'pause', 'resume', 'delete', 'run'] },
+      id: { type: 'string' },
+      time: { type: 'string', description: 'HH:MM, 24-hour.' },
+      repeat: { type: 'string', enum: ['once', 'daily', 'weekdays'] },
+      date: { type: 'string', description: 'YYYY-MM-DD, for once.' },
+      prompt: { type: 'string' },
+      agent: { type: 'string', description: 'Agent id from switchboard_agents (default: the user’s default).' },
+      project: { type: 'string', description: 'Project name, a folder path, or "general". Default: the project of the current folder.' }
+    },
+    required: ['action']
+  },
+  run: (a) =>
+    a.action === 'list' || !a.action
+      ? ops.schedules()
+      : a.action === 'add'
+        ? ops.scheduleAdd({ time: a.time, repeat: a.repeat, date: a.date, prompt: a.prompt ?? '', agent: a.agent, in: a.project })
+        : a.id
+          ? ops.scheduleAct({ id: String(a.id), action: a.action })
+          : Promise.resolve(bad('id is needed for that action.'))
+})
 for (const t of TOOLS) if (['switchboard_ask', 'switchboard_reply', 'switchboard_status', 'switchboard_attach_image'].includes(t.name)) t.line = true
 
 /** A Windows path from the hub, as seen from inside WSL. */
