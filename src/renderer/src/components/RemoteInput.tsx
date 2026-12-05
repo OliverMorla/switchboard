@@ -112,6 +112,9 @@ export function DeskInput({
     let spotAt = 0
     let spotTimer = 0
     const isLocked = (): boolean => document.pointerLockElement === el
+    // In use: clicked into, and this window has the focus. Until then the mouse only passes over,
+    // so another remote tool (Parsec, say) keeps the pointer: like the keys, which need focus too.
+    const engaged = (): boolean => document.hasFocus() && document.activeElement === el
 
     const flushMove = (): void => {
       moveTimer = 0
@@ -143,7 +146,7 @@ export function DeskInput({
         if (!moveTimer) moveTimer = window.setTimeout(flushMove, 1)
         return
       }
-      if (gaming) return
+      if (gaming || !engaged()) return
       spot = at(e)
       // At most every 4 ms; the last spot always goes.
       if (performance.now() - spotAt >= 4) flushSpot()
@@ -179,6 +182,11 @@ export function DeskInput({
     }
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault()
+      // A scroll is meant: bring the pointer under the mouse first, as hovering would have when in use.
+      if (!engaged() && !isLocked()) {
+        spot = at(e)
+        flushSpot()
+      }
       // Thirds of a notch: Chromium gives 100 px per notch, or 3 lines.
       const k = e.deltaMode === 1 ? 1 : e.deltaMode === 2 ? 9 : 3 / 100
       acc.sy += e.deltaY * k

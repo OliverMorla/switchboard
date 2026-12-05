@@ -1,7 +1,7 @@
 {
   "name": "switchboard",
   "productName": "Switchboard",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "One board for every coding agent. Terminals for Claude, Codex, OpenCode and more, on every device on your tailnet.",
   "main": "./out/main/index.js",
   "author": "OliverMorla",

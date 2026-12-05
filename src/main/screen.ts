@@ -254,7 +254,7 @@ export class ScreenShare {
     this.onChange()
   }
 
-  /** Show another monitor, and bring the pointer there so the trackpad works on it. */
+  /** Show another monitor, and bring the pointer there (only if it is on another one) so the trackpad works on it. */
   private async pick(id: string): Promise<void> {
     if (!this.win) return
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
@@ -263,7 +263,12 @@ export class ScreenShare {
     if (!source || !d || !this.win) return
     this.display = id
     this.win.webContents.send('cap:switch', { sourceId: source.id, size: sizeOf(id) })
-    if (inputSupported) {
+    // Only when the pointer is on another monitor: one already here stays put, so whoever is using it
+    // (here, or through another remote tool like Parsec) isn't interrupted.
+    const cur = screen.getCursorScreenPoint()
+    const b = d.bounds
+    const here = cur.x >= b.x && cur.x < b.x + b.width && cur.y >= b.y && cur.y < b.y + b.height
+    if (inputSupported && !here) {
       const mid = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 }
       const phys = process.platform === 'win32' ? screen.dipToScreenPoint(mid) : mid
       moveCursorTo(phys.x, phys.y)
