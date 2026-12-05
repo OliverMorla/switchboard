@@ -228,3 +228,34 @@ describe('validation', () => {
     expect(cleanSignal({ kind: 'nope' })).toBeNull()
   })
 })
+
+describe('on-screen gamepad', async () => {
+  const { dpadBits, stickAxes, TOUCH_SLOT } = await import('../src/renderer/src/components/TouchPad')
+  const { XB, MAX_PADS } = await import('../src/shared/stream')
+
+  it('uses the last slot, so plugged-in controllers keep theirs', () => {
+    expect(TOUCH_SLOT).toBe(MAX_PADS - 1)
+  })
+
+  it('reads the D-pad in eight directions, with nothing at the middle', () => {
+    expect(dpadBits(0, -40, 100)).toEqual([XB.up])
+    expect(dpadBits(40, 0, 100)).toEqual([XB.right])
+    expect(dpadBits(0, 40, 100)).toEqual([XB.down])
+    expect(dpadBits(-40, 0, 100)).toEqual([XB.left])
+    expect(dpadBits(30, -30, 100).sort()).toEqual([XB.up, XB.right].sort())
+    expect(dpadBits(-30, 30, 100).sort()).toEqual([XB.down, XB.left].sort())
+    expect(dpadBits(5, 5, 100)).toEqual([])
+  })
+
+  it('turns a thumb into stick axes: Y up, held to the circle, still in the dead zone', () => {
+    expect(stickAxes(0, -1)).toMatchObject({ x: 0, y: 32767 })
+    expect(stickAxes(1, 0)).toMatchObject({ x: 32767, y: 0 })
+    expect(stickAxes(-1, 0)).toMatchObject({ x: -32768 })
+    expect(stickAxes(0, 1)).toMatchObject({ y: -32768 })
+    expect(stickAxes(0.05, 0.02)).toEqual({ x: 0, y: 0, nx: 0, ny: 0 })
+    // Past the edge: the same as at the edge.
+    const far = stickAxes(3, 4)
+    expect(Math.hypot(far.nx, far.ny)).toBeCloseTo(1)
+    expect(far.x).toBe(Math.round(0.6 * 32767))
+  })
+})

@@ -8,6 +8,7 @@ import {
   Delete,
   Expand,
   FileUp,
+  Gamepad2,
   Gauge,
   Keyboard,
   Mic,
@@ -28,6 +29,7 @@ import { loadSettings, saveSettings, screenFit, viewerCaps, ViewerStream, type S
 import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInput'
 import { StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
 import { ClipTray, DropHint, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
+import { loadTouchPad, saveTouchPad, TOUCH_SLOT, TouchPad } from './TouchPad'
 
 const ease = [0.23, 1, 0.32, 1] as const
 const TAP_MS = 240
@@ -98,6 +100,8 @@ function Viewer() {
   const stream = useRef<ViewerStream | null>(null)
   const [hasFrame, setHasFrame] = useState(false)
   const [keyboard, setKeyboard] = useState(false)
+  // The on-screen Xbox controller (phones and tablets); remembered on this device.
+  const [touchPad, setTouchPad] = useState(loadTouchPad)
   const [portrait, setPortrait] = useState(() => matchMedia('(orientation: portrait)').matches)
   const fine = useFinePointer()
   const [settings, setSettings] = useState(loadSettings)
@@ -164,7 +168,11 @@ function Viewer() {
           if (on) setHasFrame(true)
         }
         v.onNotice = (m) => toast(m, 'error')
-        v.onRumble = rumble.set
+        v.onRumble = (i, large, small) => {
+          rumble.set(i, large, small)
+          // The on-screen controller rumbles the phone itself (where the browser can).
+          if (i === TOUCH_SLOT) void navigator.vibrate?.(large || small ? 1200 : 0)
+        }
         const mine = v
         v.onPhase = (p) => {
           if (p !== 'failed' || stream.current !== mine) return
@@ -286,7 +294,18 @@ function Viewer() {
   const status = st.viewing ? (st.control ? host : `${host} · view only`) : 'Connecting…'
   const gaming = settings.mode === 'gaming'
   const sound = rtc && settings.audio && st.audio
-  const padNotice = pads > 0 && st.pads && st.pads !== 'ok'
+  const padOn = live && rtc && touchPad && !fine
+  const padNotice = (pads > 0 || padOn) && st.pads && st.pads !== 'ok'
+  const togglePad = (): void => {
+    if (!rtc) return toast('The gamepad needs a direct connection to the computer. Try the screen again, on the same network or tailnet.', 'error')
+    const next = !touchPad
+    setTouchPad(next)
+    saveTouchPad(next)
+    if (next) {
+      setKeyboard(false)
+      setBar(false)
+    }
+  }
 
   const picture = (
     <>
@@ -353,7 +372,7 @@ function Viewer() {
           {picture}
         </DeskInput>
       ) : (
-        <Trackpad send={send} control={live} surface={surface} size={shared} dismiss={() => (sheet ? (setSheet(false), true) : bar ? (setBar(false), true) : false)}>
+        <Trackpad send={send} control={live} surface={surface} size={shared} top={padOn && portrait} dismiss={() => (sheet ? (setSheet(false), true) : bar ? (setBar(false), true) : false)}>
           {picture}
         </Trackpad>
       )}
@@ -439,6 +458,9 @@ function Viewer() {
               )}
               {live && !fine && (
                 <>
+                  <button className="glass-btn" data-on={padOn} aria-label="Gamepad" aria-pressed={padOn} title="On-screen Xbox controller" onClick={togglePad}>
+                    <Gamepad2 size={19} />
+                  </button>
                   <button className="glass-btn" aria-label="Right click" onClick={() => send({ k: 'click', b: 'right' })}>
                     <MousePointerClick size={18} />
                   </button>
@@ -465,9 +487,10 @@ function Viewer() {
           )}
         </motion.div>
         {/* Under the bar, not at the bottom: a terminal's prompt is at the bottom of the screen. */}
-        <AnimatePresence>{bar && live && !fine && !keyboard && <TypingKeys key="keys" send={send} poke={poke} />}</AnimatePresence>
+        <AnimatePresence>{bar && live && !fine && !keyboard && !padOn && <TypingKeys key="keys" send={send} poke={poke} />}</AnimatePresence>
       </div>
 
+      {padOn && !keyboard && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
       <AnimatePresence>{st.viewing && st.secure && <SecureOverlay key="secure" url={signin} host={host} />}</AnimatePresence>
       <AnimatePresence>{files.dragging && <DropHint key="drop" host={host} />}</AnimatePresence>
       <input
@@ -552,11 +575,14 @@ function Trackpad({
   dismiss,
   surface,
   size,
+  top,
   children
 }: {
   send: (e: ScreenInput) => void
   control: boolean
   dismiss: () => boolean
+  /** Keep the picture at the top (the on-screen gamepad fills the bottom half in portrait). */
+  top?: boolean
   /** The element showing the picture (image, video or canvas). */
   surface: React.RefObject<HTMLElement | null>
   /** The shared monitor in physical pixels: how far a swipe moves the pointer. */
@@ -722,7 +748,7 @@ function Trackpad({
   return (
     <div
       ref={pad}
-      className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden"
+      className={`relative flex min-h-0 flex-1 touch-none justify-center overflow-hidden ${top ? 'items-start pt-[calc(env(safe-area-inset-top)+64px)]' : 'items-center'}`}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
