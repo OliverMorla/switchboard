@@ -95,8 +95,8 @@ describe('reading the tools', () => {
   })
 
   it('reads nvidia-smi, ioreg and vm_stat', () => {
-    expect(parseNvidia('0, NVIDIA GeForce RTX 5070 Ti, 1, 2254, 16303')).toEqual({ index: 0, gpu: { name: 'NVIDIA GeForce RTX 5070 Ti', pct: 1, usedGb: 2.2, totalGb: 15.9 } })
-    expect(parseNvidia('1, Tesla T4, [N/A], [N/A], [N/A]')).toEqual({ index: 1, gpu: { name: 'Tesla T4' } })
+    expect(parseNvidia('0, NVIDIA GeForce RTX 5070 Ti, 31, 1, 2254, 16303')).toEqual({ index: 0, gpu: { name: 'NVIDIA GeForce RTX 5070 Ti', pct: 1, temp: 31, usedGb: 2.2, totalGb: 15.9 } })
+    expect(parseNvidia('1, Tesla T4, [N/A], [N/A], [N/A], [N/A]')).toEqual({ index: 1, gpu: { name: 'Tesla T4' } })
     expect(parseNvidia('NVIDIA-SMI has failed because it couldn’t talk to the driver')).toBeNull()
     expect(parseIoreg('+-o AGXAcceleratorG16X  <class AGXAcceleratorG16X>\n    {\n      "model" = "Apple M4 Max"\n      "PerformanceStatistics" = {"In use system memory"=812,"Device Utilization %"=27,"Tiler Utilization %"=3}\n    }\n')).toEqual([{ name: 'Apple M4 Max', pct: 27 }])
     expect(parseIoreg('')).toEqual([])

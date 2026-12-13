@@ -25,10 +25,10 @@ export interface Owners {
 /** Remembers which line a process was in, for one whose parent has since ended. */
 export type Seen = Map<string, string>
 
-export function lineMemory(procs: Proc[], o: Owners, seen: Seen = new Map()): Map<string, number> {
+/** Which line each program belongs to. */
+export function lineOwners(procs: Proc[], o: Owners, seen: Seen = new Map()): Map<number, string | null> {
   const by = new Map(procs.map((p) => [p.pid, p]))
   const owner = new Map<number, string | null>()
-  const key = (p: Proc): string => `${p.pid}:${p.at ?? ''}`
   const of = (p: Proc): string | null => {
     const path: Proc[] = []
     let who: string | null = null
@@ -55,10 +55,18 @@ export function lineMemory(procs: Proc[], o: Owners, seen: Seen = new Map()): Ma
     for (const x of path) owner.set(x.pid, who)
     return who
   }
+  for (const p of procs) of(p)
+  return owner
+}
+
+const key = (p: Proc): string => `${p.pid}:${p.at ?? ''}`
+
+export function lineMemory(procs: Proc[], o: Owners, seen: Seen = new Map()): Map<string, number> {
+  const owner = lineOwners(procs, o, seen)
   const kb = new Map<string, number>()
   const next: [string, string][] = []
   for (const p of procs) {
-    const who = of(p)
+    const who = owner.get(p.pid)
     if (!who) continue
     kb.set(who, (kb.get(who) ?? 0) + p.kb)
     if (p.at !== undefined) next.push([key(p), who])

@@ -245,7 +245,7 @@ describe('sb mcp (stdio server)', () => {
     expect(byId(1).result).toMatchObject({ serverInfo: { name: 'switchboard' }, protocolVersion: '2025-06-18' })
     const names = (byId(2).result.tools as { name: string }[]).map((t) => t.name)
     // Outside a line: the hub tools, not the ones that speak for a line.
-    expect(names).toEqual(expect.arrayContaining(['switchboard_send', 'switchboard_lines', 'switchboard_open', 'switchboard_read', 'switchboard_wait']))
+    expect(names).toEqual(expect.arrayContaining(['switchboard_send', 'switchboard_lines', 'switchboard_children', 'switchboard_open', 'switchboard_read', 'switchboard_wait']))
     expect(names).not.toContain('switchboard_handoff')
     expect(names).not.toContain('switchboard_desktop_click')
     // No hub there: it says so instead of hanging.

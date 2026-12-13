@@ -32,6 +32,13 @@ export async function openItem(sessionId: string, item: Openable, how: 'open' | 
   window.open(hub.fileUrl(sessionId, item), '_blank', 'noopener,noreferrer')
 }
 
+/** A line's folder in File Explorer or Finder. Only where `opensHere()`. */
+export async function openFolder(sessionId: string): Promise<void> {
+  const dir = await hub.folder(sessionId)
+  const err = dir && (await desktop!.openPath(dir))
+  if (err) toast(err, 'error')
+}
+
 export const copyItem = (item: Openable): Promise<void> => (item.url ? copy(item.url, 'link') : copy(item.path!, 'path'))
 
 /** A path clicked in a line's terminal: the hub checks it exists, then it opens like any other. */

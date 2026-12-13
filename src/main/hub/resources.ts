@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
-import type { ResourceEnv, ResourceGpu, ResourceInfo, Room } from '../../shared/protocol'
+import type { ResourceDisk, ResourceEnv, ResourceGpu, ResourceInfo, Room } from '../../shared/protocol'
 import { spawnWinHelper, type WinHelper } from '../winhelper'
-import { lineMemory, parseProcs, parsePs, PROC_LOOP, type Owners, type Proc, type Seen } from './line-memory'
+import { lineMemory, lineOwners, parseProcs, parsePs, PROC_LOOP, type Owners, type Proc, type Seen } from './line-memory'
 import { GiB, parseMeminfo, runningDistro, wslMemNow } from './memory'
+import { HID_TEMPS, hwmonTemp, linuxCpuTemp, MonitorApp, parseHidTemps, sane } from './temps'
 
 /**
  * How busy this computer is: memory (Windows and WSL apart, each against its cap), processor,
@@ -47,8 +48,9 @@ export interface Raw {
   totalGb: number
   availGb: number
   cpu?: number
+  cpuTemp?: number
   gpus: ResourceGpu[]
-  disks: { name: string; usedGb: number; totalGb: number }[]
+  disks: ResourceDisk[]
   /** WSL as seen from inside it. */
   wsl?: { totalGb: number; availGb: number }
   /** What WSL's virtual machine holds of the computer's memory (more than it uses: it gives caches back late). */
@@ -126,7 +128,7 @@ export function buildInfo(raw: Raw, a: Around, at = Date.now(), seen?: Seen): Re
     })
   }
   const lines = a.owners && (raw.procs || raw.wslProcs) ? perLine(raw, a.owners, seen) : undefined
-  return { at, ...(lines ? { lines } : {}), ...(raw.cpu !== undefined ? { cpu: pct(raw.cpu) } : {}), gpus: raw.gpus, disks: raw.disks, envs }
+  return { at, ...(lines ? { lines } : {}), ...(raw.cpu !== undefined ? { cpu: pct(raw.cpu) } : {}), ...(raw.cpuTemp !== undefined ? { cpuTemp: raw.cpuTemp } : {}), gpus: raw.gpus, disks: raw.disks, envs }
 }
 
 // ── Reading what the tools say ──────────────────────────────────────────────
@@ -145,7 +147,7 @@ export const cpuBetween = (a: CpuTimes, b: CpuTimes): number | undefined => (b.a
 
 /** The Windows helper's answer: processor, graphics cards, drives, and what WSL's machine holds. */
 export function parseWinSample(line: string): Pick<Raw, 'cpu' | 'gpus' | 'disks' | 'wslHeldGb' | 'procs'> | null {
-  let j: { procs?: [number, number, number, number][]; cpu?: number; gpus?: { name: string; pct: number; used: number; total: number }[]; disks?: { name: string; total: number; free: number }[]; wsl?: number }
+  let j: { procs?: [number, number, number, number][]; cpu?: number; gpus?: { name: string; pct: number; used: number; total: number; temp?: number }[]; disks?: { name: string; total: number; free: number; temp?: number }[]; wsl?: number }
   try {
     j = JSON.parse(line)
   } catch {
@@ -161,26 +163,28 @@ export function parseWinSample(line: string): Pick<Raw, 'cpu' | 'gpus' | 'disks'
       .map((g) => ({
         name: g.name,
         pct: pct(g.pct),
+        ...sane(g.temp),
         // Built-in graphics use the computer's own memory: their few hundred MB of "own" say nothing.
         ...(g.total >= 3 * GiB ? { usedGb: round1(g.used / GiB), totalGb: round1(g.total / GiB) } : {})
       })),
-    disks: (j.disks ?? []).filter((d) => d.total > 0).map((d) => ({ name: d.name, usedGb: round1((d.total - d.free) / GiB), totalGb: round1(d.total / GiB) })),
+    disks: (j.disks ?? []).filter((d) => d.total > 0).map((d) => ({ name: d.name, usedGb: round1((d.total - d.free) / GiB), totalGb: round1(d.total / GiB), ...sane(d.temp) })),
     ...(typeof j.wsl === 'number' && j.wsl > 0 ? { wslHeldGb: round1(j.wsl / GiB) } : {}),
     ...(j.procs?.length ? { procs: j.procs.map(([pid, ppid, kb, at]) => ({ pid, ppid, kb, at })) } : {})
   }
 }
 
-/** A line of `nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits`. */
+/** A line of `nvidia-smi --query-gpu=index,name,temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits`. */
 export function parseNvidia(line: string): { index: number; gpu: ResourceGpu } | null {
   const c = line.split(',').map((x) => x.trim())
-  if (c.length < 5 || !/^\d+$/.test(c[0]!)) return null
+  if (c.length < 6 || !/^\d+$/.test(c[0]!)) return null
   const n = (s: string | undefined): number | undefined => (s && /^[\d.]+$/.test(s) ? Number(s) : undefined)
-  const [used, total, util] = [n(c[c.length - 2]), n(c[c.length - 1]), n(c[c.length - 3])]
+  const [used, total, util, temp] = [n(c[c.length - 2]), n(c[c.length - 1]), n(c[c.length - 3]), n(c[c.length - 4])]
   return {
     index: Number(c[0]),
     gpu: {
-      name: c.slice(1, -3).join(', '),
+      name: c.slice(1, -4).join(', '),
       ...(util !== undefined ? { pct: pct(util) } : {}),
+      ...sane(temp),
       ...(used !== undefined && total ? { usedGb: round1(used / 1024), totalGb: round1(total / 1024) } : {})
     }
   }
@@ -238,7 +242,53 @@ public static class SbRes {
   [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern uint PdhGetFormattedCounterArrayW(IntPtr c, uint fmt, ref uint size, out uint count, IntPtr buf);
   const uint DOUBLE = 0x200, NOCAP100 = 0x8000, MORE_DATA = 0x800007D2;
 
-  sealed class Gpu { public string Name; public ulong Total; public double Used; public Dictionary<string, double> Engines = new Dictionary<string, double>(); }
+  // The temperatures Task Manager shows: the card's from its driver (any brand), a drive's from itself.
+  [StructLayout(LayoutKind.Sequential)] struct OPEN { public LUID Luid; public uint Handle; }
+  [StructLayout(LayoutKind.Sequential)] struct ASK { public uint Handle; public int Type; public IntPtr Data; public uint Size; }
+  [StructLayout(LayoutKind.Sequential)] struct PERF { public uint Phys; public ulong MemHz, MemMax, MemMaxOc, MemBw, PcieBw; public uint Fan, Power, Temp; public byte Over; }
+  [DllImport("gdi32.dll")] static extern int D3DKMTOpenAdapterFromLuid(ref OPEN o);
+  [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref ASK a);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sec, uint how, uint flags, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, byte[] i, int il, byte[] o, int ol, out int n, IntPtr x);
+
+  static double GpuTemp(uint handle) {
+    if (handle == 0) return 0;
+    int size = Marshal.SizeOf(typeof(PERF));
+    IntPtr b = Marshal.AllocHGlobal(size);
+    try {
+      for (int i = 0; i < size; i++) Marshal.WriteByte(b, i, 0);
+      var a = new ASK { Handle = handle, Type = 62, Data = b, Size = (uint)size };
+      return D3DKMTQueryAdapterInfo(ref a) == 0 ? ((PERF)Marshal.PtrToStructure(b, typeof(PERF))).Temp / 10.0 : 0;
+    } catch { return 0; } finally { Marshal.FreeHGlobal(b); }
+  }
+
+  sealed class Heat { public double Temp; public int At, Fails; }
+  static readonly Dictionary<string, Heat> heat = new Dictionary<string, Heat>();
+  // No rights are asked for (access 0), so it works without an administrator. Every ten seconds is plenty.
+  static double DiskTemp(string drive) {
+    Heat t;
+    if (!heat.TryGetValue(drive, out t)) heat[drive] = t = new Heat { At = Environment.TickCount - 20000 };
+    if (t.Fails >= 3 || unchecked(Environment.TickCount - t.At) < 10000) return t.Temp;
+    t.At = Environment.TickCount; t.Temp = 0;
+    try {
+      using (var h = CreateFileW(@"\\.\" + drive, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+        if (h.IsInvalid) { t.Fails++; return 0; }
+        int n; var o = new byte[560]; var q = new byte[560];
+        // STORAGE_PROPERTY_QUERY: the device's NVMe health page (SMART, log page 2), temperature in kelvin at byte 1.
+        BitConverter.GetBytes(50).CopyTo(q, 0); BitConverter.GetBytes(3).CopyTo(q, 8); BitConverter.GetBytes(2).CopyTo(q, 12); BitConverter.GetBytes(2).CopyTo(q, 16); BitConverter.GetBytes(40).CopyTo(q, 24); BitConverter.GetBytes(512).CopyTo(q, 28);
+        if (DeviceIoControl(h, 0x2D1400, q, q.Length, o, o.Length, out n, IntPtr.Zero) && n > 51) t.Temp = BitConverter.ToUInt16(o, 49) - 273;
+        if (t.Temp <= 0 || t.Temp > 120) {
+          // Others (SATA): StorageDeviceTemperatureProperty, degrees of the first sensor.
+          t.Temp = 0; q = new byte[12]; BitConverter.GetBytes(52).CopyTo(q, 0); o = new byte[512];
+          if (DeviceIoControl(h, 0x2D1400, q, q.Length, o, o.Length, out n, IntPtr.Zero) && n >= 28 && BitConverter.ToUInt16(o, 12) > 0) t.Temp = BitConverter.ToInt16(o, 26);
+        }
+      }
+    } catch { }
+    if (t.Temp > 0) t.Fails = 0; else t.Fails++;
+    return t.Temp;
+  }
+
+  sealed class Gpu { public string Name; public uint Handle; public ulong Total; public double Used; public Dictionary<string, double> Engines = new Dictionary<string, double>(); }
   static IntPtr query, cpu, engines, memory;
   static readonly Dictionary<string, Gpu> gpus = new Dictionary<string, Gpu>();
   static int last;
@@ -251,8 +301,11 @@ public static class SbRes {
       for (uint i = 0; f.EnumAdapters1(i, out a) == 0; i++) {
         DESC1 d;
         // Flag 2: drawn by the processor (Microsoft Basic Render Driver).
-        if (a.GetDesc1(out d) == 0 && (d.Flags & 2) == 0)
-          gpus[string.Format("luid_0x{0:X8}_0x{1:X8}", d.Luid.High, d.Luid.Low)] = new Gpu { Name = d.Description, Total = d.DedicatedVideoMemory.ToUInt64() };
+        if (a.GetDesc1(out d) == 0 && (d.Flags & 2) == 0) {
+          var o = new OPEN { Luid = d.Luid };
+          try { if (D3DKMTOpenAdapterFromLuid(ref o) != 0) o.Handle = 0; } catch { o.Handle = 0; }
+          gpus[string.Format("luid_0x{0:X8}_0x{1:X8}", d.Luid.High, d.Luid.Low)] = new Gpu { Name = d.Description, Handle = o.Handle, Total = d.DedicatedVideoMemory.ToUInt64() };
+        }
         Marshal.ReleaseComObject(a);
       }
       Marshal.ReleaseComObject(f);
@@ -359,7 +412,7 @@ public static class SbRes {
     foreach (var g in gpus.Values) {
       // Like Task Manager: the busiest engine is how busy the card is.
       double top = 0; foreach (double x in g.Engines.Values) top = Math.Max(top, x);
-      o.Append(sep).Append("{\"name\":").Append(Str(g.Name)).Append(",\"pct\":").Append(N(Math.Min(100, top))).Append(",\"used\":").Append(N((long)g.Used)).Append(",\"total\":").Append(N((long)g.Total)).Append('}');
+      o.Append(sep).Append("{\"name\":").Append(Str(g.Name)).Append(",\"pct\":").Append(N(Math.Min(100, top))).Append(",\"used\":").Append(N((long)g.Used)).Append(",\"total\":").Append(N((long)g.Total)).Append(",\"temp\":").Append(N(GpuTemp(g.Handle))).Append('}');
       sep = ",";
     }
     o.Append("],\"disks\":[");
@@ -371,7 +424,7 @@ public static class SbRes {
       try {
         // Fixed only: asking a network drive that's away would hang.
         if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
-        o.Append(sep + "{\"name\":" + Str(d.Name.TrimEnd('\\')) + ",\"total\":" + N(d.TotalSize) + ",\"free\":" + N(d.TotalFreeSpace) + "}");
+        o.Append(sep + "{\"name\":" + Str(d.Name.TrimEnd('\\')) + ",\"total\":" + N(d.TotalSize) + ",\"free\":" + N(d.TotalFreeSpace) + ",\"temp\":" + N(DiskTemp(d.Name.TrimEnd('\\'))) + "}");
         sep = ",";
       } catch { }
     }
@@ -521,6 +574,7 @@ const some = <T>(list: (T | null)[]): T[] => list.filter((x): x is T => x !== nu
 class WindowsSource implements Source {
   private cpu = new Cpu()
   private helper = new Asker(() => spawnWinHelper(RESOURCES_HELPER))
+  private monitor = new MonitorApp()
   private wsl = new Asker(async () => {
     const distro = await runningDistro()
     return distro ? spawn('wsl.exe', ['-d', distro, '-e', 'sh', '-c', PROC_LOOP], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }) : null
@@ -530,7 +584,7 @@ class WindowsSource implements Source {
     // The shell in WSL would keep it from ever shutting down, so it's only there while lines are.
     // Without them, what its machine holds is enough to show; someone who asks gets a single look.
     if (!wslLines) this.wsl.stop(true)
-    const [line, cpu, inside] = await Promise.all([this.helper.ask(), this.cpu.read(), wslLines ? this.wsl.ask(8000, 'p') : asked ? wslMemNow() : undefined])
+    const [line, cpu, cpuTemp, inside] = await Promise.all([this.helper.ask(), this.cpu.read(), this.monitor.cpuTemp(), wslLines ? this.wsl.ask(8000, 'p') : asked ? wslMemNow() : undefined])
     const wsl = typeof inside === 'string' ? parseWslLine(inside) : (inside ?? undefined)
     const wslProcs = typeof inside === 'string' ? parseProcs(inside) : undefined
     const h = line ? parseWinSample(line) : null
@@ -538,6 +592,7 @@ class WindowsSource implements Source {
       totalGb: os.totalmem() / GiB,
       availGb: os.freemem() / GiB,
       cpu: h?.cpu ?? cpu,
+      ...(cpuTemp !== undefined ? { cpuTemp } : {}),
       gpus: h?.gpus ?? [],
       disks: h?.disks?.length ? h.disks : some([await disk(`${process.env.SystemDrive ?? 'C:'}\\`, process.env.SystemDrive ?? 'C:')]),
       ...(wsl ? { wsl } : {}),
@@ -572,7 +627,7 @@ class LinuxSource implements Source {
     this.smiAfter = Date.now() + 60_000
     const bin = ['/usr/lib/wsl/lib/nvidia-smi', '/usr/bin/nvidia-smi'].find((f) => fs.existsSync(f))
     if (!bin) return
-    const p = spawn(bin, ['--query-gpu=index,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits', '-l', '3'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const p = spawn(bin, ['--query-gpu=index,name,temperature.gpu,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits', '-l', '3'], { stdio: ['ignore', 'pipe', 'ignore'] })
     this.smi = p
     let buf = ''
     p.stdout!.setEncoding('utf8')
@@ -614,7 +669,7 @@ class LinuxSource implements Source {
       const total = read(`${d}/mem_info_vram_total`)
       const used = read(`${d}/mem_info_vram_used`)
       if (busy === undefined) return []
-      return [{ name: 'AMD graphics', pct: pct(busy), ...(total && used !== undefined && total >= 3 * GiB ? { usedGb: round1(used / GiB), totalGb: round1(total / GiB) } : {}) }]
+      return [{ name: 'AMD graphics', pct: pct(busy), ...sane(hwmonTemp(`${d}/hwmon`)), ...(total && used !== undefined && total >= 3 * GiB ? { usedGb: round1(used / GiB), totalGb: round1(total / GiB) } : {}) }]
     })
   }
 
@@ -625,6 +680,7 @@ class LinuxSource implements Source {
     // Its first line takes a moment.
     for (let i = 0; first && this.smi && !this.cards.size && i < 10; i++) await sleep(100)
     const m = parseMeminfo(fs.readFileSync('/proc/meminfo', 'utf8'))
+    const cpuTemp = linuxCpuTemp()
     const seen = new Set<number>()
     const places = [['/', '/'], [os.homedir(), os.homedir()], ...(inWsl() ? [['/mnt/c', 'C:']] : [])].filter(([d]) => {
       try {
@@ -638,6 +694,7 @@ class LinuxSource implements Source {
       totalGb: m?.totalGb ?? os.totalmem() / GiB,
       availGb: m?.availGb ?? os.freemem() / GiB,
       cpu,
+      ...(cpuTemp !== undefined ? { cpuTemp } : {}),
       gpus: [...[...this.cards.entries()].sort((a, b) => a[0] - b[0]).map(([, g]) => g), ...this.amd()],
       disks: some(await Promise.all(places.map(([d, n]) => disk(d!, n!)))),
       ...(programs ? { procs: programs } : {})
@@ -655,24 +712,27 @@ class LinuxSource implements Source {
   }
 }
 
-/** macOS has no tool that keeps answering: three small ones per sample, at most every ten seconds. */
+/** macOS has no tool that keeps answering: four small ones per sample, at most every ten seconds. */
 class MacSource implements Source {
   private cpu = new Cpu()
-  private slow?: { at: number; usedGb: number | null; gpus: ResourceGpu[]; procs: Proc[] }
+  private slow?: { at: number; usedGb: number | null; gpus: ResourceGpu[]; procs: Proc[]; heat: ReturnType<typeof parseHidTemps> }
 
   async sample(): Promise<Raw> {
     const totalGb = os.totalmem() / GiB
     if (!this.slow || Date.now() - this.slow.at > 10_000) {
-      const [vm, io, ps] = await Promise.all([capture('/usr/bin/vm_stat', []), capture('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']), capture('/bin/ps', ['-axo', 'pid=,ppid=,rss='])])
-      this.slow = { at: Date.now(), usedGb: parseVmStat(vm), gpus: parseIoreg(io), procs: parsePs(ps) }
+      const [vm, io, ps, hid] = await Promise.all([capture('/usr/bin/vm_stat', []), capture('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']), capture('/bin/ps', ['-axo', 'pid=,ppid=,rss=']), process.arch === 'arm64' ? capture('/usr/bin/osascript', ['-l', 'JavaScript', '-e', HID_TEMPS]) : ''])
+      this.slow = { at: Date.now(), usedGb: parseVmStat(vm), gpus: parseIoreg(io), procs: parsePs(ps), heat: parseHidTemps(hid) }
     }
-    const { usedGb, gpus, procs } = this.slow
+    const { usedGb, gpus, procs, heat } = this.slow
+    const drive = await disk('/', 'Macintosh HD')
     return {
       totalGb,
       availGb: usedGb === null ? os.freemem() / GiB : Math.max(0, totalGb - usedGb),
       cpu: await this.cpu.read(),
-      gpus,
-      disks: some([await disk('/', 'Macintosh HD')]),
+      ...(heat.chip !== undefined ? { cpuTemp: heat.chip } : {}),
+      // Processor and graphics are one chip; only the first Apple chips gave the graphics part its own sensor.
+      gpus: gpus.map((g, i) => (i ? g : { ...g, ...sane(heat.gpu ?? heat.chip) })),
+      disks: some([drive && { ...drive, ...sane(heat.disk) }]),
       ...(procs.length ? { procs } : {})
     }
   }
@@ -735,6 +795,17 @@ export class ResourceMonitor<W extends object = object> {
     await this.now?.catch(() => {})
     try {
       return await this.take(true)
+    } finally {
+      this.settle()
+    }
+  }
+
+  /** Every program of a line on the computer's own side (not in WSL). */
+  async programs(): Promise<number[]> {
+    try {
+      const a = await this.around()
+      const { procs } = await this.source.sample({ wslLines: a.lines.wsl, asked: false })
+      return procs && a.owners ? [...lineOwners(procs, a.owners, this.seen)].flatMap(([pid, who]) => (who ? [pid] : [])) : []
     } finally {
       this.settle()
     }

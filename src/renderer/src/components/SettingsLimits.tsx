@@ -161,13 +161,19 @@ function leftover(m: MemoryInfo): string {
 /** The small meters at the foot of the sidebar, on this device. Phones have no sidebar. */
 function ReadingsSection() {
   const on = useStore((s) => s.ui.resourceHud)
+  const temps = useStore((s) => s.ui.resourceTemps)
   if (!useHasResources()) return null
   return (
     <div className="max-[720px]:hidden">
       <Section title="Computer readings" hint="How busy the computer is while your lines work.">
-        <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk, with details on click. Applies to this device only.">
-          <Switch label="Show computer readings in the sidebar" on={on} onChange={(v) => setUi({ resourceHud: v })} />
-        </Row>
+        <div className="flex flex-col gap-5">
+          <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk, with details on click. Applies to this device only.">
+            <Switch label="Show computer readings in the sidebar" on={on} onChange={(v) => setUi({ resourceHud: v })} />
+          </Row>
+          <Row label="Show temperatures" hint="Next to the percentages. On Windows the processor’s needs Libre Hardware Monitor running, with its web server turned on.">
+            <Switch label="Show temperatures" on={temps} disabled={!on} onChange={(v) => setUi({ resourceTemps: v })} />
+          </Row>
+        </div>
       </Section>
     </div>
   )

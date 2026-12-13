@@ -41,6 +41,7 @@ sb wait codex --in space-game --timeout 600
 
 ```sh
 sb peers                      # inside a line: the other lines on this project, their changed files and screens
+sb children [line]            # the lines a line opened (default: yours), closed ones too, with when and their chat ids; --all for every line's
 sb duplicate claude --fork    # a second line with a copy of a line's conversation
 sb chats --in webshop          # past conversations of every agent for a project, with ids
 sb chats open <id> --here     # switch this line to one (same agent and folder), or open it beside
@@ -75,4 +76,4 @@ A folder that is itself a project (has `.git`, `package.json`, `Cargo.toml`…) 
 
 ## MCP
 
-`sb mcp` serves the same commands as MCP tools (`switchboard_lines`, `switchboard_resources`, `switchboard_open`, `switchboard_send`, `switchboard_read`, `switchboard_wait`, `switchboard_input`, `switchboard_press`, `switchboard_projects`, `switchboard_add_project`…). Switchboard lines already have it. Elsewhere the user can add it, e.g. `claude mcp add switchboard -- sb mcp`.
+`sb mcp` serves the same commands as MCP tools (`switchboard_lines`, `switchboard_children`, `switchboard_resources`, `switchboard_open`, `switchboard_send`, `switchboard_read`, `switchboard_wait`, `switchboard_input`, `switchboard_press`, `switchboard_projects`, `switchboard_add_project`…). Switchboard lines already have it. Elsewhere the user can add it, e.g. `claude mcp add switchboard -- sb mcp`.

@@ -7,7 +7,7 @@ import type { Openable } from '@shared/openables'
 import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
-export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
+export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
 export type PaletteMode = 'all' | 'projects' | 'mention' | 'continue' | 'research'
 export type VoiceKey = 'AltRight' | 'ControlRight' | 'off'
 
@@ -117,6 +117,8 @@ export interface UiPrefs {
   chromeButton: boolean
   /** Memory, processor, graphics and disk meters at the foot of the sidebar. */
   resourceHud: boolean
+  /** Temperatures beside those meters, where the computer gives them. */
+  resourceTemps: boolean
   /** What each sidebar group's lines take in memory, beside its name. */
   groupMemory: boolean
   /** Branch chip and changed-file count in each line's header. */
@@ -147,6 +149,7 @@ export const UI_DEFAULTS: UiPrefs = {
   sideToggle: true,
   chromeButton: true,
   resourceHud: true,
+  resourceTemps: true,
   groupMemory: true,
   gitChip: true,
   steps: true,

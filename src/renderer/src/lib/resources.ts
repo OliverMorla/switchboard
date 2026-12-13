@@ -61,6 +61,10 @@ export function usedOf(used: number, total: number): string {
 /** At or past this, a reading is called high (with a sign and words, not just a colour). */
 export const HIGH = 90
 
+/** From here on, parts slow themselves down to stay safe (or are close to it). */
+const HOT = { cpu: 95, gpu: 88, disk: 75 }
+export const isHot = (part: keyof typeof HOT, temp?: number): boolean => (temp ?? 0) >= HOT[part]
+
 export interface Reading {
   id: 'ram' | 'cpu' | 'gpu' | 'disk'
   label: string
@@ -68,6 +72,9 @@ export interface Reading {
   long: string
   pct?: number
   high: boolean
+  /** °C, where it's known, and whether that's more than it should be. */
+  temp?: number
+  hot?: boolean
   /** Something else to look at, in words, while the number itself is fine (the cap on lines is full). */
   warn?: string
 }
@@ -77,13 +84,13 @@ export function readings(i: ResourceInfo | null): Reading[] {
   const ram = i?.envs[0]
   const gpu = i?.gpus.find((g) => g.pct !== undefined)
   const disk = i?.disks[0]
-  const row = (id: Reading['id'], label: string, long: string, pct: number | undefined, warn?: string): Reading => ({ id, label, long, pct, high: (pct ?? 0) >= HIGH, ...(warn ? { warn } : {}) })
+  const row = (id: Reading['id'], label: string, long: string, pct: number | undefined, o: { warn?: string; temp?: number } = {}): Reading => ({ id, label, long, pct, high: (pct ?? 0) >= HIGH, ...(o.temp !== undefined ? { temp: o.temp, hot: id !== 'ram' && isHot(id, o.temp) } : {}), ...(o.warn ? { warn: o.warn } : {}) })
   const full = i?.envs.filter((e) => e.room === 'full').map((e) => e.name) ?? []
   return [
-    row('ram', 'RAM', 'Memory', ram && share(ram.usedGb, ram.totalGb), full.length ? `nearly no room for more lines: ${full.join(' and ')}` : undefined),
-    row('cpu', 'CPU', 'Processor', i?.cpu),
-    ...(i && !gpu ? [] : [row('gpu', 'GPU', 'Graphics', gpu?.pct)]),
-    ...(i && !disk ? [] : [row('disk', 'Disk', disk ? `Disk ${disk.name}` : 'Disk', disk && share(disk.usedGb, disk.totalGb))])
+    row('ram', 'RAM', 'Memory', ram && share(ram.usedGb, ram.totalGb), { warn: full.length ? `nearly no room for more lines: ${full.join(' and ')}` : undefined }),
+    row('cpu', 'CPU', 'Processor', i?.cpu, { temp: i?.cpuTemp }),
+    ...(i && !gpu ? [] : [row('gpu', 'GPU', 'Graphics', gpu?.pct, { temp: gpu?.temp })]),
+    ...(i && !disk ? [] : [row('disk', 'Disk', disk ? `Disk ${disk.name}` : 'Disk', disk && share(disk.usedGb, disk.totalGb), { temp: disk?.temp })])
   ]
 }
 

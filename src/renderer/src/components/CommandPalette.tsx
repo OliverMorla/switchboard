@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Command } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, GitBranch, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -8,6 +8,7 @@ import type { Project, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, targetLabel, targets, useProjectList } from '@/lib/lines'
+import { pickMode, useHasModes } from '@/lib/modes'
 import { kindMeta, parseMention } from '@shared/kinds'
 import { deviceInfo } from '@/lib/device'
 import { hasPanel, openLink, togglePanelFocus } from '@/lib/browser'
@@ -58,6 +59,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const me = useStore((s) => s.me)
   const many = useStore((s) => s.people.length > 1)
   const host = useStore((s) => s.hub)
+  const modes = useHasModes()
   const repo = useRepo(focusedId ?? '', !!focusedId)
 
   // Refresh the project list when it's more than a minute old.
@@ -325,6 +327,21 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <Command.Item value="powershell terminal administrator admin elevated run as" onSelect={run(() => void hub.adminShell(focused?.id))}>
                   <ShieldCheck size={15} />
                   <span className="flex-1">Open PowerShell as administrator</span>
+                </Command.Item>
+              )}
+              {modes &&
+                (['game', 'work'] as const).map((m) => (
+                  <Command.Item key={m} value={`${m === 'game' ? 'gaming game fps boost' : 'work agent awake'} mode performance turn ${host?.mode === m ? 'off' : 'on'}`} onSelect={run(() => pickMode(host?.mode === m ? 'normal' : m))}>
+                    {m === 'game' ? <Gamepad2 size={15} /> : <Hammer size={15} />}
+                    <span className="flex-1">
+                      Turn {host?.mode === m ? 'off' : 'on'} {m === 'game' ? 'gaming' : 'work'} mode
+                    </span>
+                  </Command.Item>
+                ))}
+              {(host?.api ?? 1) >= 5 && (
+                <Command.Item value="system specs computer hardware performance" onSelect={run(() => useStore.setState({ settings: 'performance' }))}>
+                  <Gauge size={15} />
+                  <span className="flex-1">System specs</span>
                 </Command.Item>
               )}
               <Command.Item value="chats resume past claude codex conversation open history" onSelect={run(() => useStore.setState({ history: '', historyTab: 'chats' }))}>

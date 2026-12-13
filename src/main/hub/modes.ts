@@ -1,0 +1,749 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { PerfApp, PerfItem, PerfMode, PerfState } from '../../shared/protocol'
+import { spawnWinHelper, type WinHelper } from '../winhelper'
+import { encoded, psQuote } from './editors'
+import { childEnv } from './env'
+import { runningDistro } from './memory'
+
+/**
+ * Work and gaming mode: a set of changes to this computer that stays until you pick another mode,
+ * restarts included.
+ *
+ * Every change is one Windows and macOS offer in their own settings, and each can be turned off.
+ * What was there before is written to disk before it's changed, and put back when you leave the mode,
+ * unless you've changed it yourself since. Security, updates, sound and networking are never touched.
+ */
+
+export interface Sys {
+  platform: NodeJS.Platform
+  run(cmd: string, args: string[], ms?: number): Promise<{ ok: boolean; out: string; late?: boolean }>
+  /** Run a script as administrator, after the system's own prompt. `late`: nobody answered it in three minutes. */
+  elevate(script: string): Promise<'yes' | 'no' | 'late'>
+  /** Start a program on its own. */
+  launch(file: string): Promise<boolean>
+  wait(ms: number): Promise<void>
+}
+
+/** What modes do with lines; the hub does it. */
+export interface Lines {
+  /** Pause every line that can be picked up again and isn't busy. Says which, and which were busy. */
+  pauseIdle(): { paused: string[]; busy: string[] }
+  /** Pause these as they become idle: the ones paused, and the ones still busy. */
+  pauseDone(ids: string[]): { paused: string[]; busy: string[] }
+  resume(ids: string[]): void
+  /** Programs of lines on this computer's own side get the processor after everything else, or normally again. */
+  calm(on: boolean): Promise<void>
+  /** Lines running in WSL. */
+  inWsl(): number
+  /** Lines running at all. */
+  live(): number
+}
+
+type On = 'work' | 'game'
+interface Plan {
+  /** What to put back later. Left out: there's nothing to do, and `note` says why. */
+  saved?: unknown
+  note?: string
+}
+interface Step {
+  id: string
+  label: string
+  hint: string
+  platforms: NodeJS.Platform[]
+  /** The modes it belongs to, and whether it's on until you choose. */
+  modes: Partial<Record<On, boolean>>
+  /** Look first: what's there now, and is there anything to change? */
+  plan(): Promise<Plan>
+  /** Done once when a mode starts, with nothing to keep in effect. Returns what came of it. */
+  once?: () => Promise<string | undefined>
+  apply?: (saved: never) => Promise<void>
+  undo?: (saved: never) => Promise<void>
+  /** Needs an administrator: scripts run together behind one prompt, then `check` looks whether they worked. */
+  admin?: { on: (saved: never) => string; off: (saved: never) => string; check: (saved: never, on: boolean) => Promise<boolean> }
+}
+
+// ── Reading what the tools say ──────────────────────────────────────────────
+
+/** Power plans from `powercfg /list`. Their names are translated, so they're told apart by id first. */
+export function parsePlans(out: string): { id: string; name: string; active: boolean }[] {
+  return [...out.matchAll(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\s+\(([^\r\n]*)\)[ \t]*(\*)?/gi)].map((m) => ({ id: m[1]!.toLowerCase(), name: m[2]!, active: !!m[3] }))
+}
+const BALANCED = '381b4222-f694-41f0-9685-ff5bb260df2e'
+const HIGH = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+
+/**
+ * The plan games run best on. Ryzen chips with two halves and 3D cache on only one (7900X3D to
+ * 9950X3D) are the exception: Windows keeps a game on the right half only under Balanced.
+ */
+export function bestPlan(plans: ReturnType<typeof parsePlans>, cpu: string): { id?: string; note?: string } {
+  const now = plans.find((p) => p.active)
+  if (/\b(79[05]0|99[05]0)X3D/i.test(cpu)) {
+    if (now?.id === BALANCED) return { note: 'Already on Balanced, which this processor needs: it keeps games on the half with the 3D cache.' }
+    return plans.some((p) => p.id === BALANCED) ? { id: BALANCED } : { note: 'This processor wants the Balanced plan, and it isn’t on this PC.' }
+  }
+  const fast = (p: { id: string; name: string }): boolean => p.id === HIGH || /ultimate|high perf/i.test(p.name)
+  if (now && fast(now)) return { note: `Already on ${now.name}.` }
+  const pick = plans.find((p) => p.id === HIGH) ?? plans.find(fast)
+  return pick ? { id: pick.id } : { note: 'This PC offers only its own plan, so it stays.' }
+}
+
+/** A DWORD in `reg query`'s answer; null when it isn't there. */
+export function parseDword(out: string, name: string): number | null {
+  const m = new RegExp(`^\\s+${name}\\s+REG_DWORD\\s+0x([0-9a-f]+)`, 'im').exec(out)
+  return m ? parseInt(m[1]!, 16) : null
+}
+
+/** Services that are safe without: Windows works the same, only these do less. */
+const SERVICES = [
+  // Search indexing, preloading programs into memory, diagnostics, offline maps.
+  'WSearch',
+  'SysMain',
+  'DiagTrack',
+  'MapsBroker'
+] as const
+interface Service {
+  name: string
+  start: number
+  delayed: boolean
+  running: boolean
+}
+/** Only these services and Windows' own start types ever reach the administrator's script, whatever the saved file says. */
+export function servicesScript(list: Service[], on: boolean): string {
+  return list
+    .filter((s) => (SERVICES as readonly string[]).includes(s.name))
+    .map((s) =>
+      on
+        ? `sc.exe config ${s.name} start= disabled | Out-Null; Stop-Service -Name ${s.name} -Force -NoWait`
+        : `sc.exe config ${s.name} start= ${s.start === 3 ? 'demand' : s.delayed ? 'delayed-auto' : 'auto'} | Out-Null${s.running ? `; Start-Service -Name ${s.name}` : ''}`
+    )
+    .join('\n')
+}
+
+// ── Programs to close ───────────────────────────────────────────────────────
+
+interface App {
+  id: string
+  name: string
+  path: string
+  mb: number
+  pids: number[]
+}
+
+/** Programs with no window that people still know they run. */
+const TRAY = /^(onedrive|dropbox|googledrivefs|ms-teams|teams|slack|docker desktop|creative cloud|icloud(drive|home|services)?|steamwebhelper)$/i
+
+const WIN_APPS = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$me = (Get-Process -Id $PID).SessionId
+ConvertTo-Json -Compress -InputObject @(Get-Process | Where-Object { $_.SessionId -eq $me -and $_.Path } | Group-Object Path | ForEach-Object {
+  $f = $_.Group[0]
+  [ordered]@{ path = $f.Path; exe = $f.ProcessName; name = [string]$f.Description; window = [bool]($_.Group | Where-Object { $_.MainWindowHandle -ne 0 }); mb = [int](($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB); pids = @($_.Group.Id) }
+})
+`
+/** Windows itself and Switchboard (with the agents in it) are never offered. */
+export function windowsApps(json: string, self: string): App[] {
+  let all: { path?: string; exe?: string; name?: string; window?: boolean; mb?: number; pids?: number[] }[]
+  try {
+    all = JSON.parse(json.slice(Math.max(0, json.indexOf('['))))
+  } catch {
+    return []
+  }
+  const skip = (p: string): boolean => /^[a-z]:\\windows\\/i.test(p) || /\\switchboard[^\\]*\.exe$/i.test(p) || p.toLowerCase() === self.toLowerCase()
+  const by = new Map<string, App>()
+  for (const a of all) {
+    if (!a.path || !a.exe || skip(a.path) || !(a.window || TRAY.test(a.exe))) continue
+    const id = `${a.exe.toLowerCase()}.exe`
+    const was = by.get(id)
+    if (was) {
+      was.mb += a.mb ?? 0
+      was.pids.push(...(a.pids ?? []))
+    } else by.set(id, { id, name: a.name?.trim() || a.exe, path: a.path, mb: a.mb ?? 0, pids: [...(a.pids ?? [])] })
+  }
+  return [...by.values()].sort((a, b) => b.mb - a.mb)
+}
+
+/** `NSWorkspace` and `terminate` are what the Dock uses: no permission to control other apps is needed, and an app can still ask to save. */
+const MAC_APPS = `ObjC.import('AppKit')
+function run() {
+  const l = $.NSWorkspace.sharedWorkspace.runningApplications
+  const o = []
+  for (let i = 0; i < l.count; i++) {
+    const a = l.objectAtIndex(i)
+    if (Number(a.activationPolicy) === 0 && !a.bundleURL.isNil()) o.push({ id: ObjC.unwrap(a.bundleIdentifier) || '', name: ObjC.unwrap(a.localizedName), path: ObjC.unwrap(a.bundleURL.path), pid: Number(a.processIdentifier) })
+  }
+  return JSON.stringify(o)
+}`
+const macQuit = (pids: number[]): string => `ObjC.import('AppKit')
+function run() { for (const p of ${JSON.stringify(pids.map(Number))}) { const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(p); if (!a.isNil()) a.terminate } }`
+
+/** `ps`: "<kB> <program's full path>" for every process, added up per app (its helpers live inside it). */
+export function macApps(json: string, ps: string): App[] {
+  let all: { id?: string; name?: string; path?: string; pid?: number }[]
+  try {
+    all = JSON.parse(json)
+  } catch {
+    return []
+  }
+  const procs = ps.split('\n').flatMap((l) => {
+    const m = /^\s*(\d+)\s+(\/.*)$/.exec(l)
+    return m ? [{ kb: Number(m[1]), path: m[2]! }] : []
+  })
+  return all
+    .flatMap((a) => {
+      if (!a.id || !a.path || !a.pid || a.id === 'com.apple.finder' || /switchboard|electron/i.test(`${a.id} ${a.name}`)) return []
+      const kb = procs.filter((p) => p.path.startsWith(`${a.path}/`)).reduce((n, p) => n + p.kb, 0)
+      return [{ id: a.id, name: a.name || a.id, path: a.path, mb: Math.round(kb / 1024), pids: [a.pid] }]
+    })
+    .sort((a, b) => b.mb - a.mb)
+}
+
+// ── Keeping the computer awake ──────────────────────────────────────────────
+
+const AWAKE_CS = `
+using System;
+using System.Runtime.InteropServices;
+public static class SbAwake {
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+  // Until this program ends (its input closes with the hub): no sleep. The screen may still turn off.
+  public static void Run() { SetThreadExecutionState(0x80000001); while (Console.In.ReadLine() != null) { } }
+}
+`
+export const AWAKE_HELPER: WinHelper = {
+  file: 'Switchboard Awake',
+  title: 'Switchboard keeping this PC awake',
+  source: `${AWAKE_CS}public static class Program { public static void Main() { SbAwake.Run(); } }\n`,
+  ps: `Add-Type -TypeDefinition @'\n${AWAKE_CS}\n'@\n[SbAwake]::Run()\n`
+}
+
+export class Awake {
+  private proc?: ChildProcess
+  private notBefore = 0
+  constructor(private start: () => ChildProcess | null = () => (process.platform === 'win32' ? spawnWinHelper(AWAKE_HELPER) : process.platform === 'darwin' ? spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }) : null)) {}
+
+  want(on: boolean): void {
+    if (!on) {
+      const p = this.proc
+      this.proc = undefined
+      p?.stdin?.end()
+      p?.kill()
+      return
+    }
+    if (this.proc || Date.now() < this.notBefore) return
+    this.notBefore = Date.now() + 30_000
+    const p = this.start()
+    if (!p) return
+    this.proc = p
+    p.stdin?.on('error', () => {})
+    const gone = (): void => void (this.proc === p && (this.proc = undefined))
+    p.on('error', gone)
+    p.on('exit', gone)
+  }
+}
+
+// ── The real computer ───────────────────────────────────────────────────────
+
+export const realSys = (): Sys => {
+  const answer = (r: { ok: boolean; late?: boolean }): 'yes' | 'no' | 'late' => (r.ok ? 'yes' : r.late ? 'late' : 'no')
+  const run: Sys['run'] = (cmd, args, ms = 15_000) =>
+    new Promise((resolve) => execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, out, err) => resolve({ ok: !e, ...(e?.killed ? { late: true } : {}), out: e ? `${out ?? ''}${err ?? ''}` : String(out ?? '') })))
+  return {
+    platform: process.platform,
+    run,
+    wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    elevate: async (what) => {
+      if (process.platform === 'win32') {
+        const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(`$ErrorActionPreference='SilentlyContinue'\n${what}`)]
+        const ask = `$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${args.map(psQuote).join(',')}`
+        return answer(await run('powershell.exe', script(ask), 180_000))
+      }
+      if (process.platform === 'darwin') return answer(await run('/usr/bin/osascript', ['-e', `do shell script ${JSON.stringify(what)} with prompt "Switchboard wants to change settings for this mode." with administrator privileges`], 180_000))
+      return 'no'
+    },
+    launch: (file) =>
+      new Promise((resolve) => {
+        const p = process.platform === 'darwin' ? spawn('/usr/bin/open', ['-g', file], { stdio: 'ignore' }) : spawn(file, [], { detached: true, stdio: 'ignore', env: childEnv() })
+        p.on('error', () => resolve(false))
+        p.on('spawn', () => resolve(true))
+        p.unref()
+      })
+  }
+}
+
+const script = (s: string): string[] => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(s)]
+
+async function appsOpen(sys: Sys): Promise<App[]> {
+  if (sys.platform === 'win32') return windowsApps((await sys.run('powershell.exe', script(WIN_APPS), 20_000)).out, process.execPath)
+  if (sys.platform !== 'darwin') return []
+  const [apps, ps] = await Promise.all([sys.run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_APPS]), sys.run('/bin/ps', ['-axo', 'rss=,comm='])])
+  return macApps(apps.out, ps.out)
+}
+
+/** Ask these to close, as clicking their X would. Never by force: one that asks about unsaved work stays open. */
+async function closeApps(sys: Sys, apps: App[]): Promise<{ closed: App[]; open: App[] }> {
+  if (!apps.length) return { closed: [], open: [] }
+  if (sys.platform === 'darwin') await sys.run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macQuit(apps.flatMap((a) => a.pids))])
+  else
+    await Promise.all(
+      // OneDrive has no window to close, and its own way to stop.
+      apps.map((a) => (a.id === 'onedrive.exe' ? sys.run(a.path, ['/shutdown']) : sys.run('taskkill.exe', ['/IM', a.id])))
+    )
+  let open = apps
+  for (let i = 0; i < 4 && open.length; i++) {
+    await sys.wait(1500)
+    const now = new Set((await appsOpen(sys)).map((a) => a.id))
+    open = apps.filter((a) => now.has(a.id))
+  }
+  return { closed: apps.filter((a) => !open.includes(a)), open }
+}
+
+// ── What each mode does ─────────────────────────────────────────────────────
+
+const GAMEBAR = 'HKCU\\Software\\Microsoft\\GameBar'
+const GAMEDVR = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR'
+
+/** A step that sets a registry value of yours, and puts back what was there. */
+function setting(sys: Sys, key: string, name: string, value: number, already: string, missing = NaN): Pick<Step, 'plan' | 'apply' | 'undo'> {
+  const read = async (): Promise<number | null> => parseDword((await sys.run('reg.exe', ['query', key, '/v', name])).out, name)
+  const write = async (v: number): Promise<void> => {
+    if (!(await sys.run('reg.exe', ['add', key, '/v', name, '/t', 'REG_DWORD', '/d', String(v), '/f'])).ok) throw new Error('Windows didn’t accept the change.')
+  }
+  return {
+    plan: async () => {
+      const was = await read()
+      return (was ?? missing) === value ? { note: already } : { saved: { was } }
+    },
+    apply: () => write(value),
+    undo: async (saved: { was: number | null }) => {
+      // Changed since by you or Windows: that's the newer wish.
+      if ((await read()) !== value) return
+      if (typeof saved?.was === 'number') await write(saved.was)
+      else await sys.run('reg.exe', ['delete', key, '/v', name, '/f'])
+    }
+  }
+}
+
+function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
+  const win = sys.platform === 'win32'
+  const services = async (): Promise<Service[]> =>
+    (
+      await Promise.all(
+        SERVICES.map(async (name): Promise<Service | null> => {
+          const key = (await sys.run('reg.exe', ['query', `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${name}`])).out
+          const start = parseDword(key, 'Start')
+          if (start === null) return null
+          return { name, start, delayed: parseDword(key, 'DelayedAutostart') === 1, running: /\bSTATE\s*:\s*4\b/.test((await sys.run('sc.exe', ['query', name])).out) }
+        })
+      )
+    ).filter((s): s is Service => !!s)
+  const plans = async (): Promise<ReturnType<typeof parsePlans>> => parsePlans((await sys.run('powercfg.exe', ['/list'])).out)
+  const usePlan = async (id: string): Promise<void> => {
+    if (!(await sys.run('powercfg.exe', ['/setactive', id])).ok) throw new Error('Windows didn’t switch the power plan.')
+  }
+  const pmset = async (): Promise<Record<string, number>> => Object.fromEntries([...(await sys.run('/usr/bin/pmset', ['-g'])).out.matchAll(/^\s*(lowpowermode|powermode)\s+(\d)/gm)].map((m) => [m[1]!, Number(m[2])]))
+  const policy = async (): Promise<string | null> => {
+    const r = await sys.run('/usr/bin/xcrun', ['-f', 'gamepolicyctl'])
+    return r.ok && r.out.trim().startsWith('/') ? r.out.trim() : null
+  }
+
+  const all: Step[] = [
+    {
+      id: 'lines',
+      label: 'Pause agent lines',
+      hint: 'Idle ones pause now and busy ones when they finish, with anything they started. They carry on where they were when you leave gaming mode.',
+      platforms: ['win32', 'darwin', 'linux'],
+      modes: { game: true },
+      plan: async () => ({ saved: [] }),
+      undo: async (ids: string[]) => lines.resume(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [])
+    },
+    {
+      id: 'agents',
+      label: 'Let games go first',
+      hint: win ? 'Lines still working on Windows get the processor only when the game leaves some. Lines in WSL aren’t affected.' : 'Lines still working move to the Mac’s smaller cores.',
+      platforms: ['win32', 'darwin'],
+      modes: { game: true },
+      plan: async () => ({ saved: {} }),
+      apply: () => lines.calm(true),
+      undo: () => lines.calm(false)
+    },
+    {
+      id: 'power',
+      label: 'Fastest power plan',
+      hint: 'So the processor doesn’t slow down between frames or builds. Uses more electricity.',
+      platforms: ['win32'],
+      modes: { game: true, work: false },
+      plan: async () => {
+        const list = await plans()
+        const best = bestPlan(list, cpu)
+        const was = list.find((p) => p.active)?.id
+        return best.id && was ? { saved: { was, set: best.id } } : { note: best.note ?? 'Windows didn’t say which plans there are.' }
+      },
+      apply: (s: { set: string }) => usePlan(s.set),
+      undo: async (s: { was: string; set: string }) => {
+        if ((await plans()).find((p) => p.active)?.id === s.set) await usePlan(s.was)
+      }
+    },
+    {
+      id: 'gamemode',
+      label: 'Windows Game Mode',
+      hint: 'Windows puts the game first, and holds back driver installs and restart prompts while it runs.',
+      platforms: ['win32'],
+      modes: { game: true },
+      ...setting(sys, GAMEBAR, 'AutoGameModeEnabled', 1, 'Already on.', 1)
+    },
+    {
+      id: 'capture',
+      label: 'No background recording',
+      hint: 'Turns off “Record what happened”, which films every game all the time. Starting a recording yourself still works.',
+      platforms: ['win32'],
+      modes: { game: true },
+      ...setting(sys, GAMEDVR, 'HistoricalCaptureEnabled', 0, 'Already off.', 0)
+    },
+    {
+      id: 'services',
+      label: 'Stop background services',
+      hint: 'File indexing (Windows Search), SysMain, diagnostics tracking and offline maps stay off, also after a restart, until you leave gaming mode. Mostly fewer stutters. Searching for files is slower meanwhile.',
+      platforms: ['win32'],
+      modes: { game: true },
+      plan: async () => {
+        const list = (await services()).filter((s) => s.start === 2 || s.start === 3)
+        return list.length ? { saved: list } : { note: 'Already off.' }
+      },
+      admin: {
+        on: (s: Service[]) => servicesScript(s, true),
+        off: (s: Service[]) => servicesScript(s, false),
+        check: async (s: Service[], on) => {
+          const now = await services()
+          return s.every((x) => !(SERVICES as readonly string[]).includes(x.name) || (now.find((n) => n.name === x.name)?.start === 4) === on)
+        }
+      }
+    },
+    {
+      id: 'wsl',
+      label: 'Shut down WSL',
+      hint: 'Gives back all the memory it holds. Ends everything running in it, Docker included; it starts again when something needs it.',
+      platforms: ['win32'],
+      modes: { game: false },
+      plan: async () => ({}),
+      once: async () => {
+        if (!(await runningDistro())) return 'WSL wasn’t running.'
+        // Lines paused a moment ago take a little to close.
+        for (let i = 0; i < 10 && lines.inWsl(); i++) await sys.wait(800)
+        const n = lines.inWsl()
+        if (n) throw new Error(`Left on: ${n === 1 ? 'a line is' : `${n} lines are`} still working in it.`)
+        if (!(await sys.run('wsl.exe', ['--shutdown'], 60_000)).ok) throw new Error('WSL didn’t shut down.')
+        return 'Shut down.'
+      }
+    },
+    {
+      id: 'gamemode',
+      label: 'Game Mode for every game',
+      hint: 'macOS turns Game Mode on by itself for full-screen games. This keeps it on in a window too. Needs Xcode.',
+      platforms: ['darwin'],
+      modes: { game: true },
+      plan: async () => ((await policy()) ? { saved: {} } : { note: 'Xcode isn’t installed, so macOS decides: play in full screen.' }),
+      apply: async () => {
+        const tool = await policy()
+        if (!tool || !(await sys.run(tool, ['game-mode', 'set', 'on'])).ok) throw new Error('macOS didn’t turn Game Mode on.')
+      },
+      undo: async () => {
+        const tool = await policy()
+        if (tool && !(await sys.run(tool, ['game-mode', 'set', 'auto'])).ok) throw new Error('macOS didn’t put Game Mode back to automatic.')
+      }
+    },
+    {
+      id: 'power',
+      label: 'Full power',
+      hint: 'Low Power Mode off, and High Power Mode on where the Mac has it.',
+      platforms: ['darwin'],
+      modes: { game: true, work: false },
+      plan: async () => {
+        const now = await pmset()
+        // Macs with High Power Mode have `powermode` (0 automatic, 1 low, 2 high) instead.
+        if (now.powermode !== undefined) return now.powermode === 2 ? { note: 'Already on High Power.' } : { saved: { key: 'powermode', was: now.powermode, set: 2 } }
+        return now.lowpowermode === 1 ? { saved: { key: 'lowpowermode', was: 1, set: 0 } } : { note: 'Already at full power.' }
+      },
+      admin: {
+        on: (s: { key: string; set: number }) => `/usr/bin/pmset -a ${s.key === 'powermode' ? 'powermode' : 'lowpowermode'} ${Number(s.set)}`,
+        off: (s: { key: string; was: number }) => `/usr/bin/pmset -a ${s.key === 'powermode' ? 'powermode' : 'lowpowermode'} ${Number(s.was)}`,
+        check: async (s: { key: string; was: number; set: number }, on) => (await pmset())[s.key] === (on ? s.set : s.was)
+      }
+    },
+    {
+      id: 'awake',
+      label: 'Keep the computer awake',
+      hint: 'While lines are running it doesn’t go to sleep, so agents finish and you can reach them from your phone. The screen still turns off.',
+      platforms: ['win32', 'darwin'],
+      modes: { work: true },
+      plan: async () => ({ saved: {} })
+    }
+  ]
+  return all.filter((s) => s.platforms.includes(sys.platform))
+}
+
+// ── The engine ──────────────────────────────────────────────────────────────
+
+interface Stored {
+  mode: PerfMode
+  since?: number
+  /** Someone has looked at what the modes do. */
+  seen: boolean
+  picks: Record<On, Record<string, boolean>>
+  /** Programs gaming mode closes. */
+  apps: string[]
+  /** Changes in effect, with what was there before. */
+  saved: Record<string, unknown>
+  /** Programs a mode closed, to open again. */
+  closed: { name: string; path: string }[]
+  notes: Record<string, { text: string; failed?: boolean }>
+}
+const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {} }, apps: [], saved: {}, closed: [], notes: {} })
+const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode' }
+
+function load(file: string): Stored {
+  const e = EMPTY()
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Stored>
+    const obj = <T extends object>(x: T | undefined, or: T): T => (x && typeof x === 'object' && !Array.isArray(x) ? x : or)
+    return {
+      mode: v.mode === 'work' || v.mode === 'game' ? v.mode : 'normal',
+      ...(typeof v.since === 'number' ? { since: v.since } : {}),
+      seen: v.seen === true,
+      picks: { work: obj(v.picks?.work, {}), game: obj(v.picks?.game, {}) },
+      apps: Array.isArray(v.apps) ? v.apps.filter((x): x is string => typeof x === 'string') : [],
+      saved: obj(v.saved, {}),
+      closed: Array.isArray(v.closed) ? v.closed.filter((x) => typeof x?.path === 'string' && typeof x.name === 'string') : [],
+      notes: obj(v.notes, {})
+    }
+  } catch {
+    return e
+  }
+}
+
+export interface PerfChange {
+  mode?: PerfMode
+  which?: On
+  items?: Record<string, boolean>
+  apps?: string[]
+}
+
+export class Modes {
+  private s: Stored
+  private all: Step[]
+  private turn: Promise<unknown> = Promise.resolve()
+  /** Busy lines to pause once they're done. */
+  private later: string[] = []
+  private awake: Awake
+
+  constructor(
+    private file: string,
+    private lines: Lines,
+    cpu: string,
+    private changed: () => void,
+    private sys: Sys = realSys(),
+    awake?: Awake
+  ) {
+    this.s = load(file)
+    this.all = steps(sys, lines, cpu)
+    this.awake = awake ?? new Awake()
+  }
+
+  get mode(): PerfMode {
+    return this.s.mode
+  }
+  get seen(): boolean {
+    return this.s.seen
+  }
+  /** New lines start behind a game too. */
+  get calm(): boolean {
+    return 'agents' in this.s.saved
+  }
+
+  /** Every few seconds: pause lines that have finished, and stay awake only while lines run. */
+  tick(): void {
+    if (this.later.length && 'lines' in this.s.saved) {
+      const r = this.lines.pauseDone(this.later)
+      this.later = r.busy
+      if (r.paused.length) {
+        this.s.saved.lines = [...(this.s.saved.lines as string[]), ...r.paused]
+        this.save()
+      }
+    }
+    this.awake.want('awake' in this.s.saved && this.lines.live() > 0)
+  }
+
+  stop(): void {
+    this.awake.want(false)
+  }
+
+  private save(): void {
+    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.s, null, 2), { mode: 0o600 })
+    fs.renameSync(`${this.file}.tmp`, this.file)
+  }
+
+  private wants(step: Step, mode: PerfMode): boolean {
+    return mode !== 'normal' && step.modes[mode] !== undefined && (this.s.picks[mode][step.id] ?? step.modes[mode]!)
+  }
+
+  async state(): Promise<PerfState> {
+    const items = (mode: On): PerfItem[] =>
+      this.all.flatMap((s) => {
+        if (s.modes[mode] === undefined) return []
+        const note = this.s.mode === mode ? this.s.notes[s.id] : undefined
+        return [{ id: s.id, label: s.label, hint: s.hint, on: this.wants(s, mode), ...(s.admin ? { admin: true } : {}), ...(this.s.mode === mode && s.id in this.s.saved ? { active: true } : {}), ...(note ? { note: note.text, ...(note.failed ? { failed: true } : {}) } : {}) }]
+      })
+    const open = await appsOpen(this.sys)
+    const apps: PerfApp[] = open.map(({ id, name, mb }) => ({ id, name, mb, on: this.s.apps.includes(id) }))
+    return {
+      mode: this.s.mode,
+      ...(this.s.since ? { since: this.s.since } : {}),
+      work: items('work'),
+      game: items('game'),
+      apps,
+      left: this.all.filter((s) => s.id in this.s.saved && !this.wants(s, this.s.mode)).map((s) => s.label)
+    }
+  }
+
+  /** One change at a time: a second click waits for the first. */
+  set(c: PerfChange): Promise<string | undefined> {
+    const next = this.turn.then(() => this.change(c))
+    this.turn = next.catch(() => {})
+    return next
+  }
+
+  private async change(c: PerfChange): Promise<string | undefined> {
+    const before = this.s.mode
+    const had = new Set(this.all.filter((s) => this.wants(s, before)).map((s) => s.id))
+    const hadApps = new Set(this.s.apps)
+    this.s.seen = true
+    if (c.which && c.items) for (const step of this.all) if (step.modes[c.which] !== undefined && typeof c.items[step.id] === 'boolean') this.s.picks[c.which][step.id] = c.items[step.id]!
+    if (c.apps) this.s.apps = c.apps.filter((x) => typeof x === 'string').slice(0, 100)
+    const entering = c.mode !== undefined && c.mode !== before
+    if (c.mode !== undefined) this.s.mode = c.mode
+    if (entering) {
+      this.s.since = this.s.mode === 'normal' ? undefined : Date.now()
+      this.s.notes = {}
+    }
+    const mode = this.s.mode
+    this.save()
+    this.changed()
+    // Changing what a mode that's off would do changes nothing now.
+    if (c.mode === undefined && c.which !== mode && !(c.apps && mode === 'game')) return undefined
+
+    const done: string[] = []
+    const failed: string[] = []
+    const back = this.all.filter((s) => s.id in this.s.saved && !this.wants(s, mode)).reverse()
+    const add = this.all.filter((s) => this.wants(s, mode) && !s.once && !(s.id in this.s.saved))
+    const prompt: { step: Step; on: boolean; text: string }[] = []
+
+    for (const step of back) {
+      const saved = this.s.saved[step.id] as never
+      if (step.admin) {
+        // Put back already, by you or an answer that came late: no prompt for nothing.
+        if (await step.admin.check(saved, false)) delete this.s.saved[step.id]
+        else prompt.push({ step, on: false, text: step.admin.off(saved) })
+      } else
+        try {
+          if (step.id === 'lines') this.later = []
+          await step.undo?.(saved)
+          delete this.s.saved[step.id]
+          delete this.s.notes[step.id]
+          this.save()
+        } catch (e) {
+          failed.push(`${step.label}: ${(e as Error).message}`)
+        }
+    }
+    for (const step of add) {
+      try {
+        const p = await step.plan()
+        if (p.note) this.s.notes[step.id] = { text: p.note }
+        else delete this.s.notes[step.id]
+        if (p.saved === undefined) continue
+        if (step.admin) {
+          prompt.push({ step, on: true, text: step.admin.on(p.saved as never) })
+          // On disk before anything changes: a crash halfway can still be put right.
+          this.s.saved[step.id] = p.saved
+          this.save()
+          continue
+        }
+        this.s.saved[step.id] = p.saved
+        this.save()
+        try {
+          await step.apply?.(p.saved as never)
+        } catch (e) {
+          await Promise.resolve(step.undo?.(p.saved as never)).catch(() => {})
+          delete this.s.saved[step.id]
+          throw e
+        }
+        if (step.id === 'lines') {
+          const r = this.lines.pauseIdle()
+          this.s.saved.lines = r.paused
+          this.later = r.busy
+          if (r.paused.length) done.push(`paused ${r.paused.length} line${r.paused.length === 1 ? '' : 's'}`)
+          const n = r.busy.length
+          this.s.notes.lines = { text: `${r.paused.length ? `Paused ${r.paused.length}.` : 'None were idle.'}${n ? ` ${n} still working; ${n === 1 ? 'it pauses' : 'they pause'} when done.` : ''}` }
+        }
+      } catch (e) {
+        this.s.notes[step.id] = { text: (e as Error).message, failed: true }
+        failed.push(`${step.label}: ${(e as Error).message}`)
+      }
+      this.save()
+    }
+    // Everything that needs an administrator, behind one prompt.
+    if (prompt.length) {
+      const asked = await this.sys.elevate(prompt.map((p) => p.text).join(this.sys.platform === 'darwin' ? '; ' : '\n'))
+      for (const { step, on } of prompt) {
+        const saved = this.s.saved[step.id] as never
+        // Services take a moment to show their new state.
+        let ok = false
+        for (let i = 0; asked === 'yes' && !ok && i < 5; i++) {
+          if (i) await this.sys.wait(600)
+          ok = await step.admin!.check(saved, on)
+        }
+        const why = asked === 'yes' ? 'not everything changed' : asked === 'late' ? 'nobody answered the prompt on the computer' : 'permission wasn’t given'
+        // Put back, or refused before anything changed: nothing left to remember. Otherwise keep what was there.
+        if (on ? asked === 'no' : ok) delete this.s.saved[step.id]
+        if (ok) continue
+        if (on) this.s.notes[step.id] = { text: `${why[0]!.toUpperCase()}${why.slice(1)}.`, failed: true }
+        failed.push(on ? `${step.label}: ${why}` : `${step.label} couldn’t be put back: ${why}`)
+      }
+      this.save()
+    }
+    // Programs: closed when gaming starts (or when you tick one while it's on), opened again after.
+    if (mode === 'game') {
+      const want = this.s.apps.filter((id) => entering || !hadApps.has(id))
+      if (want.length) {
+        const r = await closeApps(this.sys, (await appsOpen(this.sys)).filter((a) => want.includes(a.id)))
+        this.s.closed = [...this.s.closed.filter((x) => !r.closed.some((a) => a.path === x.path)), ...r.closed.map(({ name, path }) => ({ name, path }))]
+        if (r.closed.length) done.push(`closed ${r.closed.map((a) => a.name).join(', ')}`)
+        if (r.open.length) failed.push(`${r.open.map((a) => a.name).join(', ')} stayed open (it may be asking to save)`)
+      }
+    } else if (this.s.closed.length) {
+      const open = new Set((await appsOpen(this.sys)).map((a) => a.path))
+      const lost: string[] = []
+      for (const a of this.s.closed) if (!open.has(a.path) && !(await this.sys.launch(a.path))) lost.push(a.name)
+      this.s.closed = []
+      if (lost.length) failed.push(`couldn’t reopen ${lost.join(', ')}`)
+    }
+    for (const step of this.all) {
+      if (!step.once || !this.wants(step, mode) || !(entering || !had.has(step.id))) continue
+      try {
+        const note = await step.once()
+        if (note) this.s.notes[step.id] = { text: note }
+      } catch (e) {
+        this.s.notes[step.id] = { text: (e as Error).message, failed: true }
+        failed.push(`${step.label}: ${(e as Error).message}`)
+      }
+    }
+    this.save()
+    this.tick()
+    this.changed()
+    const head = entering ? (mode === 'normal' ? 'Back to your own settings' : `${NAMES[mode]} is on`) : undefined
+    const what = done.length ? `: ${done.join(', ')}` : ''
+    return [head && `${head}${what}.`, ...failed.map((f) => `${f[0]!.toUpperCase()}${f.slice(1).replace(/\.$/, '')}.`)].filter(Boolean).join(' ') || undefined
+  }
+}
+
+export const modesFile = (dataDir: string): string => path.join(dataDir, 'modes.json')

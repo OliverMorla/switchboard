@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { EyeOff, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { EyeOff, SlidersHorizontal, Thermometer, TriangleAlert } from 'lucide-react'
 import { setUi, toast, useStore } from '@/lib/store'
-import { HIGH, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
+import { ModeSwitch } from './Performance'
+import { HIGH, isHot, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
 
 /**
  * How busy the hub's computer is. `ResourceHud` is the desktop's: four small meters at the foot of
@@ -24,20 +25,25 @@ function Bar({ pct, high, label, text }: { pct?: number; high: boolean; label: s
 /** RAM, CPU, GPU and disk, side by side. `large` for the phone's text size. */
 export function ResourceStrip({ large = false }: { large?: boolean }) {
   const list = readings(useResources())
+  const temps = useStore((s) => s.ui.resourceTemps)
   return (
-    <span className={`grid w-full ${large ? 'gap-4' : 'gap-3'}`} style={{ gridTemplateColumns: `repeat(${list.length}, minmax(0, 1fr))` }}>
-      {list.map((r) => (
-        <span key={r.id} className="min-w-0">
-          <span className={`flex items-center gap-1 leading-4 text-fog ${large ? 'text-[13px]' : 'text-[11px]'}`}>
-            {r.label}
-            {(r.high || r.warn) && <TriangleAlert size={large ? 12 : 10} className="flex-none text-flame" aria-hidden />}
+    // Never narrower than its numbers; in a narrow sidebar the temperature goes under the percentage.
+    <span className="@container block w-full">
+      <span className={`grid ${large ? 'gap-4' : 'gap-2 @min-[260px]:gap-3'}`} style={{ gridTemplateColumns: list.map((r) => `minmax(max-content, ${temps && r.temp !== undefined ? 1.4 : 1}fr)`).join(' ') }}>
+        {list.map((r) => (
+          <span key={r.id} className="flex min-w-0 flex-col">
+            <span className={`flex items-center gap-1 leading-4 text-fog ${large ? 'text-[13px]' : 'text-[11px]'}`}>
+              {r.label}
+              {(r.high || r.warn || (temps && r.hot)) && <TriangleAlert size={large ? 12 : 10} className="flex-none text-flame" aria-hidden />}
+            </span>
+            <span className={`mb-1 flex flex-1 flex-col whitespace-nowrap tabular-nums @min-[220px]:flex-row @min-[220px]:items-baseline @min-[220px]:gap-1 ${large ? 'text-[17px] leading-6' : 'text-[12.5px] leading-[18px]'}`}>
+              <span className={r.high ? 'font-semibold text-flame' : 'font-medium text-chalk'}>{r.pct === undefined ? '–' : `${r.pct}%`}</span>
+              {temps && r.temp !== undefined && <span className={`${large ? 'text-[15px]' : 'text-[11.5px]'} ${r.hot ? 'font-semibold text-flame' : 'text-fog'}`}>{r.temp}°</span>}
+            </span>
+            <Bar pct={r.pct} high={r.high} label={r.label} />
           </span>
-          <span className={`mb-1 block tabular-nums ${large ? 'text-[17px] leading-6' : 'text-[12.5px] leading-[18px]'} ${r.high ? 'font-semibold text-flame' : 'font-medium text-chalk'}`}>
-            {r.pct === undefined ? '–' : `${r.pct}%`}
-          </span>
-          <Bar pct={r.pct} high={r.high} label={r.label} />
-        </span>
-      ))}
+        ))}
+      </span>
     </span>
   )
 }
@@ -75,8 +81,10 @@ function Group({ title, large, children }: { title: string; large: boolean; chil
 /** Everything that's known: memory on Windows and in WSL with their lines and caps, processor, graphics and every drive. */
 export function ResourceDetails({ large = false }: { large?: boolean }) {
   const i = useResources()
+  const temps = useStore((s) => s.ui.resourceTemps)
   if (!i) return <p className={`text-fog ${large ? 'text-[16px]' : 'text-[13px]'}`}>Reading…</p>
   const room = roomSummary(i)
+  const degrees = (part: 'cpu' | 'gpu' | 'disk', t?: number): string => (temps && t !== undefined ? `${t} °C${isHot(part, t) ? ', hot' : ''}` : '')
   return (
     <div className={`flex flex-col ${large ? 'gap-7' : 'gap-5'}`}>
       <p className={`flex gap-2.5 leading-relaxed text-chalk ${large ? 'text-[16px]' : 'text-[13px]'}`}>
@@ -105,13 +113,13 @@ export function ResourceDetails({ large = false }: { large?: boolean }) {
       </Group>
       {(i.cpu !== undefined || i.gpus.length > 0) && (
         <Group title="Processor and graphics" large={large}>
-          {i.cpu !== undefined && <Line large={large} name="Processor" value={`${i.cpu}%`} pct={i.cpu} high={i.cpu >= HIGH} />}
+          {i.cpu !== undefined && <Line large={large} name="Processor" value={[`${i.cpu}%`, degrees('cpu', i.cpuTemp)].filter(Boolean).join(', ')} pct={i.cpu} high={i.cpu >= HIGH} />}
           {i.gpus.map((g, n) => (
             <Line
               key={`${n}:${g.name}`}
               large={large}
               name={g.name}
-              value={g.pct === undefined ? '' : `${g.pct}%`}
+              value={[g.pct !== undefined && `${g.pct}%`, degrees('gpu', g.temp)].filter(Boolean).join(', ')}
               pct={g.pct}
               high={(g.pct ?? 0) >= HIGH}
               sub={g.totalGb ? `${usedOf(g.usedGb ?? 0, g.totalGb)} of its own memory` : undefined}
@@ -123,7 +131,7 @@ export function ResourceDetails({ large = false }: { large?: boolean }) {
         <Group title="Disk space used" large={large}>
           {i.disks.map((d) => {
             const p = share(d.usedGb, d.totalGb)
-            return <Line key={d.name} large={large} name={d.name} value={usedOf(d.usedGb, d.totalGb)} pct={p} high={p >= HIGH} />
+            return <Line key={d.name} large={large} name={d.name} value={[usedOf(d.usedGb, d.totalGb), degrees('disk', d.temp)].filter(Boolean).join(', ')} pct={p} high={p >= HIGH} />
           })}
         </Group>
       )}
@@ -146,6 +154,7 @@ function Hud() {
   const id = useId()
   const host = useStore((s) => s.hub?.hostname)
   const list = readings(useStore((s) => s.resources))
+  const temps = useStore((s) => s.ui.resourceTemps)
 
   useEffect(() => {
     if (!open) return
@@ -175,13 +184,14 @@ function Hud() {
       // Tabbing on past its last button puts it away.
       onBlur={(e) => open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
     >
+      <ModeSwitch />
       <button
         ref={button}
         className="w-full rounded-[8px] px-2 pt-1.5 pb-2.5 text-left transition-colors hover:bg-raise aria-expanded:bg-raise"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={known.length ? `This computer: ${known.map((r) => `${r.long} ${r.pct}%${r.high ? ', high' : ''}${r.warn ? `, ${r.warn}` : ''}`).join('. ')}. Show details` : 'How busy this computer is'}
+        aria-label={known.length ? `This computer: ${known.map((r) => `${r.long} ${r.pct}%${r.high ? ', high' : ''}${temps && r.temp !== undefined ? `, ${r.temp} degrees${r.hot ? ', hot' : ''}` : ''}${r.warn ? `, ${r.warn}` : ''}`).join('. ')}. Show details` : 'How busy this computer is'}
         title="How busy this computer is"
         onClick={() => setOpen((v) => !v)}
       >
@@ -209,6 +219,9 @@ function Hud() {
             <div className="flex flex-none gap-1 border-t border-rail-2 p-2">
               <button className="btn btn-ghost flex-1 !justify-start" onClick={() => (setOpen(false), useStore.setState({ settings: 'limits' }))}>
                 <SlidersHorizontal size={14} aria-hidden /> Memory limits
+              </button>
+              <button className="btn btn-ghost" aria-pressed={temps} title="Show temperatures" aria-label="Show temperatures" onClick={() => setUi({ resourceTemps: !temps })}>
+                <Thermometer size={14} className={temps ? 'text-flame' : ''} aria-hidden />
               </button>
               <button
                 className="btn btn-ghost"

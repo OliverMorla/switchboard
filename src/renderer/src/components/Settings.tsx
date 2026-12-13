@@ -18,6 +18,7 @@ import { setPreferredEditor, useEditors, usePreferredEditor } from '@/lib/editor
 import { effectiveFont, setFontSize, toast, useStore, type SettingsTab } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { LimitsTab, ResearchTab } from './SettingsLimits'
+import { PerformanceTab } from './Performance'
 import { VoiceTab } from './SettingsVoice'
 import { PrivacyTab } from './SettingsPrivacy'
 import { Lamp } from './Lamp'
@@ -38,6 +39,7 @@ const TABS: { id: SettingsTab; label: string; desktopOnly?: boolean; localOnly?:
   { id: 'notify', label: 'Notifications' },
   { id: 'voice', label: 'Voice' },
   { id: 'limits', label: 'Limits' },
+  { id: 'performance', label: 'Performance' },
   { id: 'research', label: 'Research' },
   { id: 'privacy', label: 'Privacy' },
   { id: 'terminal', label: 'Appearance' },
@@ -107,6 +109,7 @@ export function Settings() {
               {active === 'notify' && <NotifyTab />}
               {active === 'voice' && <VoiceTab />}
               {active === 'limits' && <LimitsTab />}
+              {active === 'performance' && <PerformanceTab />}
               {active === 'research' && <ResearchTab />}
               {active === 'privacy' && <PrivacyTab />}
               {active === 'interface' && <InterfaceTab />}

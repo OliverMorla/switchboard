@@ -1,9 +1,10 @@
 import { createPortal } from 'react-dom'
-import { AtSign, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
+import { AtSign, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
 import { hasEditor, openEditor } from '@/lib/editor'
+import { openFolder, opensHere } from '@/lib/open'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { useRepo } from '@/lib/repo'
 import { memText } from '@/lib/groupMemory'
@@ -14,8 +15,8 @@ import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem } from './Menu'
 
 const WIDTH = 280
-/** About how tall the menu is with every item (16 rows, 4 dividers, padding). */
-const TALL = 600
+/** About how tall the menu is with every item (17 rows, 4 dividers, padding). */
+const TALL = 632
 
 /**
  * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
@@ -43,7 +44,6 @@ export function LineContextMenu({
   const canPause = useCanPause() && s.resumable
   const repo = useRepo(s.id, !!at)
   const mb = useStore((st) => st.resources?.lines?.[s.id])
-  const busy = s.state === 'working' || s.state === 'waiting'
 
   const copy = (text: string, what: string): void => {
     void navigator.clipboard
@@ -88,7 +88,12 @@ export function LineContextMenu({
         <MenuItem icon={<Copy size={14} />} hint={`@${s.name}`} onClick={() => copy(`@${s.name}`, `@${s.name}`)}>
           Copy call sign
         </MenuItem>
-        <MenuItem icon={<FolderOpen size={14} />} onClick={() => copy(s.cwd, 'the folder path')}>
+        {opensHere() && (
+          <MenuItem icon={<FolderOpen size={14} />} onClick={() => void openFolder(s.id)}>
+            Open folder
+          </MenuItem>
+        )}
+        <MenuItem icon={<ClipboardCopy size={14} />} onClick={() => copy(s.cwd, 'the folder path')}>
           Copy folder path
         </MenuItem>
         <MenuDivider />
@@ -156,7 +161,7 @@ export function LineContextMenu({
           hint={s.chatId && 'keeps the chat'}
           onClick={() => removeFromList(s)}
         >
-          {busy ? 'End and remove from list' : 'Remove from list'}
+          {ended ? 'Remove from list' : 'End and remove from list'}
         </MenuItem>
       </Menu>
     </div>,

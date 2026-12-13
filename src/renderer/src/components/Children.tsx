@@ -9,6 +9,8 @@ import { showSession, useStore } from '@/lib/store'
 
 const STATE: Record<NonNullable<ChildLine['state']>, string> = { starting: 'Starting', working: 'Working', idle: 'Idle', waiting: 'Needs you', exited: 'Ended' }
 
+const when = (t: number): string => (ago(t) === 'now' ? 'just now' : `${ago(t)} ago`)
+
 /** Lines `id` opened: the ones in the sidebar, then the ones that left it, newest first. */
 export function ChildList({ id, onOpen }: { id: string; onOpen: () => void }) {
   const [list, setList] = useState<ChildLine[] | null>(null)
@@ -48,7 +50,8 @@ export function ChildList({ id, onOpen }: { id: string; onOpen: () => void }) {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-medium text-chalk phone:text-[16px]">{c.title}</span>
                 <span className="block truncate text-[12.5px] text-smoke phone:text-[14px]">
-                  @{c.name}, {kindLabel(c.kind)}, {ago(c.at)}
+                  @{c.name}, {kindLabel(c.kind)}, opened {when(c.at)}
+                  {c.closedAt ? `, closed ${when(c.closedAt)}` : ''}
                 </span>
               </span>
               <span className="flex-none text-[12.5px] text-fog phone:text-[14px]">{busy === c.id ? 'Opening…' : c.state ? STATE[c.state] : c.chat ? 'Reopen' : 'No chat kept'}</span>

@@ -223,6 +223,7 @@ sb read claude --in space-game -n 80           # its screen as plain text
 sb input claude "yes" ; sb press claude esc     # answer a prompt on that line
 sb wait codex --timeout 600 ; sb stop codex ; sb close codex ; sb resume codex
 sb open claude --in space-game --model opus --effort high   # any agent that takes them (agents.yaml model/effort)
+sb children claude ; sb children --all           # the lines a line opened, closed ones too, with their chats
 sb duplicate claude --fork                       # a second line with a copy of this conversation
 sb chats --in webshop ; sb chats open <id> --here # every agent's past chats for a project; switch to one
 sb chats read --in space-game launcher notes      # read the newest chat that mentions them: what was said,
@@ -287,7 +288,24 @@ Settings → Limits:
 
 The foot of the sidebar shows memory, processor, graphics and disk use, for the computer the hub runs on. Click it for memory on Windows and in WSL apart, how much of its cap your lines use, each graphics card and each drive, and whether there's room for another line. The phone has the same in its menu. To hide it, use Hide in that panel, or the switch in Settings → Limits or Settings → Interface. The hub only measures while someone is looking or an agent asks.
 
+**Temperatures** stand beside the percentages: graphics cards of any brand and NVMe drives on Windows, and the chip and drive on Macs with Apple silicon. Windows doesn't let a program read the processor's temperature without a driver of its own, so Switchboard shows that one only while [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs with its web server on. The thermometer in the panel turns them off, as does the switch in Settings → Interface.
+
 Agents see it too: `switchboard_resources`, or `sb resources` in any terminal, gives the numbers with a plain answer on whether another line fits. Opening a line (`switchboard_open`, `sb open`, `sb duplicate`, `sb split`) says so when memory there is nearly full, and opens it anyway.
+
+## Work and gaming mode
+
+**Standard**, **Work** and **Gaming** sit at the foot of the sidebar, in the command palette and in Settings → Performance, for the admin of the computer the hub runs on. A mode stays on, restarts included, until you switch back. The first time, Switchboard shows what a mode does before it does it, and each step has its own switch.
+
+| | Windows | macOS |
+| --- | --- | --- |
+| **Gaming** | Pauses idle agent lines (busy ones when they finish), puts the rest behind your game, fastest power plan (Balanced on Ryzens with two halves and 3D cache, which need it), Game Mode on, background recording off, and stops search indexing, SysMain, usage reporting and offline maps. If you choose it: shut down WSL and close programs you pick | Pauses lines, puts the rest in the background, Game Mode for every game (needs Xcode), full power, and closes programs you pick |
+| **Work** | Keeps the computer awake while lines run, and the fastest power plan if you choose it | Keeps the Mac awake while lines run, and full power if you choose it |
+
+Each setting's old value is written down before it changes and put back when you return to Standard, unless you changed it yourself meanwhile. Stopping services, and changing power on a Mac, asks for an administrator once. Programs are asked to close, never forced, so one with unsaved work stays open. Security, updates, sound and networking are never touched. No mode can promise a number of frames: it helps most when the processor or memory is the limit, and little when the graphics card already runs flat out.
+
+**Switch back to Standard before you uninstall Switchboard**, or the settings stay as the mode left them.
+
+**System specs**, in the same tab, lists the computer's parts, screens and drivers, and points out what costs frames, like a screen below its top refresh rate or memory below its rated speed. It leaves out serial numbers, and Copy specs puts it all on the clipboard.
 
 ## Branches and worktrees
 
@@ -304,7 +322,7 @@ Every worktree (and every branch open in one) shows what's uncommitted there: **
 
 **Lines in the sidebar** are grouped by project by default, each group with its count and a + for a new line there. The menu next to "Lines" groups them by status (needs you, working, idle, ended), by agent, or not at all; sorts them by recent use (when you last typed into a line; agents working don't reshuffle the list), newest, oldest or name; and hides ended lines. Click a group's name to fold it; a dot on a folded group means a line inside needs you. Ctrl Alt 1–9 count the rows as you see them. The choice is kept on each device. Drag the sidebar's edge to make it wider or narrower (or focus it and use the arrow keys; double-click resets it). On Windows, a **WSL** or **Win** tag says where a project's lines run, on the group or on the line itself when a group mixes both.
 
-**Helper lines** sit under the line that opened them. When an agent starts another line (`switchboard_open`, `sb open`, `sb split`, a duplicate, an `@name` message that opens a new line, or a handoff it starts), the new line is drawn indented under its parent, with guide lines, and the parent shows how many it opened: click that count to fold them. A helper whose parent is in another group says "for @parent" instead, and its header has a "for @parent" link back. `sb lines` marks them "(opened by you)" or "(opened by @parent)". Right-click a line and choose **Lines it opened** for all of them, also the ones that left the sidebar: click one to go to it, or to reopen its chat. Only a line's own key can claim it as a parent, and the link survives restarts. Subagents an agent runs inside its own terminal (Claude Code's Task agents) aren't separate lines, so they don't show here. To get a line rather than one of those, ask for a **line**, a **helper line** (or sub-line) or a **Switchboard agent**: Switchboard's tools tell agents those words mean a new line, and that a plain "subagent" means their own.
+**Helper lines** sit under the line that opened them. When an agent starts another line (`switchboard_open`, `sb open`, `sb split`, a duplicate, an `@name` message that opens a new line, or a handoff it starts), the new line is drawn indented under its parent, with guide lines, and the parent shows how many it opened: click that count to fold them. A helper whose parent is in another group says "for @parent" instead, and its header has a "for @parent" link back. `sb lines` marks them "(opened by you)" or "(opened by @parent)". Right-click a line and choose **Lines it opened** for all of them, also the ones that left the sidebar: click one to go to it, or to reopen its chat. Agents can read the same list: ask a line which sub-agents it opened or closed and it answers with `switchboard_children` (`sb children`), which also works for a parent that's closed itself. Only a line's own key can claim it as a parent, and the link survives restarts. Subagents an agent runs inside its own terminal (Claude Code's Task agents) aren't separate lines, so they don't show here. To get a line rather than one of those, ask for a **line**, a **helper line** (or sub-line) or a **Switchboard agent**: Switchboard's tools tell agents those words mean a new line, and that a plain "subagent" means their own.
 
 **Activity** in the sidebar shows what's running and a timeline of starts, hand-overs, messages, questions and branch moves. The log lives in your data folder (`audit/audit.jsonl`), and each entry is hash-chained to the one before, so edits show. **Stop all** ends every line at once; admins can also stop everyone's.
 
@@ -383,7 +401,7 @@ The only thing Switchboard itself does on its own is the update check against th
 ## Files
 
 - Config: `%APPDATA%\switchboard\switchboard.json` (Windows), `~/Library/Application Support/switchboard/switchboard.json` (macOS). It holds the pairing token; Settings → Devices → Reset pairing rotates it.
-- Next to it: `lines.json` and `screens/` (lines to restore), `history/<profile>/` (searchable output, capped at 400 MB each), `shots/`, `inbox/` (the `sb` channel), `mcp/` (per-line MCP configs, removed with the line), `tools.yaml` (shared tools), `hub.log`, and `agents.yaml` if you've added your own.
+- Next to it: `lines.json` and `screens/` (lines to restore), `children.json` (which line opened which, kept after they close), `modes.json` (the mode you're in and the settings to put back), `history/<profile>/` (searchable output, capped at 400 MB each), `shots/`, `inbox/` (the `sb` channel), `mcp/` (per-line MCP configs, removed with the line), `tools.yaml` (shared tools), `hub.log`, and `agents.yaml` if you've added your own.
 
 ## Contributing
 

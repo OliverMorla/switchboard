@@ -501,6 +501,60 @@ describe.skipIf(!pty)('hub end to end', () => {
     const gone = [forged.id, outside.id, made.id, grand.id]
     for (const x of gone) c.send({ t: 'remove', id: x })
     await until(() => !gone.some((x) => hub.sessions.has(x)))
+
+    // The list an agent can ask for: what it opened, closed ones too, with when.
+    const kids = (await sb(['children', '--json'], inLine)).json().data
+    expect(kids.map((x: { id: string; state: string }) => [x.id, x.state]).sort()).toEqual([[kid.id, expect.any(String)], [made.id, 'closed']].sort())
+    expect(kids.find((x: { id: string }) => x.id === kid.id).closedAt).toBeUndefined()
+    const shut = kids.find((x: { id: string }) => x.id === made.id)
+    expect(shut).toMatchObject({ parent: s.name, parentId: s.id })
+    expect(Date.parse(shut.closedAt)).toBeGreaterThanOrEqual(Date.parse(shut.openedAt))
+    expect((await sb(['children'], inLine)).out).toMatch(new RegExp(`@${made.name} .*closed[\\s\\S]*closed just now`))
+    expect((await sb(['children', 'kid'], base)).out).toMatch(/@kid .*opened:\n {2}@grandkid .*closed/)
+
+    // A parent that's closed itself is still found, under the name it had last.
+    const boss = (await sb(['open', 'codex', '--name', 'boss', '--json'], base)).json().data
+    const b = hub.sessions.get(boss.id)!
+    const hand = (await sb(['open', 'codex', '--name', 'hand', '--json'], { ...inLine, SWITCHBOARD_SESSION: b.id, SWITCHBOARD_KEY: b.key, SWITCHBOARD_NAME: b.name })).json().data
+    c.send({ t: 'setName', id: boss.id, name: 'chief' })
+    await until(() => hub.sessions.get(hand.id)!.parent?.name === 'chief')
+    for (const x of [boss.id, hand.id]) c.send({ t: 'remove', id: x })
+    await until(() => !hub.sessions.has(boss.id) && !hub.sessions.has(hand.id))
+    expect((await sb(['children', '@chief'], base)).out).toMatch(/@chief \(.*\), closed itself, opened:\n {2}@hand .*closed/)
+    expect((await sb(['children', '--all', '--json'], base)).json().data.map((x: { name: string }) => x.name)).toEqual(expect.arrayContaining(['kid', 'grandkid', 'hand', made.name]))
+    expect((await sb(['children', 'nobody'], base)).out).toMatch(/No line called @nobody/)
+
+    // Its folder, for "Open folder" in the app.
+    c.send({ t: 'folder', rid: 640, id: s.id })
+    expect(fs.realpathSync((await c.wait('folder', (m) => m.rid === 640)).path)).toBe(fs.realpathSync(s.project?.path ?? s.cwd))
+  }, 90000)
+
+  it('pauses idle lines for gaming mode, and only those come back', async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
+    for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
+    const open = (name: string): Promise<string> => new Promise((r) => execFile(process.execPath, [path.join(root, 'resources/cli/sb.mjs'), 'open', 'codex', '--name', name, '--json'], { env, cwd: dir, timeout: 60000 }, (_e, out) => r(JSON.parse(out).data.id)))
+    const [one, two] = [await open('game-one'), await open('game-two')]
+    const s1 = hub.sessions.get(one)!
+    const s2 = hub.sessions.get(two)!
+    s2.kill()
+    await until(() => !s2.alive && s1.state === 'idle')
+    c.send({ t: 'setPerf', rid: 650, mode: 'game' })
+    const on = await c.wait('perf', (m) => m.rid === 650, 15000)
+    expect(on.state.mode).toBe('game')
+    expect(on.message).toMatch(/^Gaming mode is on/)
+    await until(() => !s1.alive)
+    expect(s1.info().paused).toBe(true)
+    await until(() => c.msgs.some((m) => m.t === 'hub' && m.hub.mode === 'game' && m.hub.modeSetUp === true))
+    c.send({ t: 'setPerf', rid: 651, mode: 'normal' })
+    await c.wait('perf', (m) => m.rid === 651, 15000)
+    await until(() => s1.alive)
+    // This one was ended before, by its owner.
+    await sleep(900)
+    expect(s2.alive).toBe(false)
+    c.send({ t: 'specs', rid: 652 })
+    expect((await c.wait('specs', (m) => m.rid === 652, 15000)).specs.groups.length).toBeGreaterThan(1)
+    for (const id of [one, two]) c.send({ t: 'remove', id })
+    await until(() => !hub.sessions.has(one) && !hub.sessions.has(two))
   }, 60000)
 
   it('gives each line its own conversation: resume, switch, duplicate, fork, peers, split', async () => {

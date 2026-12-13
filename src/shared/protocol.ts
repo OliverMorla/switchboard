@@ -178,6 +178,16 @@ export interface ResourceGpu {
   pct?: number
   usedGb?: number
   totalGb?: number
+  /** °C, where the card says. */
+  temp?: number
+}
+
+export interface ResourceDisk {
+  name: string
+  usedGb: number
+  totalGb: number
+  /** °C, where the drive says. */
+  temp?: number
 }
 
 /** How busy the hub's computer is now. What can't be read there is left out. */
@@ -185,13 +195,64 @@ export interface ResourceInfo {
   at: number
   /** The whole computer's processor, percent. */
   cpu?: number
+  /** The processor's temperature, °C (on Apple chips the whole chip's). Windows doesn't give it to programs by itself. */
+  cpuTemp?: number
   gpus: ResourceGpu[]
   /** Space on each local drive, the system's first. */
-  disks: { name: string; usedGb: number; totalGb: number }[]
+  disks: ResourceDisk[]
   /** The computer itself first, then WSL. */
   envs: ResourceEnv[]
   /** Memory of each of your running lines, with everything it started, MB. Left out where it can't be read. */
   lines?: Record<string, number>
+}
+
+/** What the computer is made of (Settings → Performance). */
+export interface SpecGroup {
+  title: string
+  rows: { label: string; value: string }[]
+}
+export interface SystemSpecs {
+  at: number
+  groups: SpecGroup[]
+  /** What holds games back that only you should change. */
+  tips: { title: string; text: string }[]
+}
+
+/** `normal`: the computer's own settings, as they were before a mode changed any. */
+export type PerfMode = 'normal' | 'work' | 'game'
+
+/** One thing a mode does, and whether you want it to. */
+export interface PerfItem {
+  id: string
+  label: string
+  hint: string
+  on: boolean
+  /** The system asks for permission on the computer itself. */
+  admin?: boolean
+  /** In effect now. */
+  active?: boolean
+  /** What came of it last time, when that needs saying: why it couldn't, or what it found. */
+  note?: string
+  failed?: boolean
+}
+
+/** A program open now that gaming mode can close. */
+export interface PerfApp {
+  id: string
+  name: string
+  mb: number
+  on: boolean
+}
+
+export interface PerfState {
+  mode: PerfMode
+  /** When this mode was switched on. */
+  since?: number
+  work: PerfItem[]
+  game: PerfItem[]
+  apps: PerfApp[]
+  /** Changes a mode made that couldn't be put back yet (permission was refused). */
+  left: string[]
 }
 
 export type ResearchKey = 'exa' | 'tavily' | 'jina'
@@ -575,8 +636,12 @@ export interface ChildLine {
   chat?: string
   project?: string
   at: number
+  /** When it was removed from the sidebar (unknown for lines removed before this was kept). */
+  closedAt?: number
   /** Still in the sidebar, and what it's doing. Left out once it's gone from there. */
   state?: SessionState
+  /** The line that opened it; its call sign when known. */
+  parent: { id: string; name?: string }
 }
 
 /** One thing said in a past conversation. */
@@ -803,8 +868,11 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures. */
   api?: number
+  /** Work or gaming mode, when one is on; `modeSetUp` once someone has looked at what they do. */
+  mode?: PerfMode
+  modeSetUp?: boolean
   hostname: string
   platform: NodeJS.Platform | string
   version: string
@@ -1035,8 +1103,8 @@ export type ClientMsg =
   | { t: 'chatResume'; rid: number; agent: string; where: string; id: string; into?: string }
   /** `fresh`: start the agent there without the conversation or a brief. */
   | { t: 'switchSide'; rid: number; id: string; fresh?: boolean }
-  /** The lines this line opened, also ones no longer in the sidebar. */
-  | { t: 'children'; rid: number; id: string }
+  /** The lines this line opened, also ones no longer in the sidebar. Without an id: every line's. */
+  | { t: 'children'; rid: number; id?: string }
   /** Open PowerShell as administrator in a window of its own on the computer (Windows asks first). */
   | { t: 'adminShell'; rid: number; id?: string }
   | { t: 'runInChrome'; rid: number; id: string }
@@ -1046,8 +1114,15 @@ export type ClientMsg =
   | { t: 'openables'; rid: number; id: string }
   /** One path or link the user clicked in a line's terminal: resolved and checked. */
   | { t: 'openPath'; rid: number; id: string; text: string }
+  /** What the computer is made of, and the modes (Settings → Performance). */
+  | { t: 'specs'; rid: number }
+  | { t: 'perf'; rid: number }
+  /** Switch modes, or change what one does: `items` by id, `apps` the programs to close. */
+  | { t: 'setPerf'; rid: number; mode?: PerfMode; which?: 'work' | 'game'; items?: Record<string, boolean>; apps?: string[] }
   /** The web page of the git remote a line's folder has. */
   | { t: 'repo'; rid: number; id: string }
+  /** A line's folder, as a path programs on the hub computer can open (WSL's through its Windows share). */
+  | { t: 'folder'; rid: number; id: string }
   /** The file editor. `path` is below the line's own folder, with `/` between names ('' is the folder itself). */
   | { t: 'files'; rid: number; id: string; path: string }
   | { t: 'fileIndex'; rid: number; id: string }
@@ -1214,6 +1289,9 @@ export type HubMsg =
    */
   | { t: 'chatFeed'; id: string; status: 'ok' | 'empty' | 'unsupported'; reset: boolean; items: ChatItem[]; more: boolean }
   | { t: 'children'; rid: number; children: ChildLine[] }
+  | { t: 'folder'; rid: number; path: string }
+  | { t: 'specs'; rid: number; specs: SystemSpecs }
+  | { t: 'perf'; rid: number; state: PerfState; message?: string }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }

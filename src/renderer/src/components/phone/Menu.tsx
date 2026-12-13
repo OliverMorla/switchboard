@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun } from 'lucide-react'
+import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun } from 'lucide-react'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
 import { useHasResources } from '@/lib/resources'
@@ -75,6 +75,11 @@ export function MenuSheet({ open, onClose }: { open: boolean; onClose: () => voi
               {h.platform === 'win32' && me?.admin && (
                 <SheetRow icon={<ShieldCheck size={20} />} disabled={!online} onClick={go(() => void hub.adminShell())}>
                   PowerShell as administrator
+                </SheetRow>
+              )}
+              {(h.api ?? 1) >= 5 && (
+                <SheetRow icon={<Gauge size={20} />} hint={h.mode === 'game' ? 'Gaming mode is on' : h.mode === 'work' ? 'Work mode is on' : undefined} onClick={go(() => set({ settings: 'performance' }))}>
+                  Modes and specs
                 </SheetRow>
               )}
               <SheetRow icon={<MonitorSmartphone size={20} />} onClick={go(() => set({ settings: 'devices' }))}>

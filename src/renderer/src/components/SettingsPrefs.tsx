@@ -208,6 +208,7 @@ function PushRows() {
 
 const PREFS: { k: keyof UiPrefs; label: string; hint: string }[] = [
   { k: 'resourceHud', label: 'Computer readings', hint: 'Memory, processor, graphics and disk at the foot of the sidebar.' },
+  { k: 'resourceTemps', label: 'Temperatures', hint: 'Beside those readings, where the computer gives them.' },
   { k: 'groupMemory', label: 'Memory per group', hint: 'What a group’s lines take, beside its name in the sidebar. Click it to pause or end them.' },
   { k: 'railTools', label: 'Activity and history buttons', hint: 'In the sidebar. The palette and shortcuts still open them.' },
   { k: 'chromeButton', label: 'Continue in Chrome button', hint: 'Hands a line\'s work to Windows Claude Code with Claude in Chrome on.' },

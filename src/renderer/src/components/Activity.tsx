@@ -36,6 +36,7 @@ const ICON: Record<string, typeof Play> = {
   'line.start': Play,
   'line.end': Square,
   'line.pause': Pause,
+  mode: Gauge,
   'line.remove': Trash2,
   handoff: ArrowRightLeft,
   message: AtSign,

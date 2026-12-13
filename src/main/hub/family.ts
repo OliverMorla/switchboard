@@ -2,9 +2,11 @@ import fs from 'node:fs'
 import type { ChildLine } from '../../shared/protocol'
 
 /** A line another line opened. Kept after it leaves the sidebar, so its work can still be found. */
-export interface ChildRecord extends Omit<ChildLine, 'state'> {
+export interface ChildRecord extends Omit<ChildLine, 'state' | 'parent'> {
   person: string
   parent: string
+  /** The parent's call sign, for when it has left the sidebar too. */
+  parentName?: string
   /** The parent's conversation then: it finds its children again when reopened in a new line. */
   parentChat?: string
 }
@@ -42,6 +44,11 @@ export class Family {
   /** The lines a line opened, newest first. */
   of(person: string, parent: string, chat?: string): ChildRecord[] {
     return this.list.filter((r) => r.person === person && (r.parent === parent || (!!chat && r.parentChat === chat))).sort((a, b) => b.at - a.at)
+  }
+
+  /** Every line that another line opened, newest first. */
+  all(person: string): ChildRecord[] {
+    return this.list.filter((r) => r.person === person).sort((a, b) => b.at - a.at)
   }
 
   /** What's known about a conversation that a line opened. */

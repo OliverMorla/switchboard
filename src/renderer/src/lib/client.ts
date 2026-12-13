@@ -7,6 +7,9 @@ import {
   type ChatInfo,
   type ChildLine,
   type MemoryInfo,
+  type PerfMode,
+  type PerfState,
+  type SystemSpecs,
   type StorageRow,
   type PushDevice,
   type MachineInfo,
@@ -84,6 +87,10 @@ class HubClient {
   /** The web page of the git remote a line's folder has. */
   repo(id: string): Promise<RepoPage | null> {
     return this.request((rid) => ({ t: 'repo', rid, id }))
+  }
+  /** A line's folder, as this computer's programs open it. */
+  folder(id: string): Promise<string | null> {
+    return this.request((rid) => ({ t: 'folder', rid, id }))
   }
   // The file editor (lib/editor.ts): paths are below the line's own folder.
   files(id: string, path: string): Promise<FileEntry[] | null> {
@@ -298,6 +305,12 @@ class HubClient {
         return this.settle(m.rid, m.items)
       case 'repo':
         return this.settle(m.rid, m.page)
+      case 'folder':
+        return this.settle(m.rid, m.path)
+      case 'specs':
+        return this.settle(m.rid, m.specs)
+      case 'perf':
+        return this.settle(m.rid, { state: m.state, message: m.message })
       case 'files':
         return this.settle(m.rid, m.entries)
       case 'fileIndex':
@@ -586,6 +599,17 @@ class HubClient {
     return this.request((rid) => ({ t: 'setMemory', rid, ...caps }))
   }
   /** Get readings of how busy the computer is every few seconds (into the store); use `useResources` for that. */
+  /** What the hub's computer is made of. */
+  specs(): Promise<SystemSpecs | null> {
+    return this.request((rid) => ({ t: 'specs', rid }))
+  }
+  perf(): Promise<{ state: PerfState; message?: string } | null> {
+    return this.request((rid) => ({ t: 'perf', rid }))
+  }
+  /** Switch modes, or change what one does. Can take a while: the computer may ask for permission. */
+  setPerf(o: { mode?: PerfMode; which?: 'work' | 'game'; items?: Record<string, boolean>; apps?: string[] }): Promise<{ state: PerfState; message?: string } | null> {
+    return this.request((rid) => ({ t: 'setPerf', rid, ...o }))
+  }
   watchResources(on: boolean): void {
     this.send({ t: 'watchResources', on })
   }

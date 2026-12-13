@@ -87,6 +87,16 @@ describe('the lines a line opened', () => {
     // The same conversation, reopened in another line.
     expect(back.of('p', 'b', 'chat-1').map((r) => r.id)).toEqual(['x'])
     expect(back.of('p', 'b')).toEqual([])
+    expect(back.all('p').map((r) => r.id)).toEqual(['y', 'x'])
+  })
+  it('keeps when one was closed, until its conversation is open again', () => {
+    const f = new Family(path.join(dir, 'closed.json'))
+    f.note(rec('x', { chat: 'c-x', parentName: 'boss' }))
+    f.note(rec('x', { chat: 'c-x', parentName: 'boss', closedAt: 5 }))
+    expect(f.of('p', 'a')).toMatchObject([{ id: 'x', closedAt: 5, parentName: 'boss' }])
+    f.note(rec('x2', { chat: 'c-x', parentName: 'boss', closedAt: undefined }))
+    expect(f.of('p', 'a')).toHaveLength(1)
+    expect(f.of('p', 'a')[0]).toMatchObject({ id: 'x2', closedAt: undefined })
   })
   it('starts empty from a damaged file', () => {
     const file = path.join(dir, 'bad.json')

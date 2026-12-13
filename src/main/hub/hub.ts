@@ -74,6 +74,8 @@ import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pai
 import { isPrivateV4, lanAddresses } from './lan'
 import { AgentMemoryCap, applyWslDefault, CAP_STEPS, GiB, hasWsl, memoryInfo, setWslMemory, windowsDefaultFor, wslCapGb } from './memory'
 import { placeName, ResourceMonitor } from './resources'
+import { Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
+import { systemSpecs } from './specs'
 import { cleanNics, realPower, restartCommand, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
 import { cleanSchedule, clock, describeSchedule, dueAt, LATE_MS, MAX_SCHEDULES, scheduleInfo, type StoredSchedule } from './schedule'
 import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, updateFor, updateScript, wslVersions } from './setup'
@@ -145,6 +147,24 @@ export interface HubOptions {
   receivedDir?: string
   /** Tests: stand-ins for this computer's network cards, the magic packet and the restart. */
   power?: Partial<PowerDeps>
+  /** Tests: stands in for this computer's settings, programs and administrator prompt. */
+  modeSys?: Sys
+}
+
+/** These programs get the processor after everything else, or normally again. */
+async function giveWay(pids: number[], on: boolean): Promise<void> {
+  if (process.platform === 'darwin') {
+    // Background quality of service: the smaller cores. `renice` couldn't be undone without root.
+    for (const pid of pids) await new Promise<void>((r) => execFile('/usr/sbin/taskpolicy', [on ? '-b' : '-B', '-p', String(pid)], () => r()))
+    return
+  }
+  if (process.platform !== 'win32') return
+  for (const pid of pids)
+    try {
+      os.setPriority(pid, on ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL)
+    } catch {
+      /* it ended meanwhile */
+    }
 }
 
 export interface HubEvents {
@@ -228,6 +248,8 @@ export class Hub extends EventEmitter<HubEvents> {
       owners: { roots: new Map(live.flatMap((x) => (x.pid && !x.inWsl ? [[x.pid, x.id] as const] : []))), ids: new Set(live.map((x) => x.id)) }
     }
   })
+  /** Work and gaming mode (Settings → Performance). */
+  private modes: Modes
   /** Which budget notices went out today. */
   private budgetNote = { day: '', warn: false, over: false }
   private slow?: NodeJS.Timeout
@@ -272,7 +294,6 @@ export class Hub extends EventEmitter<HubEvents> {
   private stopped = false
   /** Restored lines that were running when the hub went down, waiting to start again. */
   private toResume: Session[] = []
-  private resumeTimer?: NodeJS.Timeout
   private scheduleTimer?: NodeJS.Timeout
   private hubTimer?: NodeJS.Timeout
   private screensSavedAt = new Map<string, number>()
@@ -298,6 +319,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.history = new History(path.join(opts.dataDir, 'history'))
     this.store = new LineStore(opts.dataDir)
     this.family = new Family(path.join(opts.dataDir, 'children.json'))
+    this.modes = new Modes(modesFile(opts.dataDir), this.modeLines(), os.cpus()[0]?.model ?? '', () => this.hubSoon(), opts.modeSys)
     this.inbox = new Inbox(path.join(opts.dataDir, 'inbox'), (r) => this.onInbox(r))
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
     this.tools = new Tools(path.join(opts.dataDir, 'tools.yaml'))
@@ -391,7 +413,6 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   async stop(): Promise<void> {
-    clearTimeout(this.resumeTimer)
     clearInterval(this.scheduleTimer)
     clearInterval(this.ticker)
     clearInterval(this.slow)
@@ -405,6 +426,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const ended = Promise.all([...this.sessions.values()].map((s) => s.dispose()))
     this.sessions.clear()
     this.memCap.close()
+    this.modes.stop()
     this.resources.close()
     if (this.remote.enabled && this.remote.mode === 'serve') await serveOff(this.config.data.httpsPort)
     for (const d of this.direct) d.close()
@@ -1566,6 +1588,12 @@ export class Hub extends EventEmitter<HubEvents> {
         const r = checkName(m.name, this.namesIn(s.personId, s.group, s.id))
         if ('error' in r) fail(r.error)
         s.name = (r as { name: string }).name
+        // Its helpers say whose they are by name.
+        for (const k of this.sessions.values()) {
+          if (k.parent?.id !== s.id) continue
+          k.parent = { id: s.id, name: s.name }
+          k.emit('changed')
+        }
         return void s.emit('changed')
       }
       case 'continue': {
@@ -1975,8 +2003,8 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'children': {
         const rid = num(m.rid, 0)
-        if (!s) fail('That line is gone.')
-        return this.send(c, { t: 'children', rid, children: await this.childrenOf(me, s!) })
+        if (m.id !== undefined && !s) fail('That line is gone.')
+        return this.send(c, { t: 'children', rid, children: await this.childrenOf(me, s) })
       }
       case 'adminShell': {
         const rid = num(m.rid, 0)
@@ -2070,6 +2098,30 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'repo': {
         if (!s) fail('That line is gone.')
         return this.send(c, { t: 'repo', rid: num(m.rid, 0), page: await this.repoOf(s!) })
+      }
+      case 'folder': {
+        if (!s) fail('That line is gone.')
+        const f = await this.folderOf(s!)
+        const share = process.platform === 'win32' && f.where === 'wsl'
+        return this.send(c, { t: 'folder', rid: num(m.rid, 0), path: share ? fromWslPath(f.dir, f.distro ?? 'Ubuntu') : f.dir })
+      }
+      case 'specs':
+        return this.send(c, { t: 'specs', rid: num(m.rid, 0), specs: await systemSpecs() })
+      case 'perf':
+        // It lists the programs open on the computer.
+        this.requireAdmin(c)
+        return this.send(c, { t: 'perf', rid: num(m.rid, 0), state: await this.modes.state() })
+      case 'setPerf': {
+        this.requireAdmin(c)
+        const was = this.modes.mode
+        const message = await this.modes.set({
+          ...(m.mode === 'normal' || m.mode === 'work' || m.mode === 'game' ? { mode: m.mode } : {}),
+          ...(m.which === 'work' || m.which === 'game' ? { which: m.which } : {}),
+          ...(m.items && typeof m.items === 'object' ? { items: m.items } : {}),
+          ...(Array.isArray(m.apps) ? { apps: m.apps } : {})
+        })
+        if (this.modes.mode !== was) this.log('system', 'mode', message ?? 'Switched modes', { by: c })
+        return this.send(c, { t: 'perf', rid: num(m.rid, 0), state: await this.modes.state(), message })
       }
       case 'files':
       case 'fileIndex':
@@ -2366,6 +2418,29 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   /** Start an ended line again: its conversation when the agent can resume one, else afresh. */
+  /** What modes may do with lines. */
+  private modeLines(): ModeLines {
+    const sort = (list: Session[]): { paused: string[]; busy: string[] } => {
+      const busy = list.filter((s) => s.state !== 'idle')
+      const idle = list.filter((s) => s.state === 'idle')
+      for (const s of idle) {
+        this.log(s.personId, 'line.pause', `Paused @${s.name} for gaming mode`, { sessionId: s.id })
+        s.pause()
+      }
+      return { paused: idle.map((s) => s.id), busy: busy.map((s) => s.id) }
+    }
+    const pausable = (): Session[] => [...this.sessions.values()].filter((s) => s.alive && s.resumable)
+    return {
+      pauseIdle: () => sort(pausable()),
+      pauseDone: (ids) => sort(pausable().filter((s) => ids.includes(s.id))),
+      // Only the ones still paused: you may have resumed or removed some since.
+      resume: (ids) => this.resumeInTurn(ids.flatMap((id) => this.sessions.get(id) ?? []).filter((s) => s.paused), (s) => s.paused, 'after gaming mode'),
+      calm: async (on) => giveWay(await this.resources.programs(), on),
+      inWsl: () => [...this.sessions.values()].filter((s) => s.alive && s.inWsl).length,
+      live: () => this.liveCount
+    }
+  }
+
   private resumeLine(s: Session, c: Client): void {
     if (s.alive) return
     this.log(s.personId, 'line.start', s.resumable ? `Resumed @${s.name}’s conversation` : `Restarted @${s.name}`, { sessionId: s.id, by: c })
@@ -2662,7 +2737,10 @@ export class Hub extends EventEmitter<HubEvents> {
       if (!this.seenNow(s)) this.notify('attention', `👋 @${s.name} needs you${s.project ? ` in ${s.project.name}` : ''}${note ? `: ${note}` : ''}`, s)
     })
     s.on('spawned', (pid, wsl) => {
-      if (!wsl) this.memCap.add(pid)
+      if (wsl) return
+      this.memCap.add(pid)
+      // What it starts later takes its place in the queue after it.
+      if (this.modes.calm) void giveWay([pid], true)
     })
     s.on('declined', (text) => {
       const next = this.declineTarget(s)
@@ -2719,24 +2797,43 @@ export class Hub extends EventEmitter<HubEvents> {
     }
   }
 
-  /** Lines `s` opened: what they're doing now, or the conversation they left behind. */
-  private async childrenOf(me: PersonRecord, s: Session): Promise<ChildLine[]> {
+  /** A line by id, or the one that has its conversation open now. */
+  private lineOrChat(me: PersonRecord, id: string, chat?: string): Session | undefined {
+    const s = this.sessions.get(id)
+    if (s) return s.personId === me.id ? s : undefined
+    return chat ? [...this.sessions.values()].find((x) => x.personId === me.id && x.chatId === chat) : undefined
+  }
+
+  /** Lines `s` opened (or that any line did): what they're doing now, or the conversation they left behind. */
+  private async childrenOf(me: PersonRecord, s?: Session): Promise<ChildLine[]> {
     this.noteFamily()
-    const list = this.family.of(me.id, s.id, s.chatId)
+    const list = s ? this.family.of(me.id, s.id, s.chatId) : this.family.all(me.id)
     if (!list.length) return []
     // Fills the list that opening a past conversation looks in, and has titles the agents wrote since.
     const chats = await this.chats.list(await this.chatRoots(me)).catch(() => [])
     return list.map((r) => {
-      const live = this.sessions.get(r.id)
+      const live = this.lineOrChat(me, r.id, r.chat)
+      const parent = s ?? this.lineOrChat(me, r.parent, r.parentChat)
       const chat = r.chat ? chats.find((x) => x.agent === r.kind && x.where === r.where && x.id === r.chat) : undefined
-      return { id: r.id, name: r.name, kind: r.kind, title: live?.title ?? chat?.title ?? r.title, where: r.where, project: r.project, at: r.at, ...(chat && { chat: r.chat }), ...(live && { state: live.state }) }
+      return {
+        id: live?.id ?? r.id,
+        name: live?.name ?? r.name,
+        kind: r.kind,
+        title: live?.title ?? chat?.title ?? r.title,
+        where: r.where,
+        project: r.project,
+        at: r.at,
+        parent: { id: parent?.id ?? r.parent, name: parent?.name ?? r.parentName },
+        ...(chat && { chat: r.chat }),
+        ...(live ? { state: live.state } : { closedAt: r.closedAt })
+      }
     })
   }
 
-  private noteFamily(only?: Session): void {
+  private noteFamily(only?: Session, closedAt?: number): void {
     for (const s of only ? [only] : this.sessions.values()) {
       if (!s.parent) continue
-      this.family.note({ person: s.personId, parent: s.parent.id, parentChat: this.sessions.get(s.parent.id)?.chatId, id: s.id, name: s.name, kind: s.base.kind, title: s.title, where: this.sideOf(s), chat: s.chatId, project: s.project?.name, at: s.createdAt })
+      this.family.note({ person: s.personId, parent: s.parent.id, parentName: s.parent.name, parentChat: this.sessions.get(s.parent.id)?.chatId, id: s.id, name: s.name, kind: s.base.kind, title: s.title, where: this.sideOf(s), chat: s.chatId, project: s.project?.name, at: s.createdAt, closedAt })
     }
   }
 
@@ -2746,7 +2843,7 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private removeLine(s: Session): void {
-    this.noteFamily(s)
+    this.noteFamily(s, Date.now())
     this.found.delete(s.id)
     this.log(s.personId, 'line.remove', `Removed @${s.name}`, { sessionId: s.id })
     for (const a of [...this.approvals.values()]) if (a.info.sessionId === s.id) a.done(false, 'The line was removed.')
@@ -2802,6 +2899,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Git state of busy lines, and screens saved for a crash. */
   private slowTick(): void {
     const now = Date.now()
+    this.modes.tick()
     for (const s of this.sessions.values()) {
       if (!s.alive) continue
       const last = this.gitAt.get(s.id) ?? 0
@@ -3095,7 +3193,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const start = { resume: chat!.id }
     // Back under the line that opened it, while that's still here.
     const born = this.family.byChat(me.id, chat!.agent, chat!.id)
-    const parent = born && (this.sessions.get(born.parent) ?? [...this.sessions.values()].find((x) => x.personId === me.id && !!x.chatId && x.chatId === born.parentChat))
+    const parent = born && this.lineOrChat(me, born.parent, born.parentChat)
     const named = (s: Session): Session => {
       // Until the agent names it itself.
       if (chat!.title) {
@@ -4682,19 +4780,24 @@ export class Hub extends EventEmitter<HubEvents> {
   private resumeRestored(): void {
     const queue = this.config.data.options.autoResume ? this.toResume : []
     this.toResume = []
+    this.resumeInTurn(queue, (s) => s.restored, 'after Switchboard restarted')
+  }
+
+  /** Start these again one at a time, while `still` holds and the line limit allows. */
+  private resumeInTurn(queue: Session[], still: (s: Session) => boolean, when: string): void {
     const next = (): void => {
       const s = queue.shift()
-      if (!s) return
+      if (!s || this.stopped) return
       const max = this.config.data.options.maxLive
-      if (this.sessions.get(s.id) === s && !s.alive && s.restored && !(max && this.liveCount >= max)) {
-        this.log(s.personId, 'line.start', s.resumable ? `Resumed @${s.name}’s conversation after Switchboard restarted` : `Restarted @${s.name} after Switchboard restarted`, { sessionId: s.id })
+      if (this.sessions.get(s.id) === s && !s.alive && still(s) && !(max && this.liveCount >= max)) {
+        this.log(s.personId, 'line.start', s.resumable ? `Resumed @${s.name}’s conversation ${when}` : `Restarted @${s.name} ${when}`, { sessionId: s.id })
         try {
           s.restart(s.resumable)
         } catch {
           /* it stays stopped, with its Resume button */
         }
       }
-      this.resumeTimer = setTimeout(next, 400)
+      setTimeout(next, 400).unref()
     }
     next()
   }
@@ -4971,8 +5074,11 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 4,
-      hostname: os.hostname(),
+      api: 5,
+      mode: this.modes.mode,
+      modeSetUp: this.modes.seen,
+      // macOS adds its network suffix: "mac-studio.local".
+      hostname: os.hostname().replace(/\.local$/i, ''),
       platform: process.platform,
       version: this.opts.version,
       local: !c.remote,

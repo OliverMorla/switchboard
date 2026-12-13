@@ -34,7 +34,7 @@ export function Rail() {
           onClick={() => void openLine()}
         >
           <Plus size={15} className="text-flame" />
-          <span className="flex-1 text-left">New line</span>
+          <span className="min-w-0 flex-1 truncate text-left">New line</span>
           <Kbd s={{ a: 'new' }} />
         </button>
         <button
@@ -42,7 +42,7 @@ export function Rail() {
           onClick={() => useStore.setState({ palette: 'projects' })}
         >
           <FolderGit2 size={15} className="text-smoke group-hover:text-fog" />
-          <span className="flex-1 text-left">Open a project</span>
+          <span className="min-w-0 flex-1 truncate text-left">Open a project</span>
           <Kbd s={{ a: 'projects' }} />
         </button>
         <button
@@ -51,7 +51,7 @@ export function Rail() {
           onClick={() => void openGeneral()}
         >
           <MessageCircle size={15} className="text-smoke group-hover:text-fog" />
-          <span className="flex-1 text-left">General chat</span>
+          <span className="min-w-0 flex-1 truncate text-left">General chat</span>
           <Kbd s={{ a: 'general' }} />
         </button>
         <button
@@ -60,7 +60,7 @@ export function Rail() {
           onClick={() => useStore.setState({ palette: 'research' })}
         >
           <Telescope size={15} className="text-smoke group-hover:text-fog" />
-          <span className="flex-1 text-left">Research</span>
+          <span className="min-w-0 flex-1 truncate text-left">Research</span>
           <Kbd s={{ a: 'research' }} />
         </button>
         {railTools && (
@@ -70,7 +70,7 @@ export function Rail() {
           onClick={() => useStore.setState({ history: '' })}
         >
           <HistoryIcon size={15} className="text-smoke group-hover:text-fog" />
-          <span className="flex-1 text-left">Search history</span>
+          <span className="min-w-0 flex-1 truncate text-left">Search history</span>
           <Kbd s={{ a: 'history' }} />
         </button>
         <button
@@ -78,7 +78,7 @@ export function Rail() {
           onClick={openActivity}
         >
           <ActivityIcon size={15} className="text-smoke group-hover:text-fog" />
-          <span className="flex-1 text-left">Activity</span>
+          <span className="min-w-0 flex-1 truncate text-left">Activity</span>
         </button>
           </>
         )}
@@ -436,14 +436,15 @@ function HubHeader() {
 
   return (
     <div className="drag flex h-[var(--titlebar)] flex-none items-center pr-2 pl-[calc(var(--traffic,0px)+14px)]">
-      <div className="no-drag relative">
+      <div className="no-drag relative min-w-0">
         <button
-          className={`flex items-center gap-2.5 rounded-[8px] py-1 pr-2 pl-1.5 ${multi ? 'hover:bg-raise' : 'cursor-default'}`}
+          title={host || hubName || undefined}
+          className={`flex max-w-full items-center gap-2.5 rounded-[8px] py-1 pr-2 pl-1.5 ${multi ? 'hover:bg-raise' : 'cursor-default'}`}
           onClick={() => multi && setOpen((v) => !v)}
         >
           <BrandMark conn={conn} />
-          <span className="text-[13.5px] font-semibold tracking-[-0.01em]">{host || hubName || 'Switchboard'}</span>
-          {multi && <ChevronDown size={13} className="text-smoke" />}
+          <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em]">{host || hubName || 'Switchboard'}</span>
+          {multi && <ChevronDown size={13} className="flex-none text-smoke" />}
         </button>
         {multi && (
           <Menu open={open} onClose={() => setOpen(false)} align="left">

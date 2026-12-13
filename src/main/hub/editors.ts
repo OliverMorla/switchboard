@@ -134,8 +134,8 @@ export function openInEditor(editorId: string | undefined, t: EditorTarget): str
 }
 
 /** A PowerShell single-quoted string. Typographic quotes end one too. */
-const psQuote = (s: string): string => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`
-const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
+export const psQuote = (s: string): string => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`
+export const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
 
 /** The script that asks Windows for an administrator PowerShell in `dir`. */
 export function adminShellScript(shell: string, dir?: string): string {
