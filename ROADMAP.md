@@ -27,7 +27,7 @@ These come before promoting Switchboard widely: they protect users, or they keep
 ### Open-source basics
 
 - [ ] `CONTRIBUTING.md` (setup, `npm run check`, how releases work), plus issue and pull request templates.
-- [ ] A 60-second demo video or GIF for the README: controlling the screen from a phone, an `@codex` handoff, and continuing elsewhere at a usage limit.
+- [x] A demo video and a short loop for the README, plus pictures in dark and light. All made from real captures by `demo/`.
 
 ## Next features
 

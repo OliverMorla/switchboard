@@ -8,7 +8,14 @@ Run Claude Code, Codex, OpenCode, Gemini, Cursor Agent, Antigravity and local op
 [![Latest release](https://img.shields.io/github/v/release/OliverMorla/switchboard?color=ff5a1f)](https://github.com/OliverMorla/switchboard/releases/latest)
 ![Windows · macOS](https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS-555)
 
-![Claude Code and Codex lines side by side in Switchboard](docs/screenshots/lines-dark.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/lines-dark.png">
+    <img src="docs/media/switchboard-loop.webp" width="900" alt="Typing @codex in a Claude Code line sends the work to Codex. A page opens beside the line and updates. A question is answered from a phone.">
+  </picture>
+</p>
+
+<p align="center"><a href="docs/media/switchboard-demo.mp4">Watch the demo (1:14)</a></p>
 
 ## Why Switchboard
 
@@ -43,24 +50,46 @@ Every release's installers are scanned on VirusTotal; the links are in the [rele
 
 **You'll also need:** at least one agent CLI signed in with your own account (Setup installs them for you), and, to reach it from your phone or other machines, either [Tailscale](https://tailscale.com) (secure from anywhere) or the **Local network** option in Settings → Devices (home Wi-Fi, no account needed). Installed apps update themselves from GitHub Releases.
 
-## Screenshots
+## See it
+
+**Your agents, side by side.** Lines are grouped by project, and each one is a real terminal.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/lines-light.png">
+  <img src="docs/media/lines-dark.png" alt="Claude Code and Codex working side by side on the same project, with lines from three more projects in the sidebar">
+</picture>
+
+**Pass work along.** Type `@codex` and your message, in the palette or inside any line.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/mention-light.png">
+  <img src="docs/media/mention-dark.png" alt="The command palette with “@codex write tests for the checkout form”, ready to send to Codex">
+</picture>
+
+**See the page beside the work.** Dev servers open next to the line that runs them.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/browser-light.png">
+  <img src="docs/media/browser-dark.png" alt="A Claude Code line on the left and the checkout page it built in the browser panel on the right">
+</picture>
+
+**Pick it up on your phone.** The same lines, in a Home Screen app over your tailnet: a chat view, one-tap answers, voice mode and push notifications.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/phone-light.png">
+  <img src="docs/media/phone-dark.png" alt="Three phone screens: the list of lines, a line as a chat, and a question with Yes and No buttons">
+</picture>
 
 | | |
 |---|---|
-| ![Two agents side by side, light theme](docs/screenshots/lines-light.png) | ![Message another agent with @](docs/screenshots/mention.png) |
-| Lines side by side, each a real agent terminal | `@codex …` from the palette or inside any line |
-| ![Start a line in any project](docs/screenshots/start.png) | ![Setup checks and installs agents](docs/screenshots/setup.png) |
-| Every installed agent, one keystroke away | Setup installs agents and shows who's signed in |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/limit-light.png"><img src="docs/media/limit-dark.png" alt="A line that ran out of quota, with a button to continue in another agent"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/groups-light.png"><img src="docs/media/groups-dark.png" alt="The memory menu of a project in the sidebar: pause the idle line, pause both, or end both"></picture> |
+| Out of quota? Continue in another agent | See what a project’s lines use, and pause them |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/start-light.png"><img src="docs/media/start-dark.png" alt="An empty pane offering a project and an agent to start"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/history-light.png"><img src="docs/media/history-dark.png" alt="Past chats from Claude Code and Codex, newest first"></picture> |
+| Start any agent in any project | Find any past chat, from any agent |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/editor-light.png"><img src="docs/media/editor-dark.png" alt="The file editor beside a line, with the project’s files and an example .env.local open"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/media/guide-light.png"><img src="docs/media/guide-dark.png" alt="Step three of the setup guide: what the sidebar shows"></picture> |
+| Edit any file, `.env` too | A five-step guide sets it up |
 
-<p>
-  <img src="docs/screenshots/phone-lines.png" width="260" alt="Switchboard's line list on a phone">
-  &nbsp;
-  <img src="docs/screenshots/phone-chat.png" width="260" alt="A Claude Code line on a phone, as a chat">
-  &nbsp;
-  <img src="docs/screenshots/phone-voice.png" width="260" alt="Voice mode, listening">
-</p>
-
-The same lines on a phone: a Home Screen app over your tailnet, with a chat view, voice mode and push notifications.
+<sub>Real captures of the app with a demo workspace: the projects are invented and the agents follow a script.</sub>
 
 ## Set up a new machine
 

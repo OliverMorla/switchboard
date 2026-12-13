@@ -1,0 +1,4 @@
+node_modules
+out
+# Copied here by make.sh from the capture sandbox
+public/captures
