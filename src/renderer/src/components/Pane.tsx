@@ -49,6 +49,7 @@ import { LineHistory } from './LineHistory'
 import { Kbd } from './Kbd'
 import { UsageChip } from './Usage'
 import { FilesPanel, toggleFiles } from './Files'
+import { useFitHead } from '@/lib/fitHead'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -112,6 +113,8 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
   const [editing, setEditing] = useState<'title' | 'name' | null>(null)
   const [menu, setMenu] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const head = useRef<HTMLDivElement>(null)
+  useFitHead(head)
   const editors = useEditors()
   const repo = useRepo(id, menu)
   const editor = usePreferredEditor()
@@ -137,9 +140,9 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
 
   return (
-    <div className="pane-head">
+    <div className="pane-head" ref={head}>
       <SessionLamp id={id} size={9} />
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div data-head-left className="flex min-w-0 flex-1 items-center gap-2.5">
         {editing ? (
           <input
             ref={input}
@@ -154,7 +157,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
           />
         ) : (
           <>
-            <span className="truncate text-[13px] font-medium text-chalk" onDoubleClick={() => setEditing('title')} title="Double-click to rename">
+            <span data-title className="truncate text-[13px] font-medium text-chalk" onDoubleClick={() => setEditing('title')} title="Double-click to rename">
               {s.title}
             </span>
             <button className="call-sign pane-roomy" title="Call sign. Other lines reach this one with it. Click to change." onClick={() => setEditing('name')}>
@@ -164,7 +167,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
           </>
         )}
         {/* Only takes what's left. Shrinking with the title cost it a fraction of a pixel, and so its last letters. */}
-        <span className="hidden min-w-0 flex-[1_1_0%] items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
+        <span className="pane-meta hidden min-w-0 flex-[1_1_0%] items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
           <span className={`truncate ${stepNow ? 'text-fog' : 'font-[family-name:var(--font-term)] text-[11.5px]'}`}>{meta}</span>
           {s.project?.where === 'wsl' && !stepNow && !(ui.sideToggle && s.side) && <span className="tag">WSL</span>}
         </span>
@@ -194,7 +197,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
         {ui.gitChip && <GitChip s={s} />}
         {s.kind !== 'shell' && s.kind !== 'custom' && <LineHistory s={s} pane={index} />}
         {ui.shots && s.shots.length > 0 && (
-          <button className="icon-btn !flex !w-auto items-center gap-1 px-1.5" aria-label={`${s.shots.length} screenshots`} title="Screenshots" onClick={() => useStore.setState({ shots: { sessionId: id } })}>
+          <button className="pane-shots icon-btn !flex !w-auto items-center gap-1 px-1.5" aria-label={`${s.shots.length} screenshots`} title="Screenshots" onClick={() => useStore.setState({ shots: { sessionId: id } })}>
             <Camera size={15} />
             <span className="text-[11.5px] tabular-nums">{s.shots.length}</span>
           </button>
@@ -206,7 +209,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
           </button>
         )}
         {canSplit && (
-          <button className="icon-btn" aria-label="Split pane" title="Split pane" onClick={splitPane}>
+          <button className="pane-split icon-btn" aria-label="Split pane" title="Split pane" onClick={splitPane}>
             <Columns2 size={15} />
           </button>
         )}
@@ -320,7 +323,7 @@ function PortChip({ port, s }: { port: number; s: SessionInfo }) {
     toast(on ? `Copied ${link}` : `Shared. ${link} copied`)
   }
   return (
-    <div className="relative flex items-center" onContextMenu={(e) => (e.preventDefault(), setMenu(true))}>
+    <div className="port-chip relative flex items-center" onContextMenu={(e) => (e.preventDefault(), setMenu(true))}>
       <button className="git-chip !mr-0 !rounded-r-none !pr-1" aria-label={`Open localhost:${port} from @${s.name}`} title={`Open localhost:${port} ${at.here}`} onClick={(e) => openLink(url, otherPlace(e))}>
         <AppWindow size={12.5} aria-hidden />
         <span>:{port}</span>
@@ -365,7 +368,7 @@ function ShareChips({ s }: { s: SessionInfo }) {
         return (
           <button
             key={port}
-            className="git-chip"
+            className="git-chip port-chip"
             data-open={!!on}
             title={on ? `Shared at ${on.url}. Click to copy the link; right-click to stop sharing.` : `Open localhost:${port} from your phone and other computers on your tailnet`}
             onClick={async () => {
@@ -416,7 +419,7 @@ function GitChip({ s }: { s: SessionInfo }) {
         onClick={() => openBranchPicker(s)}
       >
         <GitBranch size={12.5} />
-        <span className="max-w-[140px] truncate">{branch ?? 'detached'}</span>
+        <span className="git-branch max-w-[140px] truncate">{branch ?? 'detached'}</span>
         {count > 0 && <span className="git-count">{count}</span>}
         <ChevronDown size={11} className="-mr-0.5 opacity-60" />
       </button>
@@ -567,7 +570,7 @@ function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
     if (id) toast(`Moved @${s.name} to ${name(to)}${fresh ? ' with an empty chat. The old one is in past chats.' : ''}`)
   }
   return (
-    <div className="relative mr-1">
+    <div className="pane-side relative mr-1">
       <div className="flex h-[26px] rounded-[8px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Where this line runs">
         {(['local', 'wsl'] as const).map((w) => {
           const here = s.side === w

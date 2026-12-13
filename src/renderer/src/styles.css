@@ -407,17 +407,21 @@ textarea {
 .pane {
   container-type: inline-size;
 }
-/* A narrow pane keeps its title. The rest is in the pane's menu, or comes back with the room. */
-@container (max-width: 520px) {
-  .pane-head .pane-wide,
-  .pane-head [data-side-other] {
-    display: none;
-  }
+/* The title keeps its room: lib/fitHead.ts adds steps until it fits. What goes is also in the
+   pane's menu, in Files and links or in the sidebar, or comes back with the room. */
+.pane-head [data-head-left] {
+  overflow: clip;
+  overflow-clip-margin: 4px;
 }
-@container (max-width: 400px) {
-  .pane-head .pane-roomy {
-    display: none;
-  }
+.pane-head[data-tight~='1'] :is(.pane-wide, [data-side-other]),
+.pane-head[data-tight~='2'] .git-branch,
+.pane-head[data-tight~='3'] .usage-track,
+.pane-head[data-tight~='4'] .pane-roomy,
+.pane-head[data-tight~='5'] :is(.usage-chip, .port-chip:has(~ .port-chip)),
+.pane-head[data-tight~='6'] :is(.port-chip, .pane-shots),
+.pane-head[data-tight~='7'] :is(.pane-meta, .pane-split, .git-chip > :last-child:not(.git-count)),
+.pane-head[data-tight~='8'] .pane-side {
+  display: none !important;
 }
 .pane-body {
   position: relative;
