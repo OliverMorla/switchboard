@@ -458,6 +458,8 @@ function lineRow(s) {
     projectId: s.project?.id,
     cwd: s.cwd,
     side: s.side,
+    // A terminal on another computer; agents may use it only when the user allows it.
+    ssh: s.ssh,
     step: s.step,
     note: s.note,
     gate: s.gate,
@@ -794,7 +796,7 @@ const ops = {
       rows.sort((x, y) => (x.project?.name ?? '').localeCompare(y.project?.name ?? '') || x.name.localeCompare(y.name))
       const data = rows.map(lineRow)
       if (!data.length) return ok('No lines are open. Start one with sb open <agent>.', data)
-      const text = data.map((l) => `@${l.name.padEnd(14)} ${String(l.agent).padEnd(12)} ${String(l.state).padEnd(8)} ${(l.project ?? l.cwd ?? '').padEnd(24)} ${l.id}${l.you ? '  (you)' : ''}${l.yours ? '  (opened by you)' : l.parent ? `  (opened by @${l.parent})` : ''}${l.step ? `  · ${l.step}` : ''}`)
+      const text = data.map((l) => `@${l.name.padEnd(14)} ${String(l.agent).padEnd(12)} ${String(l.state).padEnd(8)} ${(l.project ?? l.cwd ?? '').padEnd(24)} ${l.id}${l.you ? '  (you)' : ''}${l.yours ? '  (opened by you)' : l.parent ? `  (opened by @${l.parent})` : ''}${l.ssh ? `  (terminal on ${l.ssh.host}${l.ssh.agents ? '' : ', closed to agents'})` : ''}${l.step ? `  · ${l.step}` : ''}`)
       return ok(text.join('\n'), data)
     })
   },

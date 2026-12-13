@@ -396,6 +396,16 @@ export interface Profile {
   account?: string
   /** An OpenCode line that runs on a model served elsewhere (LM Studio on another machine). */
   remote?: RemoteModel
+  /** A terminal on another computer, over ssh. `agents`: whether other agents may read it and type in it. */
+  ssh?: { host: string; agents: boolean }
+}
+
+/** A computer named in `~/.ssh/config`, and which side's config that is (a Windows hub also has WSL's). */
+export interface SshHost {
+  host: string
+  where: 'local' | 'wsl'
+  /** Its `HostName`, when it has one. */
+  address?: string
 }
 
 /** Another computer on your tailnet, and whether Switchboard runs there. */
@@ -404,6 +414,9 @@ export interface MachineInfo {
   os: string
   online: boolean
   dnsName?: string
+  ips?: string[]
+  /** How this computer signs in to it over ssh, when its ssh config names it. */
+  ssh?: SshHost
   /** Its Switchboard, when one answered on the tailnet. */
   switchboard?: { url: string; version?: string; live?: number }
   /**
@@ -793,6 +806,8 @@ export interface SessionInfo {
   chatId?: string
   /** On a Windows hub: whether the line runs inside WSL or on Windows itself. */
   side?: 'local' | 'wsl'
+  /** A terminal on another computer. `agents`: whether other agents may read it and type in it. */
+  ssh?: { host: string; agents: boolean }
   /** What the agent is doing right now, e.g. "Running npm test". */
   step?: string
   git?: GitStatusInfo
@@ -1098,6 +1113,11 @@ export type ClientMsg =
   | { t: 'chats'; rid: number; q?: string; deep?: boolean; projectId?: string; sessionId?: string }
   | { t: 'remoteProbe'; rid: number; url: string }
   | { t: 'machines'; rid: number; fresh?: boolean }
+  /** The computers this one's ssh config names, and a terminal on one of them (answered with `created`). Only from the hub's own computer. */
+  | { t: 'sshHosts'; rid: number }
+  | { t: 'openSsh'; rid: number; host: string; where: 'local' | 'wsl'; cols: number; rows: number }
+  /** Whether other agents may read a terminal on another computer and type in it. */
+  | { t: 'sshAgents'; id: string; on: boolean }
   | { t: 'remoteAdd'; rid: number; url: string; model: string; name: string; context?: number; label?: string }
   /** Open a past chat in a new line; with `into`, switch that line to it when it can (same agent, side and folder). */
   | { t: 'chatResume'; rid: number; agent: string; where: string; id: string; into?: string }
@@ -1294,6 +1314,7 @@ export type HubMsg =
   | { t: 'perf'; rid: number; state: PerfState; message?: string }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
+  | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
   | { t: 'setupProgress'; rid: number; text: string }

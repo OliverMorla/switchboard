@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronRight, Laptop, Link2, Monitor, PackagePlus, RefreshCw, Server, Smartphone } from 'lucide-react'
+import { ChevronRight, Laptop, Link2, Monitor, PackagePlus, RefreshCw, Server, Smartphone, SquareTerminal } from 'lucide-react'
 import type { MachineInfo, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { resolveTarget, savedHubs, saveHubs, setActiveHubId, type HubTarget } from '@/lib/hubs'
 import { isDesktop, openOutside } from '@/lib/platform'
+import { useCanSsh } from '@/lib/ssh'
 import { toast, useStore } from '@/lib/store'
 import { SendSetup } from '@/components/SendSetup'
 import { RestartComputer, WakeMachine } from '@/components/Power'
@@ -84,6 +85,7 @@ export function Machines() {
   const [busy, setBusy] = useState(false)
   const [sendTo, setSendTo] = useState<MachineInfo | null>(null)
   const admin = useStore((s) => !!s.me?.admin)
+  const canSsh = useCanSsh()
 
   const load = useCallback(async (fresh = false): Promise<void> => {
     setBusy(true)
@@ -191,8 +193,9 @@ export function Machines() {
                           : 'Checking…'
               return (
                 <div key={m.name}>
+                  <div className="flex items-center gap-0.5">
                   <button
-                    className={`group flex h-11 w-full items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise ${m.online ? '' : 'opacity-55'}`}
+                    className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise ${m.online ? '' : 'opacity-55'}`}
                     title={m.dnsName}
                     aria-expanded={m.switchboard ? isOpen || expanded === `pin:${m.name}` : undefined}
                     onClick={() =>
@@ -214,6 +217,12 @@ export function Machines() {
                     {m.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
                     {m.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
                   </button>
+                  {canSsh && m.online && m.ssh && (
+                    <button className="icon-btn flex-none" aria-label={`Open a terminal on ${m.name}`} title={`Open a terminal on ${m.name} (ssh ${m.ssh.host})`} onClick={() => void hub.openSsh(m.ssh!)}>
+                      <SquareTerminal size={15} />
+                    </button>
+                  )}
+                  </div>
                   <AnimatePresence initial={false}>
                     {expanded === `pin:${m.name}` && (
                       <motion.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>

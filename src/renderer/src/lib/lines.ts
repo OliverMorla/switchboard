@@ -91,7 +91,7 @@ export function targets(from?: SessionInfo, projectId?: string): Target[] {
   const st = useStore.getState()
   const where = from ?? { project: projectId ? { id: projectId } : undefined, cwd: undefined }
   const live = Object.values(st.sessions)
-    .filter((s) => s.id !== from?.id && s.state !== 'exited' && sameGroup(s, where))
+    .filter((s) => s.id !== from?.id && s.state !== 'exited' && !s.ssh && sameGroup(s, where))
     .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
   const out: Target[] = live.map((s) => ({ name: s.name, session: s }))
   for (const p of st.profiles) {
@@ -124,12 +124,14 @@ export function lineSubtitle(s: SessionInfo, inGroup = false): string {
   if (s.limit) return s.limit.model ? 'Model limit' : 'Out of quota'
   if (s.state === 'working' && s.step) return s.step
   const label = kindLabel(s.kind)
-  const what = !inGroup && s.project && s.title !== s.project.name ? s.project.name : s.title !== label ? label : null
+  const what = s.ssh ? null : !inGroup && s.project && s.title !== s.project.name ? s.project.name : s.title !== label ? label : null
   const state =
     s.state === 'exited'
-      ? s.restored
-        ? 'Stopped · ready to resume'
-        : `Exit ${s.exitCode ?? '–'}`
+      ? s.ssh
+        ? 'Not connected'
+        : s.restored
+          ? 'Stopped · ready to resume'
+          : `Exit ${s.exitCode ?? '–'}`
       : s.state === 'idle'
         ? what
           ? ago(s.lastActiveAt)

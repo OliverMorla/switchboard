@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { AtSign, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
+import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
@@ -10,6 +10,7 @@ import { useRepo } from '@/lib/repo'
 import { memText } from '@/lib/groupMemory'
 import { isShell, removeFromList } from '@/lib/lines'
 import { useCanPause } from '@/lib/resources'
+import { setAgents, useCanSsh } from '@/lib/ssh'
 import { showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem } from './Menu'
@@ -44,6 +45,7 @@ export function LineContextMenu({
   const canPause = useCanPause() && s.resumable
   const repo = useRepo(s.id, !!at)
   const mb = useStore((st) => st.resources?.lines?.[s.id])
+  const canSsh = useCanSsh()
 
   const copy = (text: string, what: string): void => {
     void navigator.clipboard
@@ -88,17 +90,24 @@ export function LineContextMenu({
         <MenuItem icon={<Copy size={14} />} hint={`@${s.name}`} onClick={() => copy(`@${s.name}`, `@${s.name}`)}>
           Copy call sign
         </MenuItem>
-        {opensHere() && (
+        {s.ssh && canSsh && (
+          <MenuItem icon={<Bot size={14} />} kind="checkbox" checked={s.ssh.agents} hint={s.ssh.agents ? 'On' : 'Off'} onClick={() => setAgents(s, !s.ssh!.agents)}>
+            Let agents use it
+          </MenuItem>
+        )}
+        {opensHere() && !s.ssh && (
           <MenuItem icon={<FolderOpen size={14} />} onClick={() => void openFolder(s.id)}>
             Open folder
           </MenuItem>
         )}
-        <MenuItem icon={<ClipboardCopy size={14} />} onClick={() => copy(s.cwd, 'the folder path')}>
-          Copy folder path
-        </MenuItem>
+        {!s.ssh && (
+          <MenuItem icon={<ClipboardCopy size={14} />} onClick={() => copy(s.cwd, 'the folder path')}>
+            Copy folder path
+          </MenuItem>
+        )}
         <MenuDivider />
         <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: false }} />} onClick={() => void hub.duplicate(s.id, false)}>
-          Duplicate line
+          {s.ssh ? 'Another terminal there' : 'Duplicate line'}
         </MenuItem>
         {canFork && (
           // No shortcut hint here: four keys would cut the label off (the ⋯ menu and key help show it).
@@ -114,7 +123,7 @@ export function LineContextMenu({
             Lines it opened
           </MenuItem>
         )}
-        {hasEditor() && (
+        {hasEditor() && !s.ssh && (
           <MenuItem
             icon={<FilePenLine size={14} />}
             hint={<Kbd s={{ a: 'files' }} />}
@@ -126,12 +135,12 @@ export function LineContextMenu({
             Edit files
           </MenuItem>
         )}
-        {repo && (
+        {repo && !s.ssh && (
           <MenuItem icon={<FolderGit2 size={14} />} onClick={() => openLink(repo.url)}>
             Open on {repo.name}
           </MenuItem>
         )}
-        {editors.map((e) => (
+        {(s.ssh ? [] : editors).map((e) => (
           <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: s.id }, e.id)}>
             Open in {e.name}
           </MenuItem>
@@ -139,12 +148,12 @@ export function LineContextMenu({
         <MenuDivider />
         {ended ? (
           <MenuItem icon={s.resumable ? <Play size={14} /> : <RotateCcw size={14} />} onClick={() => (s.resumable ? hub.resume(s.id) : hub.restart(s.id))}>
-            {s.resumable ? 'Resume conversation' : 'Restart'}
+            {s.resumable ? 'Resume conversation' : s.ssh ? 'Reconnect' : 'Restart'}
           </MenuItem>
         ) : (
           <>
             <MenuItem icon={<RotateCcw size={14} />} onClick={() => hub.restart(s.id)}>
-              Restart line
+              {s.ssh ? 'Reconnect' : 'Restart line'}
             </MenuItem>
             {canPause && (
               <MenuItem icon={<Pause size={14} />} hint={mb ? `frees ${memText(mb)}` : undefined} onClick={() => hub.pause(s.id)}>

@@ -14,6 +14,7 @@ import { deviceInfo } from '@/lib/device'
 import { hasPanel, openLink, togglePanelFocus } from '@/lib/browser'
 import { hasEditor, toggleEditor } from '@/lib/editor'
 import { useRepo } from '@/lib/repo'
+import { useSshHosts } from '@/lib/ssh'
 import { toggleLines, toggleRail } from './PanelControls'
 import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
@@ -60,6 +61,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const many = useStore((s) => s.people.length > 1)
   const host = useStore((s) => s.hub)
   const modes = useHasModes()
+  const sshHosts = useSshHosts()
   const repo = useRepo(focusedId ?? '', !!focusedId)
 
   // Refresh the project list when it's more than a minute old.
@@ -178,6 +180,18 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
               ))}
             </Command.Group>
 
+            {sshHosts.length > 0 && (
+              <Command.Group heading="Other computers">
+                {sshHosts.map((h) => (
+                  <Command.Item key={`${h.where}:${h.host}`} value={`terminal on ssh remote computer ${h.host} ${h.where}`} onSelect={run(() => void hub.openSsh(h))}>
+                    <SquareTerminal size={15} className="text-smoke" />
+                    <span className="flex-1">Terminal on {h.host}</span>
+                    {sshHosts.some((x) => x.host === h.host && x.where !== h.where) && <span className="text-[11.5px] text-smoke">{h.where === 'wsl' ? 'from WSL' : 'from Windows'}</span>}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
             {here !== 'General' && (
               <Command.Group heading="General · no project">
                 <Command.Item value="general chat ask question no project" onSelect={run(() => void openGeneral())}>
@@ -258,7 +272,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
               </Command.Item>
             </Command.Group>
 
-            {focused && focused.state !== 'exited' && (
+            {focused && focused.state !== 'exited' && !focused.ssh && (
               <Command.Group heading={`Hand ${focused.title} to`}>
                 {targets(focused)
                   .slice(0, 5)
@@ -288,7 +302,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                   <RotateCcw size={15} />
                   <span className="flex-1">Restart line</span>
                 </Command.Item>
-                {editors.map((ed) => (
+                {(focused.ssh ? [] : editors).map((ed) => (
                   <Command.Item key={ed.id} value={`open in editor ide ${ed.name}`} onSelect={run(() => openInEditor({ sessionId: focused.id }, ed.id))}>
                     <Code size={15} />
                     <span className="flex-1">Open in {ed.name}</span>

@@ -52,6 +52,8 @@ Before large edits in a project another line is working on, run `sb peers` and c
 
 ## Answer a prompt on a line
 
+Lines marked `terminal on <computer>, closed to agents` in `sb lines` are the user's own SSH terminals. Every command on them is refused until the user allows it; don't look for a way around it, ask the user.
+
 When `sb read` shows the line waiting on a question or menu (a permission prompt, "1. Yes 2. No"):
 
 ```sh

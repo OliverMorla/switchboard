@@ -368,6 +368,12 @@ If a direct connection can't be made, the picture falls back to images sent thro
 
 **Machines:** the sidebar lists your other computers on the tailnet and whether Switchboard runs there. Once you've paired one (Settings → Other hubs, with the link from that machine's Devices page), it shows that machine's lines; click one to switch this window there and open it.
 
+**Terminals on your other computers:** a machine you can reach with SSH has a terminal button in the Machines list, and the command palette has *Terminal on …* for every computer named in your `~/.ssh/config`. On Windows that's the config in your user folder and the one in WSL (once WSL has run), and the terminal signs in from the side that has it. It's a normal `ssh` line: type your password or accept a new host there when it asks. When the other computer goes to sleep or drops off the network, the line says so within a minute, and Reconnect (or Enter) connects again.
+
+- **Agents are kept out.** They can't read such a terminal, type in it, message it or end it through Switchboard, until you turn on *Let agents use it* for that one terminal (the robot button in its header, or its menu). This covers Switchboard's own commands and tools only: an agent that may run commands on your computer can run `ssh` itself, and what it may run is up to that agent's own permissions.
+- **They open only from the computer itself**, not from a phone or another paired device. Once one is open, your paired devices can use it like any other line.
+- What's on these terminals isn't written to disk, so it isn't in the history search and the screen is empty after Switchboard restarts.
+
 **Shared ports:** when a line prints a local URL (`http://localhost:5173`), its header shows a `:5173` chip. Click it (in the desktop app, the arrow beside it, then *Share on your tailnet*) to publish that port on your tailnet (`https://<machine>.<tailnet>.ts.net:5173`, copied for you), then scan the QR code next to it to open your dev server on your phone.
 
 **Titles in the Claude app:** with Claude Code's Remote Control on at startup, a line's session is named `[main] - project: topic`, or `[sub] - …` when another line opened it, so you can tell them apart there. The topic is the name you gave the line, else your first message. With Remote Control off, Claude Code names its sessions itself.

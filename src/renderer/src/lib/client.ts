@@ -13,6 +13,7 @@ import {
   type StorageRow,
   type PushDevice,
   type MachineInfo,
+  type SshHost,
   type SetupReport,
   type SetupSummary,
   type HistoryPage,
@@ -294,6 +295,8 @@ class HubClient {
         return this.settle(m.rid, { chats: m.chats, partial: !!m.partial })
       case 'children':
         return this.settle(m.rid, m.children)
+      case 'sshHosts':
+        return this.settle(m.rid, m.hosts)
       case 'storage':
         return this.settle(m.rid, { rows: m.rows, message: m.message })
       case 'memory':
@@ -462,6 +465,20 @@ class HubClient {
       this.send({ t: 'create', rid, profileId, cwd: opts.cwd, projectId: opts.projectId, general: opts.general || undefined, research: opts.research || undefined, prompt: opts.prompt || undefined, cols: 120, rows: 32 })
     })
   }
+
+  /** A terminal on another computer, over ssh. */
+  openSsh(h: SshHost, pane?: number): Promise<string | null> {
+    const rid = ++this.rid
+    return new Promise((resolve) => {
+      this.waiters.set(rid, { pane, resolve: resolve as (v: unknown) => void })
+      this.send({ t: 'openSsh', rid, host: h.host, where: h.where, cols: 120, rows: 32 })
+    })
+  }
+  /** The computers this one's ssh config names. */
+  sshHosts(): Promise<SshHost[] | null> {
+    return this.request((rid) => ({ t: 'sshHosts', rid }))
+  }
+  sshAgents = (id: string, on: boolean): void => this.send({ t: 'sshAgents', id, on })
 
   /** Continue this line's work in Windows Claude Code with Claude in Chrome on. */
   runInChrome(id: string, pane?: number): Promise<string | null> {

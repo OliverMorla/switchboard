@@ -113,6 +113,7 @@ function projectOf(s: SessionInfo): {
       title: s.project.display,
       target: { projectId: s.project.id }
     }
+  if (s.ssh) return { key: `ssh:${s.ssh.host}`, label: s.ssh.host, title: `Terminals on ${s.ssh.host}`, target: { like: s.id } }
   return {
     key: `d:${s.cwd}`,
     label: folderName(s.cwd),

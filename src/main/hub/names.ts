@@ -3,7 +3,7 @@ import type { AgentDef, Profile } from '../../shared/protocol'
 
 /** The call sign a new line starts from: the agent id (`claude`), else the line's name. */
 export function baseName(profile: Profile, agents: AgentDef[]): string {
-  if (profile.remote) return slugName(profile.name)
+  if (profile.remote || profile.ssh) return slugName(profile.name)
   if (agents.some((a) => a.id === profile.kind)) return profile.account ? slugName(`${profile.kind}-${profile.account}`) : profile.kind
   if (profile.kind === 'shell' || profile.kind === 'wsl') return profile.kind
   return slugName(profile.name)

@@ -28,7 +28,7 @@ export interface TailnetSelf {
   ip?: string
   /** The Tailscale account this machine is signed in to (you@example.com). */
   login?: string
-  peers: { name: string; os: string; online: boolean; dnsName?: string }[]
+  peers: { name: string; os: string; online: boolean; dnsName?: string; ips?: string[] }[]
 }
 
 export type TailnetProblem = { error: string; fix?: 'install' | 'login' | 'up'; actionUrl?: string }
@@ -68,12 +68,13 @@ export async function tailnetStatus(): Promise<TailnetSelf | TailnetProblem> {
       dnsName: String(self.DNSName ?? '').replace(/\.$/, ''),
       ip: (self.TailscaleIPs as string[] | undefined)?.find((ip) => ip.includes('.')),
       login: (j.User?.[String(self.UserID)]?.LoginName as string | undefined) || undefined,
-      peers: Object.values((j.Peer ?? {}) as Record<string, { HostName: string; OS: string; Online: boolean; DNSName?: string }>).map((p) => ({
+      peers: Object.values((j.Peer ?? {}) as Record<string, { HostName: string; OS: string; Online: boolean; DNSName?: string; TailscaleIPs?: string[] }>).map((p) => ({
         // Windows' automatic names (WIN-8C3K1XZ7Q2M, DESKTOP-…) say nothing; the tailnet name does.
         name: /^(WIN|DESKTOP|LAPTOP)-[A-Z0-9]{5,}$/i.test(p.HostName) && p.DNSName ? String(p.DNSName).split('.')[0]! : p.HostName,
         os: p.OS,
         online: !!p.Online,
-        dnsName: p.DNSName ? String(p.DNSName).replace(/\.$/, '') : undefined
+        dnsName: p.DNSName ? String(p.DNSName).replace(/\.$/, '') : undefined,
+        ips: Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs.map(String) : undefined
       }))
     }
   } catch {

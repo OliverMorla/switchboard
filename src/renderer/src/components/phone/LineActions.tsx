@@ -71,10 +71,10 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
       )}
       {ended && (
         <SheetRow icon={s.resumable ? <Play size={20} /> : <RotateCcw size={20} />} onClick={run(() => (s.resumable ? hub.resume(s.id) : hub.restart(s.id)))}>
-          {s.resumable ? 'Resume' : 'Start again'}
+          {s.resumable ? 'Resume' : s.ssh ? 'Connect again' : 'Start again'}
         </SheetRow>
       )}
-      {inside && (
+      {inside && !s.ssh && (
         <SheetRow icon={<Paperclip size={20} />} onClick={run(() => toggleFiles(s.id))}>
           Files and links
         </SheetRow>
@@ -89,7 +89,7 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
           Branch
         </SheetRow>
       )}
-      {!ended && targets(s).length > 0 && (
+      {!ended && !s.ssh && targets(s).length > 0 && (
         <>
           <SheetRow icon={<ArrowRightLeft size={20} />} onClick={() => go('continue')}>
             Continue in another agent

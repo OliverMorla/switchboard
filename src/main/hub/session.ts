@@ -352,7 +352,7 @@ export class Session extends EventEmitter<SessionEvents> {
       this.gate = undefined
       this.menu = undefined
       this.held = []
-      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${this.paused ? 'Line paused' : `Line ended · exit ${exitCode}`} · ${this.enterHint}\x1b[0m\r\n`)
+      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${this.paused ? 'Line paused' : this.endText(exitCode)} · ${this.enterHint}\x1b[0m\r\n`)
       this.mirror.write('', () => this.flushHistory(true))
       this.emit('changed')
     })
@@ -373,8 +373,15 @@ export class Session extends EventEmitter<SessionEvents> {
     return !!this.proc && this.viaWsl
   }
 
+  /** ssh itself ends with 255 when it couldn't connect or lost the connection. */
+  private endText(code: number): string {
+    const host = this.base.ssh?.host
+    return !host ? `Line ended · exit ${code}` : code === 255 ? `Not connected to ${host}` : `Signed out of ${host}`
+  }
+
   /** What Enter does in this line once it has ended (the hub resumes it on Enter). */
   get enterHint(): string {
+    if (this.base.ssh) return 'press Enter to connect again'
     return this.canResume ? 'press Enter to resume the conversation' : 'press Enter to start it again'
   }
 
@@ -633,7 +640,7 @@ export class Session extends EventEmitter<SessionEvents> {
       }
     }
     this.handedTo = undefined
-    this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${resume ? 'Resuming…' : 'Restarting…'}\x1b[0m\r\n`)
+    this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${resume ? 'Resuming…' : this.base.ssh ? 'Connecting…' : 'Restarting…'}\x1b[0m\r\n`)
     this.start(resume)
   }
 
@@ -788,13 +795,14 @@ export class Session extends EventEmitter<SessionEvents> {
       this.menu = menu
       changed = true
     }
-    const links = findAuthLinks(this.logicalLines())
+    // Another computer's links and ports mean nothing on this one.
+    const links = this.base.ssh ? [] : findAuthLinks(this.logicalLines())
     // Shown while the link is on screen; gone once the sign-in moves on.
     if (links.join() !== this.links.join()) {
       this.links = links
       changed = true
     }
-    const ports = findPorts(lines)
+    const ports = this.base.ssh ? [] : findPorts(lines)
     if (ports.some((p) => !this.ports.includes(p))) {
       this.ports = [...this.ports, ...ports.filter((p) => !this.ports.includes(p))].slice(-6)
       changed = true
@@ -893,7 +901,8 @@ export class Session extends EventEmitter<SessionEvents> {
       agentKeys: !!this.base.agentKeys,
       note: this.note,
       project: this.projectTag,
-      side: process.platform === 'win32' ? (runsInWsl(this.base, this.project) ? 'wsl' : 'local') : undefined,
+      ssh: this.base.ssh,
+      side: process.platform === 'win32' && !this.base.ssh ? (runsInWsl(this.base, this.project) ? 'wsl' : 'local') : undefined,
       step: this.step,
       git: this.git,
       handedTo: this.handedTo,

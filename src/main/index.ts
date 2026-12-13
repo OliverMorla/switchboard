@@ -22,7 +22,9 @@ const isWin = process.platform === 'win32'
 const background = process.argv.includes('--background')
 
 // `--quit` (Quit Switchboard in the taskbar icon's menu) goes to the running app; with none running, there's nothing to do.
-if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) app.quit()
+/** Only here to pass a message to the app that's already running (show yourself, or quit). */
+const messenger = !app.requestSingleInstanceLock() || process.argv.includes('--quit')
+if (messenger) app.quit()
 
 const userData = app.getPath('userData')
 // Remote input and the controller bridge build their own small programs here (winhelper.ts).
@@ -68,9 +70,11 @@ let win: BrowserWindow | null = null
 /** The Switchboard window you used last, which the summon key brings back. */
 let lastFocused: BrowserWindow | null = null
 let tray: Tray | null = null
-let quitting = false
+let quitting = messenger
 
 async function hubTarget(): Promise<{ port: number; token: string }> {
+  // Windows and this app's own link ask again as soon as the hub goes: that mustn't start a new one.
+  if (quitting) throw new Error('Switchboard is quitting.')
   const h = await ensureHub(hubPaths)
   keepOut({ port: h.port })
   return { port: h.port, token: token() }
@@ -266,6 +270,7 @@ async function stopHub(): Promise<void> {
     if (r.response !== 0) return
     dropEdits = true
   }
+  quitting = true
   link.send({ t: 'shutdown' })
   await waitGone(userData)
   quitApp()
@@ -420,6 +425,8 @@ app.on('will-quit', () => {
 })
 
 void app.whenReady().then(async () => {
+  // It can still get this far before it's gone, and would start a hub right after the one it ended.
+  if (messenger) return
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()

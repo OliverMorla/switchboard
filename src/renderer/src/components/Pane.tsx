@@ -5,6 +5,8 @@ import {
   ArrowRightLeft,
   AtSign,
   Ban,
+  Bot,
+  BotOff,
   Camera,
   ChevronDown,
   Code,
@@ -38,6 +40,7 @@ import { useRepo } from '@/lib/repo'
 import { hasPanel, openLink, otherPlace, placesOf } from '@/lib/browser'
 import { shortPath } from '@/lib/platform'
 import { useCanPause } from '@/lib/resources'
+import { setAgents, useCanSsh } from '@/lib/ssh'
 import { closePane, focusPane, showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Launcher } from './Launcher'
 import { SessionLamp, STATE_TEXT } from './Lamp'
@@ -107,6 +110,35 @@ function FilesButton({ id }: { id: string }) {
   )
 }
 
+/** Whether other agents may use this terminal on another computer: shown always, changed only from this one. */
+function AgentsButton({ s }: { s: SessionInfo }) {
+  const can = useCanSsh()
+  const on = !!s.ssh?.agents
+  return (
+    <button
+      className="icon-btn pane-roomy"
+      aria-label={`Let agents use this terminal on ${s.ssh!.host}`}
+      aria-pressed={on}
+      data-on={on}
+      disabled={!can}
+      title={on ? 'Agents can read this terminal and type in it. Click to keep them out.' : 'Agents can’t read this terminal or type in it. Click to let them.'}
+      onClick={() => setAgents(s, !on)}
+    >
+      {on ? <Bot size={15} /> : <BotOff size={15} />}
+    </button>
+  )
+}
+
+/** The same switch in the line's menu, for a header too narrow to show the button. */
+function AgentsItem({ s }: { s: SessionInfo }) {
+  const on = !!s.ssh?.agents
+  return useCanSsh() ? (
+    <MenuItem icon={<Bot size={14} />} kind="checkbox" checked={on} hint={on ? 'On' : 'Off'} onClick={() => setAgents(s, !on)}>
+      Let agents use it
+    </MenuItem>
+  ) : null
+}
+
 function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit: boolean }) {
   const s = useStore((st) => st.sessions[id])!
   const home = useStore((st) => st.hub?.homeDir)
@@ -132,10 +164,10 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
     setEditing(null)
   }
   const label = kindLabel(s.kind)
-  const where = s.project ? s.project.display : shortPath(s.cwd, home)
+  const where = s.ssh ? `ssh ${s.ssh.host}` : s.project ? s.project.display : shortPath(s.cwd, home)
   const stepNow = ui.steps && s.state === 'working' && !!s.step
-  const meta = stepNow ? s.step! : `${s.title !== label ? `${label} · ` : ''}${where}`
-  const hand = s.state !== 'exited' ? targets(s) : []
+  const meta = stepNow ? s.step! : `${s.title !== label && !s.ssh ? `${label} · ` : ''}${where}`
+  const hand = s.state !== 'exited' && !s.ssh ? targets(s) : []
   // Agents that can copy a conversation (agents.yaml `fork`).
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
 
@@ -202,8 +234,8 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             <span className="text-[11.5px] tabular-nums">{s.shots.length}</span>
           </button>
         )}
-        <FilesButton id={id} />
-        {editor && (
+        {s.ssh ? <AgentsButton s={s} /> : <FilesButton id={id} />}
+        {editor && !s.ssh && (
           <button className="icon-btn pane-roomy" aria-label={`Open in ${editor.name}`} title={`Open in ${editor.name}`} onClick={() => openInEditor({ sessionId: id }, editor.id)}>
             <Code size={15} />
           </button>
@@ -236,7 +268,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
               </>
             )}
             <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: false }} />} onClick={() => void hub.duplicate(id, false, index)}>
-              Duplicate line
+              {s.ssh ? 'Another terminal there' : 'Duplicate line'}
             </MenuItem>
             {canFork && (
               <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: true }} />} onClick={() => void hub.duplicate(id, true, index).then((nid) => nid && toast(`Opened a copy of @${s.name}'s conversation`))}>
@@ -255,25 +287,30 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
                 Lines it opened
               </MenuItem>
             )}
-            <MenuItem icon={<FilePenLine size={14} />} hint={<Kbd s={{ a: 'files' }} />} onClick={openEditor}>
-              Edit files
-            </MenuItem>
-            {repo && (
+            {!s.ssh && (
+              <MenuItem icon={<FilePenLine size={14} />} hint={<Kbd s={{ a: 'files' }} />} onClick={openEditor}>
+                Edit files
+              </MenuItem>
+            )}
+            {repo && !s.ssh && (
               <MenuItem icon={<FolderGit2 size={14} />} onClick={() => openLink(repo.url)}>
                 Open on {repo.name}
               </MenuItem>
             )}
             {/* Also buttons in the header, but a narrow pane hides those. */}
-            <MenuItem icon={<Paperclip size={14} />} onClick={() => toggleFiles(id)}>
-              Files and links
-            </MenuItem>
-            {editors.map((e) => (
+            {!s.ssh && (
+              <MenuItem icon={<Paperclip size={14} />} onClick={() => toggleFiles(id)}>
+                Files and links
+              </MenuItem>
+            )}
+            {s.ssh && <AgentsItem s={s} />}
+            {(s.ssh ? [] : editors).map((e) => (
               <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: id }, e.id)}>
                 Open in {e.name}
               </MenuItem>
             ))}
             <MenuItem icon={<RotateCcw size={14} />} onClick={() => hub.restart(id)}>
-              Restart line
+              {s.ssh ? 'Reconnect' : 'Restart line'}
             </MenuItem>
             {s.state !== 'exited' ? (
               <>
@@ -519,7 +556,9 @@ function EndedBar({ s }: { s: SessionInfo }) {
       transition={{ duration: 0.24, ease }}
     >
       <span className="min-w-0 flex-1 text-[13px] text-fog">
-        {s.paused ? (
+        {s.ssh ? (
+          s.exitCode === 255 || s.restored ? `Not connected to ${s.ssh.host}. It may be asleep or offline.` : `Signed out of ${s.ssh.host}`
+        ) : s.paused ? (
           'Paused. Its memory is free again.'
         ) : s.restored ? (
           'Stopped when Switchboard restarted'
@@ -529,7 +568,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
           </>
         )}
         {/* The hub takes Enter typed into an ended line as this bar's main button. */}
-        <span className="block text-[12px] text-fog">Press Enter in the line to {s.resumable ? 'resume' : 'restart'}</span>
+        <span className="block text-[12px] text-fog">Press Enter in the line to {s.ssh ? 'connect again' : s.resumable ? 'resume' : 'restart'}</span>
       </span>
       <button className="btn btn-ghost !h-8" title={s.chatId && 'Its chat is kept in past chats'} onClick={() => removeFromList(s)}>
         Remove from list
@@ -545,7 +584,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
         </>
       ) : (
         <button className="btn btn-primary !h-8" onClick={() => hub.restart(s.id)}>
-          <RotateCcw size={14} /> Restart
+          <RotateCcw size={14} /> {s.ssh ? 'Reconnect' : 'Restart'}
         </button>
       )}
     </motion.div>
