@@ -15,7 +15,7 @@ Run Claude Code, Codex, OpenCode, Gemini, Cursor Agent, Antigravity and local op
   </picture>
 </p>
 
-<p align="center"><a href="docs/media/switchboard-demo.mp4">Watch the demo (1:14)</a></p>
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/OliverMorla/switchboard@main/docs/media/switchboard-demo.mp4">Watch the demo (1:14)</a></p>
 
 ## Why Switchboard
 
@@ -159,6 +159,9 @@ Renderer (React) ── same UI in the window, in a phone browser, or in another
 | Message an agent (`@…`) | Ctrl ⇧ M | ⌘ ⇧ M |
 | Activity and stop all | Ctrl ⇧ A | ⌘ ⇧ A |
 | Browser panel, and back to the line (desktop app) | Ctrl ⇧ U | ⌘ ⇧ U |
+| File editor | Ctrl ⇧ I | ⌘ ⇧ I |
+| Hide or show the sidebar | Ctrl ⇧ S | ⌘ ⇧ S |
+| Hide the line, so the editor or browser panel gets its room | Ctrl ⇧ X | ⌘ ⇧ X |
 | New window | Ctrl ⇧ N | ⌘ ⇧ N |
 | Settings | Ctrl , | ⌘ , |
 | All shortcuts (also the keyboard button in the sidebar) | F1 or Ctrl Alt H | F1 or ⌘ / |
