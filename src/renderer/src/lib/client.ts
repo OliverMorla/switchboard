@@ -5,6 +5,8 @@ import {
   type GitRefs,
   type HistoryHit,
   type ChatInfo,
+  type ChildLine,
+  type MemoryInfo,
   type StorageRow,
   type PushDevice,
   type MachineInfo,
@@ -23,6 +25,8 @@ import {
 } from '@shared/protocol'
 import type { HubTarget } from './hubs'
 import type { Openable } from '@shared/openables'
+import type { FileEntry, FileRead, FileSaved, FileText } from '@shared/files'
+import type { RepoPage } from '@shared/repo'
 import { resyncPush } from './push'
 import { loadSettings, screenFit, viewerCaps } from './stream'
 import { desktop } from './platform'
@@ -76,6 +80,23 @@ class HubClient {
   /** The path or link the user clicked in a line's terminal, if it exists. */
   openPath(id: string, text: string): Promise<Openable[] | null> {
     return this.request((rid) => ({ t: 'openPath', rid, id, text }))
+  }
+  /** The web page of the git remote a line's folder has. */
+  repo(id: string): Promise<RepoPage | null> {
+    return this.request((rid) => ({ t: 'repo', rid, id }))
+  }
+  // The file editor (lib/editor.ts): paths are below the line's own folder.
+  files(id: string, path: string): Promise<FileEntry[] | null> {
+    return this.request((rid) => ({ t: 'files', rid, id, path }))
+  }
+  fileIndex(id: string): Promise<string[] | null> {
+    return this.request((rid) => ({ t: 'fileIndex', rid, id }))
+  }
+  fileRead(id: string, path: string, known?: string): Promise<FileRead | null> {
+    return this.request((rid) => ({ t: 'fileRead', rid, id, path, known }))
+  }
+  fileSave(id: string, path: string, f: Pick<FileText, 'text' | 'eol' | 'enc'> & { base: string | null }): Promise<FileSaved | null> {
+    return this.request((rid) => ({ t: 'fileSave', rid, id, path, ...f }))
   }
   /** A found file, served sandboxed to this signed-in device. */
   fileUrl(sessionId: string, item: Openable, download = false): string {
@@ -186,10 +207,10 @@ class HubClient {
           pinError: null
         })
         if (m.me) localStorage.setItem(LAST_PERSON, m.me.id)
-        // First run on the hub computer: start at Setup, so a new person installs and signs in.
+        // First run on the hub computer: the setup guide, then Setup, so a new person installs and signs in.
         if (m.me?.admin && m.hub.local && !localStorage.getItem('sb.setupSeen')) {
           localStorage.setItem('sb.setupSeen', '1')
-          useStore.setState({ settings: 'setup' })
+          useStore.setState({ guide: { first: true } })
         }
         if (m.me && m.hub.ticket) sessionStorage.setItem('sb.ticket', m.hub.ticket)
         if (!samePerson) restorePanes()
@@ -260,12 +281,31 @@ class HubClient {
         return this.settle(m.rid, { hits: m.hits, more: m.more })
       case 'historyPage':
         return this.settle(m.rid, m.page)
+      case 'chatFeed':
+        return this.onFeed?.(m)
       case 'chats':
         return this.settle(m.rid, { chats: m.chats, partial: !!m.partial })
+      case 'children':
+        return this.settle(m.rid, m.children)
       case 'storage':
         return this.settle(m.rid, { rows: m.rows, message: m.message })
+      case 'memory':
+        return this.settle(m.rid, m.info)
+      case 'resources':
+        useStore.setState({ resources: m.info })
+        return this.settle(m.rid, m.info)
       case 'openables':
         return this.settle(m.rid, m.items)
+      case 'repo':
+        return this.settle(m.rid, m.page)
+      case 'files':
+        return this.settle(m.rid, m.entries)
+      case 'fileIndex':
+        return this.settle(m.rid, m.paths)
+      case 'fileRead':
+        return this.settle(m.rid, m.file)
+      case 'fileSaved':
+        return this.settle(m.rid, m.result)
       case 'pushDevices':
         if (m.rid) this.settle(m.rid, m.list)
         useStore.setState({ pushDevices: m.list })
@@ -291,7 +331,7 @@ class HubClient {
         return this.settle(m.rid, m.setup)
       case 'done':
         if (m.id && /^[0-9a-f]{10}$/.test(m.id)) showSession(m.id)
-        return this.settle(m.rid, { message: m.message, id: m.id })
+        return this.settle(m.rid, { message: m.message, id: m.id, held: m.held })
       case 'activity': {
         if (m.rid !== undefined) return this.settle(m.rid, m.entries)
         // Live entries: prepend while the timeline is open.
@@ -420,15 +460,28 @@ class HubClient {
   }
 
   /** Restart a line on the other side (Windows ⇄ WSL), opening the new one in the same pane. */
-  switchSide(id: string, pane?: number): Promise<string | null> {
+  switchSide(id: string, pane?: number, fresh = false): Promise<string | null> {
     const rid = ++this.rid
     return new Promise((resolve) => {
       this.waiters.set(rid, { pane, resolve: resolve as (v: unknown) => void })
-      this.send({ t: 'switchSide', rid, id })
+      this.send({ t: 'switchSide', rid, id, fresh })
     })
   }
 
+  /** Lines this one opened, also the ones that left the sidebar. */
+  children(id: string): Promise<ChildLine[] | null> {
+    return this.request((rid) => ({ t: 'children', rid, id }))
+  }
+
+  /** PowerShell as administrator, in its own window on the computer. Windows asks there first. */
+  async adminShell(id?: string): Promise<void> {
+    toast(this.isLocal ? 'Windows will ask for permission.' : 'Windows asks on the computer’s screen. To approve it from here, open that screen with Sign-in screen access on.')
+    if (await this.request((rid) => ({ t: 'adminShell', rid, id }))) toast('PowerShell is open as administrator, in its own window.')
+  }
+
   kill = (id: string): void => this.send({ t: 'kill', id })
+  /** End a line to free its memory, keeping it to resume later. */
+  pause = (id: string): void => this.send({ t: 'pause', id })
   restart = (id: string): void => this.send({ t: 'restart', id })
   resume = (id: string): void => this.send({ t: 'resume', id })
   remove = (id: string): void => this.send({ t: 'remove', id })
@@ -440,6 +493,36 @@ class HubClient {
   /** Your answer to a risky step. */
   approve = (id: string, allow: boolean): void => this.send({ t: 'approve', id, allow })
   removeShot = (id: string, shotId: string): void => this.send({ t: 'removeShot', id, shotId })
+
+  /** A line's live conversation arrives here (lib/feed.ts). */
+  onFeed: ((m: Extract<HubMsg, { t: 'chatFeed' }>) => void) | null = null
+
+  /** Type a message into a line's agent, with files already uploaded to it. Null when it was turned down. */
+  say(id: string, text: string, files: string[], o: { voice?: boolean; brief?: boolean } = {}): Promise<{ held?: string } | null> {
+    return this.request((rid) => ({ t: 'say', rid, id, text, files, ...o }))
+  }
+  /** Pick option `n` (1-based) of the question on a line's screen. */
+  answer(id: string, n: number, label: string): Promise<{ id?: string } | null> {
+    return this.request((rid) => ({ t: 'answer', rid, id, n, label }))
+  }
+  /** Stop what the agent is doing, like Esc at its terminal. */
+  interrupt(id: string): void {
+    this.input(id, '\x1b')
+    // OpenCode asks for it twice.
+    if (useStore.getState().sessions[id]?.kind === 'opencode') setTimeout(() => this.input(id, '\x1b'), 200)
+  }
+
+  /** Send a file to go with a message to a line. */
+  upload(sessionId: string, file: File, onProgress?: (done: number) => void): Promise<{ id: string; name: string }> {
+    return this.post(`/upload/${sessionId}?name=${encodeURIComponent(file.name || 'photo.jpg')}`, file, onProgress) as Promise<{ id: string; name: string }>
+  }
+  /** A file you sent with a message. */
+  uploadUrl = (sessionId: string, id: string): string => `${this.httpBase}/upload/${sessionId}/${id}?k=${encodeURIComponent(useStore.getState().hub?.ticket ?? '')}`
+  /** What was said in a recording, through the hub's speech server. */
+  async transcribe(audio: Blob): Promise<string> {
+    const r = await this.post(`/voice/transcribe?type=${encodeURIComponent(audio.type)}`, audio)
+    return String((r as { text?: string }).text ?? '')
+  }
 
   /** `@name message`. Resolves with the line that got it. */
   message(to: string, text: string, o: { from?: string; projectId?: string; attach?: boolean } = {}): Promise<{ id: string; name: string } | null> {
@@ -494,6 +577,17 @@ class HubClient {
   /** Your agents' chats and caches on this computer; deleting answers with the new totals and a summary. */
   storage(): Promise<{ rows: StorageRow[]; message?: string } | null> {
     return this.request((rid) => ({ t: 'storage', rid }))
+  }
+  /** The memory caps on agents (Settings → Limits), and setting one (GB, 0 = none). */
+  memory(): Promise<MemoryInfo | null> {
+    return this.request((rid) => ({ t: 'memory', rid }))
+  }
+  setMemory(caps: { windowsGb?: number; wslGb?: number }): Promise<MemoryInfo | null> {
+    return this.request((rid) => ({ t: 'setMemory', rid, ...caps }))
+  }
+  /** Get readings of how busy the computer is every few seconds (into the store); use `useResources` for that. */
+  watchResources(on: boolean): void {
+    this.send({ t: 'watchResources', on })
   }
   purgeChats(key: string, days: number): Promise<{ rows: StorageRow[]; message?: string } | null> {
     return this.request((rid) => ({ t: 'purgeChats', rid, key, days }))
@@ -590,22 +684,27 @@ class HubClient {
   clipUrl = (path: string): string => `${this.httpBase}${path}?k=${encodeURIComponent(useStore.getState().hub?.ticket ?? '')}`
 
   /** Sends a file to the computer being viewed (it lands in Downloads\Switchboard). Resolves to the saved name. */
-  screenUpload(file: File, onProgress?: (done: number) => void): Promise<string> {
+  async screenUpload(file: File, onProgress?: (done: number) => void): Promise<string> {
+    return ((await this.post(`/screen/upload?name=${encodeURIComponent(file.name)}`, file, onProgress)) as { name: string }).name
+  }
+
+  /** Posts a file to the hub with this device's sign-in ticket, and resolves to its JSON answer. */
+  private post(path: string, file: Blob, onProgress?: (done: number) => void): Promise<object> {
     const k = encodeURIComponent(useStore.getState().hub?.ticket ?? '')
-    const url = `${this.httpBase}/screen/upload?k=${k}&name=${encodeURIComponent(file.name)}`
+    const url = `${this.httpBase}${path}&k=${k}`
     return new Promise((resolve, reject) => {
       const x = new XMLHttpRequest()
       x.open('POST', url)
       x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total)
       x.onload = () => {
-        let body: { name?: string; error?: string } = {}
+        let body: { error?: string } | null = null
         try {
           body = JSON.parse(x.responseText)
         } catch {
           /* not JSON */
         }
-        if (x.status === 200 && body.name) resolve(body.name)
-        else reject(new Error(body.error ?? `Sending failed (${x.status}).`))
+        if (x.status === 200 && body) resolve(body)
+        else reject(new Error(body?.error ?? `Sending failed (${x.status}).`))
       }
       x.onerror = () => reject(new Error('The connection dropped while sending.'))
       // As plain text so another computer's hub needs no CORS preflight (the hub ignores the type).

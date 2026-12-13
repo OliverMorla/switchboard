@@ -11,12 +11,14 @@ import { QrPopover } from './Qr'
 import { InterfaceTab, NotifyTab } from './SettingsPrefs'
 import { hub } from '@/lib/client'
 import { parsePairLink, resolveTarget, savedHubs, saveHubs, setActiveHubId, type HubTarget } from '@/lib/hubs'
-import { ago, desktop, isDesktop, openLink } from '@/lib/platform'
+import { openLink } from '@/lib/browser'
+import { ago, desktop, isDesktop, openOutside } from '@/lib/platform'
 import { useProjectList } from '@/lib/lines'
 import { setPreferredEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { effectiveFont, setFontSize, toast, useStore, type SettingsTab } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { LimitsTab, ResearchTab } from './SettingsLimits'
+import { VoiceTab } from './SettingsVoice'
 import { PrivacyTab } from './SettingsPrivacy'
 import { Lamp } from './Lamp'
 import { FindProjects } from './FindProjects'
@@ -34,6 +36,7 @@ const TABS: { id: SettingsTab; label: string; desktopOnly?: boolean; localOnly?:
   { id: 'people', label: 'Profiles' },
   { id: 'devices', label: 'Devices' },
   { id: 'notify', label: 'Notifications' },
+  { id: 'voice', label: 'Voice' },
   { id: 'limits', label: 'Limits' },
   { id: 'research', label: 'Research' },
   { id: 'privacy', label: 'Privacy' },
@@ -42,6 +45,9 @@ const TABS: { id: SettingsTab; label: string; desktopOnly?: boolean; localOnly?:
   { id: 'hubs', label: 'Other hubs', desktopOnly: true },
   { id: 'about', label: 'About' }
 ]
+
+/** On a phone the tabs are one scrolling row. */
+const intoView = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest', inline: 'center' })
 
 export function Settings() {
   const tab = useStore((s) => s.settings)
@@ -63,7 +69,7 @@ export function Settings() {
     <AnimatePresence>
       {tab && (
         <motion.div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--sb-overlay)] p-3 backdrop-blur-[2px] sm:p-8"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--sb-overlay)] backdrop-blur-[2px] min-[721px]:p-8 split:!p-0"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.14 } }}
@@ -73,7 +79,7 @@ export function Settings() {
             role="dialog"
             aria-modal="true"
             aria-label="Settings"
-            className="flex h-full max-h-[680px] w-full max-w-[920px] flex-col overflow-hidden rounded-[16px] bg-panel shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)] sm:flex-row"
+            className="settings flex h-full max-h-[680px] w-full max-w-[920px] flex-col overflow-hidden rounded-[16px] bg-panel shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)] sm:flex-row"
             initial={{ opacity: 0, y: 12, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.99, transition: { duration: 0.12 } }}
@@ -84,6 +90,8 @@ export function Settings() {
               {tabs.map((t) => (
                 <button
                   key={t.id}
+                  ref={active === t.id ? intoView : undefined}
+                  aria-current={active === t.id ? 'page' : undefined}
                   className={`h-8 flex-none rounded-[8px] px-3 text-left text-[13px] transition-colors ${active === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:bg-raise hover:text-chalk'}`}
                   onClick={() => useStore.setState({ settings: t.id })}
                 >
@@ -97,6 +105,7 @@ export function Settings() {
               </button>
               {active === 'setup' && <SetupTab />}
               {active === 'notify' && <NotifyTab />}
+              {active === 'voice' && <VoiceTab />}
               {active === 'limits' && <LimitsTab />}
               {active === 'research' && <ResearchTab />}
               {active === 'privacy' && <PrivacyTab />}
@@ -557,7 +566,7 @@ function DevicesTab() {
           <span className="flex-1">{r.error}</span>
           {r.fix && <TailscaleFixButton fix={r.fix} />}
           {r.actionUrl && (
-            <button className="btn !h-7 flex-none" onClick={() => openLink(r.actionUrl!)}>
+            <button className="btn !h-7 flex-none" onClick={() => openOutside(r.actionUrl!)}>
               Open Tailscale <ExternalLink size={13} />
             </button>
           )}
@@ -824,7 +833,7 @@ function TailscaleFixButton({ fix }: { fix: TailscaleFix }) {
         return
       }
       const d = await hub.tailscaleFix(fix)
-      if (d?.id) openLink(d.id)
+      if (d?.id) openOutside(d.id)
       if (d?.message) toast(d.message)
     } finally {
       setBusy(false)

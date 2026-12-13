@@ -72,7 +72,7 @@ export function PhoneSetup() {
           exit={{ opacity: 0, height: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0 }}
           transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
         >
-          <button className="icon-btn absolute top-3 right-3 !h-9 !w-9" aria-label="Not now" onClick={dismiss}>
+          <button className="icon-btn absolute top-2 right-2 !h-11 !w-11" aria-label="Not now" onClick={dismiss}>
             <X size={16} />
           </button>
           {step === 'install' ? (

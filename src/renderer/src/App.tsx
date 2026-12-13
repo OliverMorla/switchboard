@@ -1,11 +1,16 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { hub } from '@/lib/client'
 import { openInEditor } from '@/lib/editors'
 import { lineContext, openGeneral, openLine } from '@/lib/lines'
+import { usePhone } from '@/lib/phone'
+import { togglePanelFocus, useBrowser, watchPanel } from '@/lib/browser'
+import { mayLeave, toggleEditor } from '@/lib/editor'
+import { useView } from '@/lib/view'
 import { desktop } from '@/lib/platform'
-import { matchShortcut } from '@/lib/shortcuts'
+import { matchShortcut, type Shortcut } from '@/lib/shortcuts'
 import { KeyHelp } from '@/components/KeyHelp'
+import { toggleLines, toggleRail } from '@/components/PanelControls'
 import { closePane, cycleSession, dismissToast, railLines, showSession, splitPane, toast, useStore } from '@/lib/store'
 import { CommandPalette } from './components/CommandPalette'
 import { Approvals } from './components/Approvals'
@@ -13,27 +18,22 @@ import { Desktop } from './components/Desktop'
 import { Mobile } from './components/Mobile'
 import { Pairing } from './components/Pairing'
 import { Settings } from './components/Settings'
+import { SetupGuide } from './components/SetupGuide'
 import { History } from './components/History'
 import { Activity, openActivity } from './components/Activity'
 import { BranchSheet, openBranchPicker } from './components/BranchPicker'
 import { PeoplePicker } from './components/People'
 import { RemoteScreen } from './components/RemoteScreen'
 import { SigninHint } from './components/ScreenExtras'
+import { ChildrenDialog } from './components/Children'
 import { Shots } from './components/Shots'
 import { Preview } from './components/Files'
 import { Listening, usePushToTalk } from './components/Voice'
 
-const narrow = matchMedia('(max-width: 720px)')
-const useNarrow = (): boolean =>
-  useSyncExternalStore(
-    (cb) => (narrow.addEventListener('change', cb), () => narrow.removeEventListener('change', cb)),
-    () => narrow.matches
-  )
-
 export function App() {
   const conn = useStore((s) => s.conn)
   const choosing = useStore((s) => s.hub !== null && !s.me && s.people.length > 0)
-  const isNarrow = useNarrow()
+  const isNarrow = usePhone()
   const motionOn = useStore((s) => s.ui.motion)
   useShortcuts()
   useUpdates()
@@ -49,10 +49,12 @@ export function App() {
         <>
           <CommandPalette />
           <Settings />
+          <SetupGuide />
           <History />
           <Activity />
           <KeyHelp />
           {isNarrow && <BranchSheet />}
+          {!isNarrow && <ChildrenDialog />}
           <Shots />
           <Preview />
           <RemoteScreen />
@@ -91,7 +93,7 @@ function UpdateBar() {
   if (!update || !show) return null
   const later = (): void => useStore.setState({ update: null })
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-3">
+    <div className="pointer-events-none fixed right-[var(--panel-w)] bottom-4 left-0 z-50 flex justify-center px-3">
       <motion.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
         <span className="h-1.5 w-1.5 flex-none rounded-full bg-flame shadow-[0_0_8px_var(--color-flame)]" />
         {update.kind === 'reload' ? (
@@ -105,7 +107,7 @@ function UpdateBar() {
         <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={later}>
           Later
         </button>
-        <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
+        <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
           {update.kind === 'reload' ? 'Reload' : 'Restart now'}
         </button>
       </motion.div>
@@ -120,6 +122,11 @@ function useShortcuts(): void {
       if (!s || !useStore.getState().me) return
       e.preventDefault()
       e.stopPropagation()
+      run(s)
+    }
+    /** `inPage`: pressed while the browser panel's page had the keyboard. */
+    const run = (s: Shortcut, inPage = false): void => {
+      if (!useStore.getState().me) return
       const st = useStore.getState()
       const profiles = st.profiles.filter((p) => p.enabled)
       switch (s.a) {
@@ -188,6 +195,18 @@ function useShortcuts(): void {
         case 'window':
           void desktop?.newWindow()
           break
+        case 'browser':
+          togglePanelFocus(inPage)
+          break
+        case 'files':
+          toggleEditor()
+          break
+        case 'rail':
+          toggleRail()
+          break
+        case 'wide':
+          toggleLines()
+          break
         case 'split':
           splitPane()
           break
@@ -208,7 +227,9 @@ function useShortcuts(): void {
     // Capture phase: app shortcuts win over the focused terminal.
     window.addEventListener('keydown', onKey, true)
     const offFocus = desktop?.onFocusSession((id) => showSession(id))
+    const offPanel = watchPanel(run)
     return () => {
+      offPanel?.()
       window.removeEventListener('keydown', onKey, true)
       offFocus?.()
     }
@@ -217,8 +238,13 @@ function useShortcuts(): void {
 
 /** Tell the hub which line this device is looking at, so it doesn't ring for a line you're watching. */
 function useFocusReporting(): void {
-  const focusedId = useStore((s) => s.panes[s.focused] ?? null)
-  const windowFocused = useStore((s) => s.windowFocused)
+  // Hidden behind a panel, a line isn't being looked at: it may ring.
+  const away = useView((s) => s.lines)
+  const inPane = useStore((s) => s.panes[s.focused] ?? null)
+  const focusedId = away ? null : inPane
+  // With the keyboard in the browser panel's page you're still looking at the lines beside it.
+  const inPanel = useBrowser((s) => !!s.page?.focused)
+  const windowFocused = useStore((s) => s.windowFocused) || inPanel
   const conn = useStore((s) => s.conn)
 
   useEffect(() => {
@@ -250,7 +276,7 @@ function Toasts() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)]"
+      className="pointer-events-none fixed right-[var(--panel-w)] bottom-5 left-0 z-[60] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)]"
     >
       <AnimatePresence>
         {toasts.map((t) => (

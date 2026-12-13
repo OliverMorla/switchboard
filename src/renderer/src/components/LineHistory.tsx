@@ -155,7 +155,7 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
                   onMouseMove={() => setSel(i)}
                   onClick={(e) => void open(c, e.shiftKey)}
                 >
-                  <span className="mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
+                  <span className="agent-dot mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                       <span className="min-w-0 truncate text-[13px] text-chalk">{c.title}</span>

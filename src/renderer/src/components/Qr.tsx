@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Copy, ExternalLink, QrCode as QrIcon } from 'lucide-react'
 import QRCode from 'qrcode'
-import { openLink } from '@/lib/platform'
+import { openLink } from '@/lib/browser'
 import { toast } from '@/lib/store'
 
 /** A QR code for a link: dark on white with a quiet zone, so phones read it in either theme. */
@@ -75,6 +75,7 @@ export function QrPopover({ url, title, hint, label }: { url: string; title?: st
       <AnimatePresence>
         {open && (
           <motion.div
+            data-pop
             className="absolute top-full right-0 z-30 mt-1.5 rounded-[14px] bg-panel p-4 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}

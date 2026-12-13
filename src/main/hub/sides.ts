@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Profile } from '../../shared/protocol'
+import type { Profile, Project } from '../../shared/protocol'
 
 /**
  * Moving a line between Windows and WSL. The agent restarts on the other side in the same
@@ -9,6 +9,17 @@ import type { Profile } from '../../shared/protocol'
  */
 
 export type Side = 'local' | 'wsl'
+
+const program = (p: Pick<Profile, 'command'>): string => (p.command.split(/[\\/]/).pop() ?? '').replace(/\.exe$/i, '').toLowerCase()
+
+/** PowerShell or Command Prompt: it stays a Windows terminal, also in a project whose files are in WSL. */
+export const isWinShell = (p: Pick<Profile, 'kind' | 'command'>): boolean => p.kind === 'shell' && ['pwsh', 'powershell', 'cmd'].includes(program(p))
+
+/** Command Prompt can't have a WSL folder (a network path to it) as its current folder. */
+export const needsDriveFolder = (p: Pick<Profile, 'kind' | 'command'>): boolean => p.kind === 'shell' && program(p) === 'cmd'
+
+/** A line runs inside WSL: it starts wsl.exe itself, or its project is there (Windows terminals aside). */
+export const runsInWsl = (p: Pick<Profile, 'kind' | 'command'>, project?: Pick<Project, 'where'>): boolean => program(p) === 'wsl' || (project?.where === 'wsl' && !isWinShell(p))
 
 /** Where each agent keeps its conversations, under its home (or account) folder. */
 export const AGENT_HOME: Record<string, string> = { claude: '.claude', codex: '.codex' }
@@ -38,6 +49,18 @@ export const distroOf = (unc: string | null | undefined): string | undefined => 
 export function wslCdOf(p: Profile): string | undefined {
   const i = p.args.indexOf('--cd')
   return i >= 0 ? p.args[i + 1] : undefined
+}
+
+/**
+ * Where an editor should open a folder: in WSL when the files are there, on Windows when they are,
+ * whichever side the line runs on. `home` is WSL's home folder as Linux sees it.
+ */
+export function editorPlace(dir: string, side: Side, o: { distro?: string; home?: string } = {}): { path: string; where: Side; distro?: string } {
+  if (distroOf(dir)) return { path: toLinuxPath(dir) || '/', where: 'wsl', distro: distroOf(dir) }
+  if (side === 'local') return { path: dir, where: 'local' }
+  const at = dir === '~' || dir.startsWith('~/') ? (o.home ?? '/') + dir.slice(1) : toLinuxPath(dir)
+  if (/^\/mnt\/[a-zA-Z](?:\/|$)/.test(at)) return { path: fromWslPath(at, ''), where: 'local' }
+  return { path: at, where: 'wsl', distro: o.distro }
 }
 
 /** Same folder, ignoring trailing slashes (and case, for Windows paths). */

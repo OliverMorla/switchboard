@@ -67,7 +67,8 @@ export const SIDE_LABEL: Record<Side, { tag: string; long: string }> = {
   local: { tag: 'Win', long: 'Runs on Windows' }
 }
 
-const needsYou = (s: SessionInfo): boolean => s.state === 'waiting' || !!s.limit || !!s.gate
+/** A line that can't go on without you: a question, a usage limit, or its bell. */
+export const needsYou = (s: SessionInfo): boolean => s.state !== 'exited' && (s.state === 'waiting' || !!s.menu || !!s.gate || (!!s.limit && !s.limit.warn))
 const STATUS: {
   key: string
   label: string
@@ -76,15 +77,16 @@ const STATUS: {
   {
     key: 'status:you',
     label: 'Needs you',
-    test: (s) => s.state !== 'exited' && needsYou(s)
+    test: needsYou
   },
   {
     key: 'status:working',
     label: 'Working',
-    test: (s) => s.state === 'working' || s.state === 'starting'
+    test: (s) => !needsYou(s) && (s.state === 'working' || s.state === 'starting')
   },
-  { key: 'status:idle', label: 'Idle', test: (s) => s.state === 'idle' },
-  { key: 'status:ended', label: 'Ended', test: (s) => s.state === 'exited' }
+  { key: 'status:idle', label: 'Idle', test: (s) => !needsYou(s) && s.state === 'idle' },
+  { key: 'status:paused', label: 'Paused', test: (s) => !!s.paused },
+  { key: 'status:ended', label: 'Ended', test: (s) => s.state === 'exited' && !s.paused }
 ]
 
 /** The last folder of a path, Windows or POSIX. */
@@ -121,7 +123,7 @@ function projectOf(s: SessionInfo): {
 
 const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
 
-/** Line order inside a group. Live lines stay above ended ones, whatever the sort. */
+/** Line order inside a group. Live lines stay above paused ones, and those above ended ones, whatever the sort. */
 export function sortLines(list: SessionInfo[], sort: RailSort): SessionInfo[] {
   const cmp: Record<RailSort, (a: SessionInfo, b: SessionInfo) => number> = {
     // When you last typed into it, not when its agent last worked: lines don't jump around on their own.
@@ -130,7 +132,7 @@ export function sortLines(list: SessionInfo[], sort: RailSort): SessionInfo[] {
     oldest: (a, b) => a.createdAt - b.createdAt,
     name: (a, b) => byName(a.title, b.title) || byName(a.name, b.name)
   }
-  const ended = (s: SessionInfo): number => (s.state === 'exited' ? 1 : 0)
+  const ended = (s: SessionInfo): number => (s.state !== 'exited' ? 0 : s.paused ? 1 : 2)
   return [...list].sort((a, b) => ended(a) - ended(b) || cmp[sort](a, b) || (a.id < b.id ? -1 : 1))
 }
 
@@ -194,7 +196,7 @@ export function nest(g: Omit<RailSection, 'depth' | 'kids' | 'hidden'>, collapse
 }
 
 function flatSections(sessions: SessionInfo[], view: RailView, agentLabel: (kind: string) => string): Omit<RailSection, 'depth' | 'kids' | 'hidden'>[] {
-  const shown = view.ended ? sessions : sessions.filter((s) => s.state !== 'exited')
+  const shown = view.ended ? sessions : sessions.filter((s) => s.state !== 'exited' || s.paused)
   if (view.group === 'none') return shown.length ? [{ key: 'all', label: 'Lines', items: sortLines(shown, view.sort) }] : []
 
   if (view.group === 'status') {

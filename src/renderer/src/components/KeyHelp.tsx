@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
 import { keys, type Shortcut } from '@/lib/shortcuts'
-import { isMac } from '@/lib/platform'
+import { isDesktop, isMac } from '@/lib/platform'
 import { useStore } from '@/lib/store'
 
 const ease = [0.23, 1, 0.32, 1] as const
@@ -50,11 +50,30 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       ['Split pane', { a: 'split' }],
       ['Close pane', { a: 'closePane' }],
+      ['File editor', { a: 'files' }],
+      ['Hide the line, for the full width', { a: 'wide' }],
+      ['Sidebar', { a: 'rail' }],
+      ...(isDesktop ? [['Browser panel, and back to the line', { a: 'browser' }] as Row] : []),
       ['New window', { a: 'window' }],
       ['Settings', { a: 'settings' }],
       ['These shortcuts', { a: 'help' }]
     ]
   }
+]
+
+const IN_PANEL: Row[] = [
+  ['Into the page, and back out', ['F6']],
+  ['Address', [isMac ? '⌘' : 'Ctrl', 'L']],
+  ['Reload', [isMac ? '⌘' : 'Ctrl', 'R']],
+  ['Back / forward', isMac ? ['⌘', '[ ]'] : ['Alt', '← →']],
+  ['Open a link in the other place', [isMac ? '⌘' : 'Ctrl', 'click']]
+]
+
+const IN_EDITOR: Row[] = [
+  ['Save', [isMac ? '⌘' : 'Ctrl', 'S']],
+  ['Go to file', [isMac ? '⌘' : 'Ctrl', 'P']],
+  ['Find in the file', [isMac ? '⌘' : 'Ctrl', 'F']],
+  ['Tab to the next control', ['Esc', 'Tab']]
 ]
 
 function Caps({ k }: { k: Shortcut | string[] }) {
@@ -144,6 +163,8 @@ export function KeyHelp() {
                   <Group key={g.title} {...g} />
                 ))}
                 <Group title="In a line" rows={inLine} />
+                <Group title="In the file editor" rows={IN_EDITOR} />
+                {isDesktop && <Group title="In the browser panel" rows={IN_PANEL} />}
               </div>
             </motion.div>
           </div>

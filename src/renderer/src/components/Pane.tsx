@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  AppWindow,
   ArrowRightLeft,
   AtSign,
   Ban,
@@ -9,23 +10,34 @@ import {
   Code,
   Columns2,
   CopyPlus,
+  ExternalLink,
+  FilePenLine,
+  FolderGit2,
   GitBranch,
   Globe,
   MoreHorizontal,
   Paperclip,
   Pencil,
+  Pause,
   Play,
   Power,
   RotateCcw,
   Share2,
-  Trash2,
-  X
+  X,
+  GitFork,
+  ListX,
+  MessagesSquare,
+  Sparkles
 } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
-import { kindLabel, limitLabel, targetLabel, targets } from '@/lib/lines'
+import { isShell, kindLabel, limitLabel, removeFromList, targetLabel, targets } from '@/lib/lines'
+import { openEditor } from '@/lib/editor'
+import { useRepo } from '@/lib/repo'
+import { hasPanel, openLink, otherPlace, placesOf } from '@/lib/browser'
 import { shortPath } from '@/lib/platform'
+import { useCanPause } from '@/lib/resources'
 import { closePane, focusPane, showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Launcher } from './Launcher'
 import { SessionLamp, STATE_TEXT } from './Lamp'
@@ -88,7 +100,7 @@ export function Pane({ index, id }: { index: number; id: string | null }) {
 function FilesButton({ id }: { id: string }) {
   const open = useStore((s) => !!s.filesOpen[id])
   return (
-    <button className="icon-btn" aria-label="Files and links" aria-pressed={open} data-on={open} title="Files and links in this line's output" onClick={() => toggleFiles(id)}>
+    <button className="icon-btn pane-roomy" aria-label="Files and links" aria-pressed={open} data-on={open} title="Files and links in this line's output" onClick={() => toggleFiles(id)}>
       <Paperclip size={15} />
     </button>
   )
@@ -101,7 +113,9 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
   const [menu, setMenu] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const editors = useEditors()
+  const repo = useRepo(id, menu)
   const editor = usePreferredEditor()
+  const canPause = useCanPause()
   const ui = useStore((st) => st.ui)
 
   useEffect(() => {
@@ -143,13 +157,14 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             <span className="truncate text-[13px] font-medium text-chalk" onDoubleClick={() => setEditing('title')} title="Double-click to rename">
               {s.title}
             </span>
-            <button className="call-sign" title="Call sign. Other lines reach this one with it. Click to change." onClick={() => setEditing('name')}>
+            <button className="call-sign pane-roomy" title="Call sign. Other lines reach this one with it. Click to change." onClick={() => setEditing('name')}>
               @{s.name}
             </button>
             {s.parent && <OpenedBy parent={s.parent} />}
           </>
         )}
-        <span className="hidden min-w-0 items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
+        {/* Only takes what's left. Shrinking with the title cost it a fraction of a pixel, and so its last letters. */}
+        <span className="hidden min-w-0 flex-[1_1_0%] items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
           <span className={`truncate ${stepNow ? 'text-fog' : 'font-[family-name:var(--font-term)] text-[11.5px]'}`}>{meta}</span>
           {s.project?.where === 'wsl' && !stepNow && !(ui.sideToggle && s.side) && <span className="tag">WSL</span>}
         </span>
@@ -186,7 +201,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
         )}
         <FilesButton id={id} />
         {editor && (
-          <button className="icon-btn" aria-label={`Open in ${editor.name}`} title={`Open in ${editor.name}`} onClick={() => openInEditor({ sessionId: id }, editor.id)}>
+          <button className="icon-btn pane-roomy" aria-label={`Open in ${editor.name}`} title={`Open in ${editor.name}`} onClick={() => openInEditor({ sessionId: id }, editor.id)}>
             <Code size={15} />
           </button>
         )}
@@ -232,23 +247,45 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             <MenuItem icon={<AtSign size={14} />} onClick={() => setEditing('name')}>
               Change call sign
             </MenuItem>
-            {editors
-              .filter((e) => e.id !== editor?.id)
-              .map((e) => (
-                <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: id }, e.id)}>
-                  Open in {e.name}
-                </MenuItem>
-              ))}
+            {!isShell(s) && (
+              <MenuItem icon={<GitFork size={14} />} onClick={() => useStore.setState({ childrenOf: id })}>
+                Lines it opened
+              </MenuItem>
+            )}
+            <MenuItem icon={<FilePenLine size={14} />} hint={<Kbd s={{ a: 'files' }} />} onClick={openEditor}>
+              Edit files
+            </MenuItem>
+            {repo && (
+              <MenuItem icon={<FolderGit2 size={14} />} onClick={() => openLink(repo.url)}>
+                Open on {repo.name}
+              </MenuItem>
+            )}
+            {/* Also buttons in the header, but a narrow pane hides those. */}
+            <MenuItem icon={<Paperclip size={14} />} onClick={() => toggleFiles(id)}>
+              Files and links
+            </MenuItem>
+            {editors.map((e) => (
+              <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: id }, e.id)}>
+                Open in {e.name}
+              </MenuItem>
+            ))}
             <MenuItem icon={<RotateCcw size={14} />} onClick={() => hub.restart(id)}>
               Restart line
             </MenuItem>
             {s.state !== 'exited' ? (
-              <MenuItem icon={<Power size={14} />} danger onClick={() => hub.kill(id)}>
-                End line
-              </MenuItem>
+              <>
+                {canPause && s.resumable && (
+                  <MenuItem icon={<Pause size={14} />} onClick={() => hub.pause(id)}>
+                    Pause line
+                  </MenuItem>
+                )}
+                <MenuItem icon={<Power size={14} />} danger onClick={() => hub.kill(id)}>
+                  End line
+                </MenuItem>
+              </>
             ) : (
-              <MenuItem icon={<Trash2 size={14} />} danger onClick={() => hub.remove(id)}>
-                Remove line
+              <MenuItem icon={<ListX size={14} />} hint={s.chatId && 'keeps the chat'} onClick={() => removeFromList(s)}>
+                Remove from list
               </MenuItem>
             )}
           </Menu>
@@ -262,8 +299,62 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
 }
 
 
-/** Dev servers a line printed (`http://localhost:5173`): share one on the tailnet in one click. */
+/**
+ * Dev servers a line printed (`http://localhost:5173`). In the desktop app a click opens one beside
+ * the lines, and its menu has the rest; elsewhere (and on the phone) a click shares it on the tailnet.
+ */
 function PortChips({ s }: { s: SessionInfo }) {
+  return hasPanel() ? s.ports?.slice(-2).map((port) => <PortChip key={port} port={port} s={s} />) : <ShareChips s={s} />
+}
+
+function PortChip({ port, s }: { port: number; s: SessionInfo }) {
+  const [menu, setMenu] = useState(false)
+  const on = useStore((st) => st.hub?.ports.find((p) => p.port === port))
+  const canShare = useStore((st) => !!st.hub?.local && !!st.me?.admin && !!st.hub?.remote.tailnet)
+  const url = `http://localhost:${port}`
+  const at = placesOf(url)
+  const share = async (): Promise<void> => {
+    const link = on?.url ?? (await hub.sharePort(port, true))?.id
+    if (!link) return
+    await navigator.clipboard?.writeText(link).catch(() => {})
+    toast(on ? `Copied ${link}` : `Shared. ${link} copied`)
+  }
+  return (
+    <div className="relative flex items-center" onContextMenu={(e) => (e.preventDefault(), setMenu(true))}>
+      <button className="git-chip !mr-0 !rounded-r-none !pr-1" aria-label={`Open localhost:${port} from @${s.name}`} title={`Open localhost:${port} ${at.here}`} onClick={(e) => openLink(url, otherPlace(e))}>
+        <AppWindow size={12.5} aria-hidden />
+        <span>:{port}</span>
+      </button>
+      <button className="git-chip w-6 justify-center !rounded-l-none !px-0" data-open={menu} aria-label={`More for :${port}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+        <ChevronDown size={12} aria-hidden />
+      </button>
+      <Menu open={menu} onClose={() => setMenu(false)} className="w-[250px]">
+        <MenuItem icon={<AppWindow size={14} />} onClick={() => openLink(url)}>
+          Open {at.here}
+        </MenuItem>
+        {at.other && (
+          <MenuItem icon={at.otherIs === 'browser' ? <ExternalLink size={14} /> : <AppWindow size={14} />} onClick={() => openLink(url, true)}>
+            Open {at.other}
+          </MenuItem>
+        )}
+        {(canShare || on) && <MenuDivider />}
+        {(canShare || on) && (
+          <MenuItem icon={<Share2 size={14} />} onClick={() => void share()}>
+            {on ? 'Copy the shared link' : 'Share on your tailnet'}
+          </MenuItem>
+        )}
+        {on && canShare && (
+          <MenuItem icon={<Ban size={14} />} onClick={() => void hub.sharePort(port, false)}>
+            Stop sharing
+          </MenuItem>
+        )}
+      </Menu>
+      {on && <QrPopover url={on.url} title={`:${port} on your tailnet`} hint="Scan with your phone to open it there." label={`QR code for :${port}`} />}
+    </div>
+  )
+}
+
+function ShareChips({ s }: { s: SessionInfo }) {
   const shared = useStore((st) => st.hub?.ports ?? [])
   const canShare = useStore((st) => !!st.hub?.local && !!st.me?.admin && !!st.hub?.remote.tailnet)
   if (!s.ports?.length || !canShare) return null
@@ -425,7 +516,9 @@ function EndedBar({ s }: { s: SessionInfo }) {
       transition={{ duration: 0.24, ease }}
     >
       <span className="min-w-0 flex-1 text-[13px] text-fog">
-        {s.restored ? (
+        {s.paused ? (
+          'Paused. Its memory is free again.'
+        ) : s.restored ? (
           'Stopped when Switchboard restarted'
         ) : (
           <>
@@ -435,8 +528,8 @@ function EndedBar({ s }: { s: SessionInfo }) {
         {/* The hub takes Enter typed into an ended line as this bar's main button. */}
         <span className="block text-[12px] text-fog">Press Enter in the line to {s.resumable ? 'resume' : 'restart'}</span>
       </span>
-      <button className="btn btn-ghost !h-8" onClick={() => hub.remove(s.id)}>
-        Remove
+      <button className="btn btn-ghost !h-8" title={s.chatId && 'Its chat is kept in past chats'} onClick={() => removeFromList(s)}>
+        Remove from list
       </button>
       {s.resumable ? (
         <>
@@ -457,42 +550,55 @@ function EndedBar({ s }: { s: SessionInfo }) {
 }
 
 /**
- * Windows | WSL: where this line runs. Picking the other side restarts the agent there in the
- * same folder; Claude Code and Codex keep the conversation, other agents get a handoff brief.
+ * Windows | WSL: where this line runs. Picking the other side asks whether the conversation comes
+ * along: Claude Code and Codex carry the exact chat, other agents a brief, or it starts fresh.
  */
-let armedSide: { id: string; until: number } | null = null
 function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
   const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
   const name = (w: 'local' | 'wsl'): string => (w === 'wsl' ? 'WSL' : 'Windows')
-  const move = async (to: 'local' | 'wsl'): Promise<void> => {
-    if (to === s.side || busy) return
-    const busyLine = s.state === 'working' || s.state === 'waiting'
-    if (busyLine && !(armedSide?.id === s.id && Date.now() < armedSide.until)) {
-      armedSide = { id: s.id, until: Date.now() + 4000 }
-      toast(`@${s.name} is ${s.state === 'working' ? 'working' : 'waiting for you'}. Click ${name(to)} again to stop it and move it.`)
-      return
-    }
-    armedSide = null
+  const to = s.side === 'wsl' ? 'local' : 'wsl'
+  const agent = !isShell(s)
+  const stops = s.state === 'working' || s.state === 'waiting'
+  const move = async (fresh: boolean): Promise<void> => {
     setBusy(true)
-    const id = await hub.switchSide(s.id, pane)
+    const id = await hub.switchSide(s.id, pane, fresh)
     setBusy(false)
-    if (id) toast(`Moved @${s.name} to ${name(to)}`)
+    if (id) toast(`Moved @${s.name} to ${name(to)}${fresh ? ' with an empty chat. The old one is in past chats.' : ''}`)
   }
   return (
-    <div className="mr-1 flex h-[26px] rounded-[8px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label="Where this line runs">
-      {(['local', 'wsl'] as const).map((w) => (
-        <button
-          key={w}
-          role="radio"
-          aria-checked={s.side === w}
-          disabled={busy}
-          title={s.side === w ? `Running on ${name(w)}` : `Move to ${name(w)}: restarts it there in the same folder and keeps the conversation (Claude Code, Codex)`}
-          className={`rounded-[6px] px-2 text-[11.5px] transition-colors ${s.side === w ? 'bg-raise-2 text-chalk' : 'text-smoke hover:text-chalk'} ${busy ? 'opacity-60' : ''}`}
-          onClick={() => void move(w)}
-        >
-          {name(w)}
-        </button>
-      ))}
+    <div className="relative mr-1">
+      <div className="flex h-[26px] rounded-[8px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Where this line runs">
+        {(['local', 'wsl'] as const).map((w) => {
+          const here = s.side === w
+          return (
+            <button
+              key={w}
+              aria-current={here || undefined}
+              data-side-other={!here || undefined}
+              aria-haspopup="menu"
+              aria-expanded={asking}
+              disabled={busy}
+              title={here ? `Running on ${name(w)}. Click to move it to ${name(to)}.` : `Move to ${name(w)}, in the same folder`}
+              className={`rounded-[6px] px-2 text-[11.5px] transition-colors ${here ? 'bg-raise-2 text-chalk' : 'text-smoke hover:text-chalk'} ${busy ? 'opacity-60' : ''}`}
+              onClick={() => setAsking((v) => !v)}
+            >
+              {name(w)}
+            </button>
+          )
+        })}
+      </div>
+      <Menu open={asking} onClose={() => setAsking(false)} className="w-[270px]">
+        <MenuHeading>{stops ? `Move to ${name(to)}. This stops what it’s doing.` : `Move to ${name(to)}`}</MenuHeading>
+        <MenuItem icon={<MessagesSquare size={14} />} onClick={() => void move(false)}>
+          {!agent ? 'Open it there' : s.kind === 'claude' || s.kind === 'codex' ? 'Bring the conversation' : 'Bring a summary'}
+        </MenuItem>
+        {agent && (
+          <MenuItem icon={<Sparkles size={14} />} onClick={() => void move(true)}>
+            Start fresh, no context
+          </MenuItem>
+        )}
+      </Menu>
     </div>
   )
 }
@@ -500,10 +606,10 @@ function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
 /** "for @claude" on a line another line opened: click to go to that line, while it's still here. */
 function OpenedBy({ parent }: { parent: { id: string; name: string } }) {
   const here = useStore((st) => !!st.sessions[parent.id])
-  if (!here) return <span className="flex-none text-[12px] text-smoke">for @{parent.name}</span>
+  if (!here) return <span className="pane-wide flex-none text-[12px] text-smoke">for @{parent.name}</span>
   return (
     <button
-      className="flex-none rounded-[6px] px-1.5 py-0.5 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-chalk"
+      className="pane-wide flex-none rounded-[6px] px-1.5 py-0.5 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-chalk"
       title={`@${parent.name} opened this line. Click to go to it.`}
       onClick={() => showSession(parent.id)}
     >

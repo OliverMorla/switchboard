@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -131,4 +131,29 @@ export function openInEditor(editorId: string | undefined, t: EditorTarget): str
   child.on('error', () => {})
   child.unref()
   return ed.name
+}
+
+/** A PowerShell single-quoted string. Typographic quotes end one too. */
+const psQuote = (s: string): string => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`
+const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
+
+/** The script that asks Windows for an administrator PowerShell in `dir`. */
+export function adminShellScript(shell: string, dir?: string): string {
+  const inside = dir ? ['-EncodedCommand', encoded(`Set-Location -LiteralPath ${psQuote(dir)}`)] : []
+  return `$ErrorActionPreference='Stop'; Start-Process -FilePath ${psQuote(shell)} -Verb RunAs -ArgumentList ${['-NoExit', '-NoLogo', ...inside].map(psQuote).join(',')}`
+}
+
+/**
+ * PowerShell as administrator, in a window of its own. Not a line: agents can type into lines, and
+ * mustn't reach an administrator's prompt. Windows keeps other programs from typing into this one.
+ */
+export function openAdminShell(dir?: string): Promise<void> {
+  if (process.platform !== 'win32') throw new Error('Administrator windows need Switchboard running on Windows. In a terminal here, use sudo.')
+  const script = adminShellScript(which('pwsh.exe') ? 'pwsh.exe' : 'powershell.exe', dir)
+  return new Promise((resolve, reject) =>
+    // Waits for the answer to Windows' own question.
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(script)], { windowsHide: true, timeout: 120_000 }, (e) =>
+      e ? reject(new Error('Windows didn’t open it: the prompt on the computer was declined, or nobody answered.')) : resolve()
+    )
+  )
 }

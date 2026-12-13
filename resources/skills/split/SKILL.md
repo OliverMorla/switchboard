@@ -60,7 +60,7 @@ Check first: `sb hub` exits 0 when Switchboard is running. Then write the plan a
 ```
 
 ```sh
-sb split ~/.agents/splits/2026-11-29-1730-launcher.json --dry-run   # checks agents, projects, flags
+sb split ~/.agents/splits/2026-11-29-1730-launcher.json --dry-run   # checks agents, projects, flags, and shows the memory left
 sb split ~/.agents/splits/2026-11-29-1730-launcher.json             # opens every line with its prompt
 ```
 

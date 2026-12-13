@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Send, Unlink } from 'lucide-react'
 import type { NotifyEvents } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { isDesktop, openLink } from '@/lib/platform'
+import type { LinkMode } from '@shared/browser'
+import { setBrowser, useBrowser } from '@/lib/browser'
+import { desktop, isDesktop, isMac, openOutside } from '@/lib/platform'
 import { setUi, toast, useStore, type UiPrefs } from '@/lib/store'
 import { QrCard } from './Qr'
 import { currentSubscription, disablePush, enablePush, pushSupport } from '@/lib/push'
@@ -75,7 +77,7 @@ export function NotifyTab() {
           <ol className="list-decimal space-y-1 pl-5 text-[12.5px] leading-relaxed text-fog">
             <li>
               In Telegram, open{' '}
-              <button className="text-flame hover:underline" onClick={() => openLink('https://t.me/BotFather')}>
+              <button className="text-flame hover:underline" onClick={() => openOutside('https://t.me/BotFather')}>
                 @BotFather
               </button>
               , send <code className="font-[family-name:var(--font-term)]">/newbot</code> (or use a bot you already have) and copy its token.
@@ -205,6 +207,8 @@ function PushRows() {
 // ── Interface ───────────────────────────────────────────────────────────────
 
 const PREFS: { k: keyof UiPrefs; label: string; hint: string }[] = [
+  { k: 'resourceHud', label: 'Computer readings', hint: 'Memory, processor, graphics and disk at the foot of the sidebar.' },
+  { k: 'groupMemory', label: 'Memory per group', hint: 'What a group’s lines take, beside its name in the sidebar. Click it to pause or end them.' },
   { k: 'railTools', label: 'Activity and history buttons', hint: 'In the sidebar. The palette and shortcuts still open them.' },
   { k: 'chromeButton', label: 'Continue in Chrome button', hint: 'Hands a line\'s work to Windows Claude Code with Claude in Chrome on.' },
   { k: 'sideToggle', label: 'Windows | WSL switch on lines', hint: 'Move a line to the other side in the same folder. Claude Code and Codex keep the conversation.' },
@@ -212,13 +216,64 @@ const PREFS: { k: keyof UiPrefs; label: string; hint: string }[] = [
   { k: 'gitChip', label: 'Branch chip', hint: 'Branch and changed files in each line’s header.' },
   { k: 'steps', label: 'What each line is doing', hint: '“Running npm test” under a line’s name.' },
   { k: 'shots', label: 'Screenshots on lines', hint: 'The strip of pictures agents attached.' },
-  { k: 'portChips', label: 'Share dev servers', hint: 'A “Share :5173” chip when a line prints a local URL.' },
+  { k: 'portChips', label: 'Dev server chips', hint: 'A “:5173” chip when a line prints a local URL, to open or share it.' },
   { k: 'voiceButton', label: 'Microphone button', hint: 'Push-to-talk keys work either way.' },
   { k: 'mentions', label: '@agent in lines', hint: 'Route “@codex …” typed at the start of a prompt (when the hub allows it).' },
   { k: 'updateBanner', label: 'Update banner', hint: 'A small bar when a new version is ready. Updates still install when you quit.' },
   { k: 'lampMotion', label: 'Glowing lamps', hint: 'Lamps pulse with each line’s output.' },
   { k: 'motion', label: 'Animations', hint: 'Off keeps everything instant (also follows your system’s reduce-motion setting).' }
 ]
+
+const LINKS: { id: LinkMode; label: string }[] = [
+  { id: 'local', label: 'Local only' },
+  { id: 'all', label: 'All links' },
+  { id: 'never', label: 'Never' }
+]
+const LINK_HINT: Record<LinkMode, string> = {
+  local: 'Dev servers and private addresses open beside your lines; everything else in your browser.',
+  all: 'Every link opens beside your lines, except sign-in pages.',
+  never: 'Every link opens in your browser.'
+}
+
+/** The browser panel, in the desktop app. */
+function BrowserPrefs() {
+  const mode = useBrowser((s) => s.mode)
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="mt-4 space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+      <Row label="Open links in the browser panel" hint={`${LINK_HINT[mode]} ${isMac ? '⌘' : 'Ctrl'}+click a link for the other place.`}>
+        <div className="flex h-8 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label="Open links in the browser panel">
+          {LINKS.map((l) => (
+            <button
+              key={l.id}
+              role="radio"
+              aria-checked={mode === l.id}
+              className={`rounded-[7px] px-2.5 text-[12px] whitespace-nowrap transition-colors ${mode === l.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+              onClick={() => setBrowser({ mode: l.id })}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row label="Clear the panel’s data" hint="Cookies, sign-ins and stored data of pages opened in the panel. Your own browser isn’t touched.">
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void desktop!.browser
+              .act('clear')
+              .then(() => toast('Cleared the panel’s data'))
+              .finally(() => setBusy(false))
+          }}
+        >
+          Clear
+        </button>
+      </Row>
+    </div>
+  )
+}
 
 export function InterfaceTab() {
   const ui = useStore((s) => s.ui)
@@ -231,6 +286,7 @@ export function InterfaceTab() {
           </Row>
         ))}
       </div>
+      {isDesktop && <BrowserPrefs />}
       <div className="mt-4">
         <Field label="Reset" hint="Show everything again.">
           <button className="btn" onClick={() => setUi(Object.fromEntries(PREFS.map((p) => [p.k, true])) as Partial<UiPrefs>)}>

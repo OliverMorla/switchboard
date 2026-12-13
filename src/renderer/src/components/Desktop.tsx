@@ -1,11 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ScreenShare, Search } from 'lucide-react'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
+import { hasPanel, useBrowser } from '@/lib/browser'
+import { useEditor } from '@/lib/editor'
 import { useStore } from '@/lib/store'
+import { shareRoom, useView } from '@/lib/view'
+import { BrowserButton, BrowserPanel } from './BrowserPanel'
 import { Kbd } from './Kbd'
 import { Pane } from './Pane'
+import { EditorButton, LinesButton, RailButton } from './PanelControls'
 import { Rail } from './Rail'
+import { Resizer } from './Resizer'
+
+// CodeMirror and everything that needs it: fetched the first time the editor is opened.
+const EditorPanel = lazy(() => import('./EditorPanel'))
 
 const GRID: Record<number, string> = {
   1: 'grid-cols-1 grid-rows-1',
@@ -16,19 +25,61 @@ const GRID: Record<number, string> = {
 
 export function Desktop() {
   const panes = useStore((s) => s.panes)
+  const browser = useBrowser((s) => s.open) && hasPanel()
+  const browserWidth = useBrowser((s) => s.width)
+  const editor = useEditor((s) => s.open)
+  const editorWidth = useEditor((s) => s.width)
+  const view = useView()
+  const panels = browser || editor
+  const row = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(0)
+  // What the lines and the panels share, without the 8px at the edge.
+  useLayoutEffect(() => {
+    if (!panels) return
+    const measure = (): void => setRoom(row.current!.clientWidth - 8)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(row.current!)
+    return () => ro.disconnect()
+  }, [panels])
+  const on = panels && room > 0
+  const at = shareRoom(on ? room : 0, { editor: on && editor ? editorWidth : null, browser: on && browser ? browserWidth : null, hideLines: view.lines, front: view.front })
   return (
     <div className="flex h-full">
-      <Rail />
-      <RailResizer />
+      {/* Hidden, not gone: folded groups and scroll stay as they were. */}
+      <div className={view.rail ? 'hidden' : 'contents'}>
+        <Rail />
+        <RailResizer />
+      </div>
       <main className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
-        <div className={`grid min-h-0 flex-1 gap-2 pr-2 pb-2 ${GRID[panes.length]}`}>
-          {panes.map((id, i) => (
-            <Pane key={`${i}:${id ?? 'empty'}`} index={i} id={id} />
-          ))}
+        <TopBar panels={panels} squeezed={!at.lines && !view.lines} />
+        <div ref={row} className={`flex min-h-0 flex-1 pr-2 pb-2 ${view.rail ? 'pl-2' : ''}`}>
+          <div className={`grid min-h-0 min-w-0 flex-1 gap-2 ${at.lines ? '' : 'hidden'} ${GRID[panes.length]}`}>
+            {panes.map((id, i) => (
+              <Pane key={`${i}:${id ?? 'empty'}`} index={i} id={id} />
+            ))}
+          </div>
+          {at.editor !== null && (
+            <Suspense fallback={<EditorWaiting width={at.lines ? at.editor : undefined} />}>
+              <EditorPanel width={at.editor} max={at.editorMax} fill={!at.lines} />
+            </Suspense>
+          )}
+          {at.browser !== null && <BrowserPanel width={at.browser} max={at.browserMax} alone={!at.lines && at.editor === null} />}
         </div>
       </main>
     </div>
+  )
+}
+
+/** The editor's frame while it loads, the same size, so nothing moves when it's there. */
+function EditorWaiting({ width }: { width?: number }) {
+  return (
+    <>
+      {width !== undefined && <div className="w-2 flex-none" />}
+      <div className="pane" style={width === undefined ? { flex: 1 } : { flex: 'none', width }} aria-busy="true" aria-label="File editor">
+        <div className="browser-bar" />
+      </div>
+    </>
   )
 }
 
@@ -45,86 +96,42 @@ setRailWidth(storedRail())
 
 function RailResizer() {
   const [width, setWidth] = useState(storedRail)
-  const drag = useRef<{ x: number; w: number } | null>(null)
-  const [dragging, setDragging] = useState(false)
+  const size = (w: number): void => {
+    setRailWidth(w)
+    setWidth(w)
+  }
   // A smaller window narrows the sidebar for now, without forgetting the width you chose.
   useEffect(() => {
-    const fit = (): void => {
-      const w = storedRail()
-      setRailWidth(w)
-      setWidth(w)
-    }
+    const fit = (): void => size(storedRail())
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
   }, [])
-  const commit = (w: number): void => {
-    const c = clampRail(w)
-    setRailWidth(c)
-    setWidth(c)
-    if (c === RAIL.initial) localStorage.removeItem(RAIL.key)
-    else localStorage.setItem(RAIL.key, String(c))
-  }
   return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Sidebar width"
-      aria-valuemin={RAIL.min}
-      aria-valuemax={roomFor()}
-      aria-valuenow={width}
-      tabIndex={0}
-      title="Drag to resize · double-click to reset"
-      className="no-drag group/rs relative z-10 -mx-1 w-2 flex-none cursor-col-resize touch-none outline-none"
-      onPointerDown={(e) => {
-        if (e.button !== 0) return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = { x: e.clientX, w: width }
-        setDragging(true)
-        document.body.style.cursor = 'col-resize'
+    <Resizer
+      label="Sidebar width"
+      side="left"
+      width={width}
+      min={RAIL.min}
+      max={roomFor()}
+      initial={RAIL.initial}
+      onMove={size}
+      onDone={(w) => {
+        size(w)
+        if (w === RAIL.initial) localStorage.removeItem(RAIL.key)
+        else localStorage.setItem(RAIL.key, String(w))
       }}
-      onPointerMove={(e) => {
-        if (!drag.current) return
-        const w = clampRail(drag.current.w + e.clientX - drag.current.x)
-        setRailWidth(w)
-        setWidth(w)
-      }}
-      onPointerUp={(e) => {
-        if (!drag.current) return
-        commit(drag.current.w + e.clientX - drag.current.x)
-        drag.current = null
-        setDragging(false)
-        document.body.style.cursor = ''
-      }}
-      onPointerCancel={() => {
-        drag.current = null
-        setDragging(false)
-        document.body.style.cursor = ''
-      }}
-      onDoubleClick={() => commit(RAIL.initial)}
-      onKeyDown={(e) => {
-        const step = e.shiftKey ? 48 : 16
-        const next = e.key === 'ArrowLeft' ? width - step : e.key === 'ArrowRight' ? width + step : e.key === 'Home' ? RAIL.min : e.key === 'End' ? roomFor() : null
-        if (next === null) return
-        e.preventDefault()
-        commit(next)
-      }}
-    >
-      <span
-        aria-hidden
-        className={`absolute inset-y-2 left-1/2 w-0.5 -translate-x-1/2 rounded-full transition-colors duration-150 ${
-          dragging ? 'bg-flame' : 'bg-transparent group-hover/rs:bg-rail-2 group-focus-visible/rs:bg-flame'
-        }`}
-      />
-    </div>
+    />
   )
 }
 
-function TopBar() {
+function TopBar({ panels, squeezed }: { panels: boolean; squeezed: boolean }) {
+  const railHidden = useView((s) => s.rail)
   const conn = useStore((s) => s.conn)
   // Connected to another computer that runs the desktop app, as its owner: its screen is one click away.
   const other = useStore((s) => (s.hub && !s.hub.local && s.hub.desktop && s.me?.admin ? s.hub.hostname : undefined))
   return (
-    <header className="drag flex h-[var(--titlebar)] flex-none items-center gap-3 pr-[calc(var(--wco-right)+8px)]">
+    <header className={`drag flex h-[var(--titlebar)] flex-none items-center gap-2 pr-[calc(var(--wco-right)+8px)] ${railHidden ? 'pl-[calc(var(--traffic,0px)+8px)]' : ''}`}>
+      <RailButton />
       <button
         className="no-drag group flex h-[30px] w-full max-w-[420px] items-center gap-2.5 rounded-[9px] bg-raise/70 px-3 text-[12.5px] text-smoke shadow-[inset_0_0_0_1px_var(--color-rail)] transition-colors hover:bg-raise hover:text-fog"
         onClick={() => useStore.setState({ palette: 'all' })}
@@ -142,6 +149,11 @@ function TopBar() {
       {conn !== 'open' && (
         <span className="label no-drag !text-flame">{conn === 'connecting' ? 'Connecting…' : conn === 'unpaired' ? 'Pairing needed' : 'Hub offline · retrying'}</span>
       )}
+      <div className="flex gap-1">
+        {panels && <LinesButton squeezed={squeezed} />}
+        <EditorButton />
+        <BrowserButton />
+      </div>
     </header>
   )
 }

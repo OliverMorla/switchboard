@@ -17,7 +17,7 @@ const ms = (v: unknown): number | undefined => {
 }
 
 /** Text out of the content shapes agents use: a string, or blocks with `text`. */
-function textOf(c: unknown, kinds = ['text', 'input_text', 'output_text']): string {
+export function textOf(c: unknown, kinds = ['text', 'input_text', 'output_text']): string {
   if (typeof c === 'string') return c
   if (!Array.isArray(c)) return ''
   return c
@@ -28,7 +28,7 @@ function textOf(c: unknown, kinds = ['text', 'input_text', 'output_text']): stri
 }
 
 /** A typed prompt, without the wrappers agents add (reminders, command output, caveats). */
-function typed(c: unknown): string | null {
+export function typed(c: unknown): string | null {
   if (Array.isArray(c) && c.some((x) => (x as { type?: string })?.type === 'tool_result')) return null
   // Text pasted into the prompt arrives wrapped; it's still what you sent.
   const t = textOf(c)
@@ -53,7 +53,7 @@ export function patchFiles(patch: string): string[] {
 }
 
 /** A shell command out of the argument shapes Codex has used (`["bash","-lc","…"]`, `cmd`, `command`). */
-function shellCommand(args: unknown): string | null {
+export function shellCommand(args: unknown): string | null {
   const a = args as { command?: unknown; cmd?: unknown } | null
   if (!a) return null
   const c = a.command ?? a.cmd

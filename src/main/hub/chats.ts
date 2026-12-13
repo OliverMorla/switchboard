@@ -5,6 +5,8 @@ import readline from 'node:readline'
 import os from 'node:os'
 import path from 'node:path'
 import type { ChatAgent, ChatFile, ChatInfo, ChatTurn } from '../../shared/protocol'
+import { plainTitle } from './linetitle'
+import { ChatFeed, type FeedUpdate, type FileId } from './feed'
 import { TranscriptReader } from './transcript'
 
 /**
@@ -107,7 +109,7 @@ export function parseClaude(head: string, tail: string): Omit<ChatInfo, 'where' 
     if (!cwd && typeof o.cwd === 'string') cwd = o.cwd
   }
   if (!id || !cwd || (!prompt && !title && !custom && !last)) return null
-  return { id, agent: 'claude', title: custom ?? title ?? prompt ?? last ?? 'Untitled', prompt, last: last !== prompt ? last : undefined, cwd, branch, at: at || started, started: started || undefined, auto: auto || undefined, messages }
+  return { id, agent: 'claude', title: (custom && plainTitle(custom)) || title || prompt || last || 'Untitled', prompt, last: last !== prompt ? last : undefined, cwd, branch, at: at || started, started: started || undefined, auto: auto || undefined, messages }
 }
 
 /** A Codex rollout, from its first and last chunks. `names` is session_index.jsonl. */
@@ -229,6 +231,25 @@ async function openDb(file: string): Promise<Db | null> {
   } catch {
     return null
   }
+}
+
+/** Changes whenever an OpenCode database does (its write-ahead log included). */
+async function dbSig(dir: string): Promise<string | null> {
+  const file = path.join(dir, 'opencode.db')
+  const st = await fsp.stat(file).catch(() => null)
+  if (!st) return null
+  const wal = await fsp.stat(`${file}-wal`).catch(() => null)
+  return `${st.mtimeMs}:${st.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`
+}
+
+/** A private copy of a database and its write-ahead log, opened: reading it can't disturb OpenCode. */
+async function copyDb(file: string, copy: string): Promise<Db | null> {
+  await fsp.mkdir(path.dirname(copy), { recursive: true })
+  await fsp.copyFile(file, copy)
+  if (await fsp.stat(`${file}-wal`).catch(() => null)) await fsp.copyFile(`${file}-wal`, `${copy}-wal`)
+  else await fsp.rm(`${copy}-wal`, { force: true })
+  await fsp.rm(`${copy}-shm`, { force: true })
+  return openDb(copy)
 }
 
 // ── Files ─────────────────────────────────────────────────────────────────────
@@ -544,6 +565,68 @@ export class Chats {
     const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
     for await (const line of lines) r.line(line)
     return r.result()
+  }
+
+  /** Where a conversation is kept, by its id alone: a transcript file, or an OpenCode data folder. */
+  async locate(agent: ChatAgent, roots: ChatRoot[], id: string): Promise<{ file: string; dir: string; db: boolean } | undefined> {
+    const exists = (f: string): Promise<boolean> => fsp.stat(f).then((s) => s.isFile(), () => false)
+    for (const root of roots.filter((r) => r.agent === agent)) {
+      if (agent === 'opencode') {
+        if ((await this.openCode(root)).some((c) => c.id === id)) return { file: path.join(root.dir, 'opencode.db'), dir: root.dir, db: true }
+      } else if (agent === 'claude') {
+        const hits = await pool(await dirs(path.join(root.dir, 'projects')), 24, async (d) => ((await exists(path.join(d, `${id}.jsonl`))) ? path.join(d, `${id}.jsonl`) : null))
+        const file = hits.find(Boolean)
+        if (file) return { file, dir: root.dir, db: false }
+      } else {
+        const file = (await transcripts(root)).find((f) => f.endsWith(`${id}.jsonl`))
+        if (file) return { file, dir: root.dir, db: false }
+      }
+    }
+    return undefined
+  }
+
+  /** Follows an OpenCode conversation: read again from a private copy whenever its database changed. */
+  openCodeFeed(dir: string, id: string, fileId: FileId): { empty: boolean; all(): FeedUpdate; poll(): Promise<FeedUpdate | null>; earlier(): void } {
+    const root: ChatRoot = { agent: 'opencode', where: 'local', dir }
+    const copy = path.join(this.tmpDir, `opencode-live-${crypto.createHash('sha1').update(dir).digest('hex').slice(0, 8)}.db`)
+    let sig = ''
+    let sent: string[] = []
+    let feed = new ChatFeed('opencode', fileId)
+    const all = (): FeedUpdate => ({ reset: true, items: feed.items, more: false })
+    return {
+      get empty() {
+        return feed.items.length === 0
+      },
+      all,
+      earlier: () => void (sig = ''),
+      poll: async () => {
+        const now = await dbSig(root.dir)
+        if (!now || now === sig) return null
+        const db = await copyDb(path.join(dir, 'opencode.db'), copy)
+        if (!db) return null
+        const next = new ChatFeed('opencode', fileId)
+        try {
+          const rows = db
+            .prepare(
+              `SELECT p.data AS data, json_extract(m.data, '$.role') AS role, p.time_created AS at FROM part p JOIN message m ON m.id = p.message_id
+               WHERE p.session_id = ? ORDER BY p.time_created, p.id`
+            )
+            .all(id) as { data: string; role: string; at: number }[]
+          for (const r of rows) next.openCodePart(JSON.parse(r.data) as Record<string, unknown>, r.role, r.at)
+        } finally {
+          db.close()
+        }
+        const first = !sig
+        sig = now
+        feed = next
+        const was = sent
+        sent = feed.items.map((x) => JSON.stringify(x))
+        // Fewer entries than before (undone, or compacted away): send the whole thing again.
+        if (first || sent.length < was.length) return all()
+        const items = feed.items.filter((_, i) => sent[i] !== was[i])
+        return items.length ? { reset: false, items, more: false } : null
+      }
+    }
   }
 
   /** WSL's home folder as Windows sees it (`\\wsl.localhost\<distro>\home\<user>`), or null. */

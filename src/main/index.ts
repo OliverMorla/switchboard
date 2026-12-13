@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { BrowserPanel, clearPanelData, keepOut, type Rect } from './browser'
 import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
@@ -71,6 +72,7 @@ let quitting = false
 
 async function hubTarget(): Promise<{ port: number; token: string }> {
   const h = await ensureHub(hubPaths)
+  keepOut({ port: h.port })
   return { port: h.port, token: token() }
 }
 
@@ -87,6 +89,11 @@ const share = new ScreenShare(
 )
 
 const extra = new Set<BrowserWindow>()
+/** Files with unsaved edits in each window's file editor, and that losing them was agreed to. */
+const unsaved = new Map<BrowserWindow, number>()
+let dropEdits = false
+/** Each window's browser panel. */
+const browsers = new Map<BrowserWindow, BrowserPanel>()
 
 /** The main window hides on close (the tray keeps the app); extra ones (Ctrl+Shift+N) really close. */
 function createWindow(second = false): BrowserWindow {
@@ -117,6 +124,7 @@ function createWindow(second = false): BrowserWindow {
     extra.add(w)
     w.on('closed', () => extra.delete(w))
   } else win = w
+  browsers.set(w, new BrowserPanel(w))
   w.once('ready-to-show', () => w.show())
   w.on('focus', () => {
     lastFocused = w
@@ -129,7 +137,18 @@ function createWindow(second = false): BrowserWindow {
     e.preventDefault()
     w.hide()
   })
+  // The page says it has unsaved edits (lib/editor.ts): Electron would just refuse to close, without a word.
+  w.webContents.on('will-prevent-unload', (e) => {
+    if (!dropEdits) {
+      if (!w.isVisible()) w.show()
+      const answer = dialog.showMessageBoxSync(w, { type: 'warning', buttons: ['Keep editing', 'Close without saving'], defaultId: 0, cancelId: 0, noLink: true, message: 'Close without saving your files?', detail: 'The file editor has edits you haven’t saved.' })
+      if (answer !== 1) return void (quitting = false)
+    }
+    e.preventDefault()
+  })
   w.on('closed', () => {
+    browsers.delete(w)
+    unsaved.delete(w)
     if (win === w) win = null
     if (lastFocused === w) lastFocused = null
   })
@@ -233,21 +252,29 @@ const quitAll = (): Promise<void> => stopHub()
 /** Ends every line (they can resume later) and the hub process. */
 async function stopHub(): Promise<void> {
   const live = link.hub?.live ?? 0
-  if (live > 0) {
+  const edits = [...unsaved.values()].reduce((a, n) => a + n, 0)
+  if (live > 0 || edits > 0) {
     const r = await dialog.showMessageBox({
       type: 'warning',
       buttons: ['Quit Switchboard', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
       noLink: true,
-      message: `Quit Switchboard and end ${live} live line${live === 1 ? '' : 's'}?`,
-      detail: 'Agents that support it can pick their conversation back up next time.'
+      message: live > 0 ? `Quit Switchboard and end ${live} live line${live === 1 ? '' : 's'}?` : 'Quit without saving your files?',
+      detail: [live > 0 && 'Agents that support it can pick their conversation back up next time.', edits > 0 && `You’ll lose the edits in ${edits} unsaved file${edits === 1 ? '' : 's'}.`].filter(Boolean).join(' ')
     })
     if (r.response !== 0) return
+    dropEdits = true
   }
   link.send({ t: 'shutdown' })
   await waitGone(userData)
   quitApp()
+}
+
+/** A place in the window, or null for anything that isn't one. */
+function rectOf(v: unknown): Rect | null {
+  const r = v as Rect | null
+  return r && [r.x, r.y, r.width, r.height].every((n) => Number.isFinite(n) && n >= 0 && n < 20_000) ? { x: r.x, y: r.y, width: r.width, height: r.height } : null
 }
 
 function registerIpc(): void {
@@ -264,6 +291,35 @@ function registerIpc(): void {
   })
   ipcMain.handle('sb:open-external', (_e, url: unknown) => {
     if (typeof url === 'string' && /^https?:\/\//.test(url)) return shell.openExternal(url)
+  })
+  // The browser panel. Only Switchboard's own windows may ask, and only for these few things.
+  ipcMain.handle('sb:browser', (e, op: unknown, arg: unknown) => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    const b = w && e.sender === w.webContents && e.senderFrame === w.webContents.mainFrame ? browsers.get(w) : undefined
+    if (!b) return null
+    switch (op) {
+      case 'open':
+        return typeof arg === 'string' && arg.length < 8192 ? b.open(arg) : null
+      case 'back':
+        return b.back()
+      case 'forward':
+        return b.forward()
+      case 'reload':
+        return b.reload()
+      case 'stop':
+        return b.stop()
+      case 'focus':
+        return b.focus(arg === true)
+      case 'layout':
+        return b.layout(rectOf(arg))
+      case 'snapshot':
+        return b.snapshot()
+      case 'close':
+        return b.close()
+      case 'clear':
+        return clearPanelData()
+    }
+    return null
   })
   // A file or folder from a line's output, in its own app. Anything that could run (scripts,
   // installers, shortcuts) is only shown in its folder, never opened.
@@ -297,6 +353,7 @@ function registerIpc(): void {
     if (isWin) win?.setTitleBarOverlay({ color: f.bg, symbolColor: f.symbol, height: 44 })
   })
   ipcMain.handle('sb:dictate', () => toggleDictation())
+  ipcMain.handle('sb:soundSettings', () => (process.platform === 'win32' ? shell.openExternal('ms-settings:sound') : undefined))
   ipcMain.handle('sb:login-item', (_e, on?: unknown) => {
     if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on, args: ['--background'] })
     return app.getLoginItemSettings({ args: ['--background'] }).openAtLogin
@@ -329,6 +386,10 @@ function registerIpc(): void {
   ipcMain.handle('sb:screen-devices', (_e, forget?: unknown) => {
     if (typeof forget === 'string') share.forget(forget)
     return share.devices()
+  })
+  ipcMain.on('sb:unsaved', (e, n: unknown) => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    if (w) unsaved.set(w, Number.isInteger(n) && (n as number) > 0 ? (n as number) : 0)
   })
   ipcMain.handle('sb:new-window', () => void createWindow(true))
   ipcMain.handle('sb:update-state', () => ({ ...updateState(), auto: autoUpdate() }))
@@ -378,7 +439,10 @@ void app.whenReady().then(async () => {
     app.setUserTasks([
       { program: process.execPath, arguments: '--quit', iconPath: process.execPath, iconIndex: 0, title: 'Quit Switchboard', description: 'End every line and close Switchboard' }
     ])
-  link.on('hub', refreshTray)
+  link.on('hub', (h) => {
+    keepOut({ url: h.remote.url })
+    refreshTray()
+  })
   // The hub went away (crash, or stopped elsewhere): start it again, its lines come back ready to resume.
   // Not while quitting: an installer closing Switchboard must not see a new hub appear.
   link.on('down', () => void (!quitting && ensureHub(hubPaths).catch(() => {})))

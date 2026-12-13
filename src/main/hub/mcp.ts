@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { toWslPath } from './handoff'
+import { titleFile, writeTitle, type LineTitle } from './linetitle'
 
 /**
  * How an agent CLI is told about Switchboard's MCP server for one launch, without editing
@@ -32,7 +33,7 @@ export interface McpTarget {
    * Claude Code only: a per-launch settings file (`--settings`, added to the user's own) with a
    * status line that reports usage to the hub and a PreToolUse hook for risky Bash commands.
    */
-  claude?: { hookSeconds: number }
+  claude?: { hookSeconds: number; title?: LineTitle }
   /** Turn telemetry off where it lives in the per-line settings. */
   quiet?: boolean
   /**
@@ -104,6 +105,14 @@ function writeFile(t: McpTarget, name: string, body: string): string {
   return t.wsl ? toWslPath(file) : file
 }
 
+/** Names the session for Remote Control: when it starts, and with your first message. */
+function titleHooks(t: McpTarget, sb: string, title: LineTitle): Record<string, unknown> {
+  const file = titleFile(t.dir, t.sessionId)
+  writeTitle(file, title)
+  const hook = [{ hooks: [{ type: 'command', command: `${sb} title-hook "${(t.wsl ? toWslPath(file) : file).replace(/\\/g, '/')}"`, timeout: 5 }] }]
+  return { SessionStart: hook, UserPromptSubmit: hook }
+}
+
 export function mcpLaunch(t: McpTarget): McpLaunch {
   const all = [server(t), ...(t.tools ?? [])]
   switch (t.style) {
@@ -117,7 +126,10 @@ export function mcpLaunch(t: McpTarget): McpLaunch {
       if (sb) {
         const settings = {
           statusLine: { type: 'command', command: `${sb} statusline`, padding: 0 },
-          hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${sb} approve-hook ${t.claude!.hookSeconds}`, timeout: t.claude!.hookSeconds }] }] }
+          hooks: {
+            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${sb} approve-hook ${t.claude!.hookSeconds}`, timeout: t.claude!.hookSeconds }] }],
+            ...(t.claude!.title && titleHooks(t, sb, t.claude!.title))
+          }
         }
         args.push('--settings', writeFile(t, `${t.sessionId}.claude-settings.json`, JSON.stringify(settings, null, 2)))
       }
@@ -286,5 +298,5 @@ export function dropMcpFiles(dir: string, sessionId: string): void {
   } catch {
     /* no Gemini extension for this line */
   }
-  for (const n of [`${sessionId}.claude.json`, `${sessionId}.claude-settings.json`, `${sessionId}.gemini.json`, `${sessionId}.gemini-ext.json`]) fs.rmSync(path.join(dir, n), { force: true })
+  for (const n of [`${sessionId}.claude.json`, `${sessionId}.claude-settings.json`, `${sessionId}.title.json`, `${sessionId}.gemini.json`, `${sessionId}.gemini-ext.json`]) fs.rmSync(path.join(dir, n), { force: true })
 }

@@ -10,6 +10,7 @@ import { keys } from '@/lib/shortcuts'
 import { lineSubtitle, openGeneral, openLine } from '@/lib/lines'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
 import { kidsKey, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
+import { GroupMemory } from './GroupMemory'
 import { Kbd } from './Kbd'
 import { LineContextMenu } from './LineMenu'
 import { SessionLamp } from './Lamp'
@@ -17,6 +18,7 @@ import { Menu, MenuDivider, MenuHeading, MenuItem } from './Menu'
 import { Avatar } from './People'
 import { ThemeToggle } from './ui'
 import { openActivity } from './Activity'
+import { ResourceHud } from './Resources'
 
 export function Rail() {
   const ui = useStore((s) => s.ui)
@@ -87,6 +89,7 @@ export function Rail() {
         {ui.machines && <Machines />}
       </nav>
 
+      <ResourceHud />
       <RailFooter />
     </aside>
   )
@@ -102,7 +105,7 @@ function Lines() {
   const agents = useStore((s) => s.agents)
   const sections = useMemo(() => sectionsOf({ sessions, railView: view, agents }), [sessions, view, agents])
   const total = Object.keys(sessions).length
-  const hidden = view.ended ? 0 : Object.values(sessions).filter((s) => s.state === 'exited').length
+  const hidden = view.ended ? 0 : Object.values(sessions).filter((s) => s.state === 'exited' && !s.paused).length
   const shut = new Set(view.collapsed)
   // Ctrl+Alt+1–9 count the rows you can see, top to bottom.
   const numbers = new Map(railOrder(sections, view.collapsed, true).map((s, i) => [s.id, i + 1]))
@@ -112,7 +115,10 @@ function Lines() {
     <>
       <div className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
         <h2 className="label">Lines</h2>
-        {total > 0 && <ViewMenu view={view} />}
+        <div className="group/h flex items-center">
+          {!grouped && total > 0 && <GroupMemory label="All lines" items={sections[0]?.items ?? []} />}
+          {total > 0 && <ViewMenu view={view} />}
+        </div>
       </div>
       {total === 0 && <p className="px-3 pt-2 text-[12.5px] leading-relaxed text-smoke">No lines yet. Open one to see it here.</p>}
       {sections.map((g) =>
@@ -209,6 +215,7 @@ function Section({ g, open, numbers, inGroup }: { g: RailSection; open: boolean;
           </span>
           {attention > 0 && !open && <span className="size-1.5 flex-none rounded-full bg-flame" role="img" aria-label={`${attention} need${attention === 1 ? 's' : ''} you`} />}
         </button>
+        <GroupMemory label={g.label} items={g.items} />
         {target && (
           <button
             className="grid size-7 flex-none place-items-center rounded-[7px] text-smoke opacity-0 transition-[opacity,color] group-hover/h:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100"
@@ -384,8 +391,8 @@ function LineRow({
               {s.side && s.side !== groupSide && <SideTag side={s.side} />}
             </span>
             <span className={`block truncate text-[11.5px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>
-              <span className="text-fog/80">@{s.name}</span>
-              {s.parent && !nested && <span className="text-fog/80"> · for @{s.parent.name}</span>}
+              <span className="text-fog">@{s.name}</span>
+              {s.parent && !nested && <span className="text-fog"> · for @{s.parent.name}</span>}
               {nested && s.parent && <span className="sr-only">, opened by @{s.parent.name}</span>} · {meta}
             </span>
           </>

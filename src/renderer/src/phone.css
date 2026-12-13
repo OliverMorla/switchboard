@@ -1,0 +1,545 @@
+/* ── Phone ───────────────────────────────────────────────────────────────────
+   On a phone (below 720px wide, or a short touch screen: a phone held sideways) everything is Tailwind neutral, black and white: pure black or white behind, one solid
+   inverted fill for the main action, and shape and motion (not colour) for what a line is doing. The
+   same tokens carry over to every sheet and panel the phone shares with the desktop. */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  :root {
+    --sb-screen: var(--color-white);
+    --sb-panel: var(--color-white);
+    --sb-raise: var(--color-neutral-100);
+    --sb-raise-2: var(--color-neutral-200);
+    --sb-rail: var(--color-neutral-200);
+    --sb-rail-2: var(--color-neutral-300);
+    --sb-text: var(--color-neutral-950);
+    --sb-text-2: var(--color-neutral-700);
+    --sb-text-3: var(--color-neutral-600);
+    --sb-flame: var(--color-neutral-950);
+    --sb-flame-ink: var(--color-neutral-950);
+    --sb-danger: var(--color-neutral-950);
+    --sb-danger-soft: var(--color-neutral-200);
+    --sb-success: var(--color-neutral-950);
+    --sb-success-ink: var(--color-neutral-950);
+    --sb-on-primary: var(--color-white);
+    --sb-primary-from: var(--color-neutral-950);
+    --sb-primary-to: var(--color-neutral-950);
+    --sb-primary-hover-from: var(--color-neutral-800);
+    --sb-primary-hover-to: var(--color-neutral-800);
+    --sb-glass: color-mix(in oklab, var(--color-white) 82%, transparent);
+  }
+  .dark {
+    --sb-screen: var(--color-black);
+    --sb-panel: var(--color-black);
+    --sb-raise: var(--color-neutral-900);
+    --sb-raise-2: var(--color-neutral-800);
+    --sb-rail: var(--color-neutral-800);
+    --sb-rail-2: var(--color-neutral-700);
+    --sb-text: var(--color-neutral-50);
+    --sb-text-2: var(--color-neutral-300);
+    --sb-text-3: var(--color-neutral-400);
+    --sb-flame: var(--color-white);
+    --sb-flame-ink: var(--color-white);
+    --sb-danger: var(--color-white);
+    --sb-danger-soft: var(--color-neutral-800);
+    --sb-success: var(--color-white);
+    --sb-success-ink: var(--color-white);
+    --sb-on-primary: var(--color-black);
+    --sb-primary-from: var(--color-white);
+    --sb-primary-to: var(--color-white);
+    --sb-primary-hover-from: var(--color-neutral-200);
+    --sb-primary-hover-to: var(--color-neutral-200);
+    --sb-glass: color-mix(in oklab, var(--color-black) 78%, transparent);
+  }
+  .lamp,
+  .call-sign {
+    --lamp: var(--color-chalk) !important;
+  }
+  .brand-mark {
+    filter: grayscale(1);
+  }
+  .glass-btn.is-stop,
+  .glass-btn.is-stop:active {
+    color: var(--color-black);
+    background: var(--color-white);
+  }
+  .agent-dot {
+    background: var(--color-smoke) !important;
+  }
+  .person-face {
+    color: var(--color-chalk) !important;
+    background: var(--color-raise-2) !important;
+    box-shadow: none !important;
+  }
+  /* 16px stops an iPhone from zooming into a field. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  button,
+  a,
+  [role='button'] {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+  }
+}
+
+/* The app fills what's visible: an iPhone's keyboard covers the page instead of shrinking it. */
+.phone {
+  position: fixed;
+  inset: var(--app-top, 0) 0 auto;
+  height: var(--app-h, 100dvh);
+  overflow: hidden;
+  background: var(--color-panel);
+  font-size: 16px;
+  letter-spacing: -0.006em;
+}
+/* The list, and where the open line starts: on top of it, or beside it when the phone is sideways. */
+.phone {
+  --list-w: 0px;
+}
+.phone-list {
+  position: relative;
+  height: 100%;
+}
+@media (pointer: coarse) and (max-height: 500px) and (min-width: 640px) and (max-width: 1000px) {
+  .phone {
+    --list-w: calc(env(safe-area-inset-left, 0px) + clamp(264px, 34vw, 336px));
+  }
+  .phone-list {
+    width: var(--list-w);
+    padding-left: env(safe-area-inset-left, 0px);
+    border-right: 1px solid var(--color-rail);
+  }
+}
+
+/* The home bar's space, while there is one: not above an open keyboard. */
+:root {
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+html[data-kb] {
+  --safe-b: 0px;
+}
+.phone :is(h1, h2, h3):not(.truncate) {
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+/* 44px round tap target for an icon. */
+.tap {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: var(--color-fog);
+  transition:
+    background 120ms ease,
+    transform 140ms var(--ease-out-strong);
+}
+.tap:active {
+  background: var(--color-raise-2);
+  transform: scale(0.94);
+}
+.tap:disabled {
+  opacity: 0.4;
+}
+.tap-solid {
+  color: var(--color-on-flame);
+  background: var(--color-flame);
+}
+.tap-solid:active {
+  background: var(--color-flame);
+}
+.tap-solid:disabled {
+  color: var(--color-smoke);
+  background: var(--color-raise-2);
+  opacity: 1;
+}
+
+/* Full-width choice in a sheet or a question. */
+.wide-btn {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--color-chalk);
+  background: var(--color-raise-2);
+  transition: transform 140ms var(--ease-out-strong);
+}
+.wide-btn:active {
+  transform: scale(0.985);
+}
+.wide-btn[data-main='true'] {
+  color: var(--color-on-flame);
+  background: var(--color-flame);
+}
+
+/* ── What a line is doing, without colour ── */
+.mark {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--color-chalk);
+}
+.mark-ring {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--color-smoke);
+}
+.mark-off {
+  width: 10px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: var(--color-smoke);
+}
+.mark-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.mark-dot::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1.5px currentColor;
+  animation: mark-ring 2.2s var(--ease-out-quint) infinite;
+}
+@keyframes mark-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  70%,
+  to {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.mark-bars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+}
+.mark-bars > i {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(calc(0.3 + var(--l, 0.4) * 0.5));
+  animation: mark-bar 900ms ease-in-out infinite alternate;
+}
+.mark-bars > i:nth-child(2) {
+  animation-delay: -450ms;
+  animation-duration: 700ms;
+}
+.mark-bars > i:nth-child(3) {
+  animation-delay: -220ms;
+  animation-duration: 1100ms;
+}
+@keyframes mark-bar {
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* Text with light passing through it: something is happening right now. */
+.shine {
+  color: transparent;
+  background: linear-gradient(100deg, var(--color-smoke) 35%, var(--color-chalk) 50%, var(--color-smoke) 65%) 100% 0 / 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shine 2.2s linear infinite;
+}
+@keyframes shine {
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .shine {
+    color: var(--color-fog);
+    background: none;
+  }
+}
+html[data-motion='off'] .shine {
+  color: var(--color-fog);
+  background: none;
+}
+
+/* ── Chrome that floats over the content ── */
+.glassy {
+  background: var(--sb-glass, var(--color-panel));
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glassy {
+    background: var(--color-panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.dock {
+  box-shadow:
+    0 0 0 1px var(--color-rail),
+    0 12px 32px -12px rgb(0 0 0 / 0.35);
+}
+
+/* ── A reply, set for reading ── */
+.prose {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--color-chalk);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.prose > * + * {
+  margin-top: 12px;
+}
+.prose > :is(h3, h4, h5, h6) {
+  margin-top: 24px;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  font-weight: 600;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > [data-h='1'] {
+  font-size: 20px;
+}
+.prose > [data-h='2'] {
+  font-size: 18px;
+}
+.prose :is(ul, ol) {
+  padding-left: 22px;
+}
+.prose ul {
+  list-style: disc;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li::marker {
+  color: var(--color-smoke);
+}
+.prose li + li,
+.prose li > :is(ul, ol) {
+  margin-top: 6px;
+}
+.prose strong {
+  font-weight: 600;
+}
+.prose hr {
+  border-color: var(--color-rail);
+}
+.prose blockquote {
+  padding-left: 14px;
+  border-left: 2px solid var(--color-rail-2);
+  color: var(--color-fog);
+}
+.prose a,
+.prose .path {
+  text-decoration: underline;
+  text-decoration-color: var(--color-smoke);
+  text-underline-offset: 3px;
+}
+.prose a:active,
+.prose .path:active {
+  text-decoration-color: currentColor;
+}
+.prose :not(pre) > code {
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-family: var(--font-term);
+  font-size: 0.86em;
+  background: var(--color-raise-2);
+}
+.code-block {
+  position: relative;
+  border-radius: 14px;
+  background: var(--color-raise);
+}
+.code-block pre {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 14px 16px;
+  font-family: var(--font-term);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.code-block code {
+  font-family: inherit;
+}
+.prose .table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.prose table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.prose :is(th, td) {
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--color-rail);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.prose th {
+  font-weight: 600;
+}
+
+.said-bubble {
+  max-width: 86%;
+  padding: 10px 16px;
+  border-radius: 22px 22px 6px 22px;
+  background: var(--color-raise-2);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.diff {
+  overflow-x: auto;
+  font-family: var(--font-term);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.diff > div {
+  width: max-content;
+  min-width: 100%;
+  padding: 0 14px;
+  white-space: pre;
+  color: var(--color-smoke);
+}
+.diff > div[data-k='+'] {
+  color: var(--color-chalk);
+  background: var(--color-raise-2);
+}
+.diff > div[data-k='-'] {
+  text-decoration: line-through;
+  text-decoration-color: var(--color-smoke);
+}
+
+/* ── Composer ── */
+.composer {
+  border-radius: 26px;
+  background: var(--color-raise);
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  transition: box-shadow 140ms ease;
+}
+.composer:focus-within {
+  box-shadow: inset 0 0 0 1px var(--color-smoke);
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  background: transparent;
+  outline: none;
+  color: var(--color-chalk);
+  line-height: 1.45;
+}
+.composer textarea::placeholder {
+  color: var(--color-smoke);
+}
+
+.composer textarea {
+  max-height: min(34dvh, 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ── The terminal on a phone: keys big enough to hit ── */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  .keybar {
+    padding: 8px 12px calc(8px + var(--safe-b));
+    border-top: 0;
+  }
+  .keybar button {
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 12px;
+    box-shadow: none;
+    font-stretch: 100%;
+    font-size: 14px;
+  }
+}
+
+/* Settings fill a phone's screen, at a size made for fingers. */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  .settings {
+    max-height: none;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+    box-shadow: none;
+  }
+  .settings > nav {
+    gap: 4px;
+    margin-right: 56px;
+    padding: 8px 12px;
+    border-bottom: 0;
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    scrollbar-width: none;
+  }
+  .settings > nav > button {
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 999px;
+    font-size: 16px;
+  }
+  .settings > div {
+    zoom: 1.12;
+    position: static;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .settings > div > .icon-btn {
+    position: fixed;
+    top: calc(8px + env(safe-area-inset-top));
+    right: 8px;
+    width: 40px;
+    height: 40px;
+    background: var(--color-panel);
+  }
+}
+/* Sideways there's room for the list of settings beside them. */
+@media (pointer: coarse) and (max-height: 500px) and (min-width: 640px) and (max-width: 1000px) {
+  .settings {
+    max-width: none;
+    padding-right: env(safe-area-inset-right);
+  }
+  .settings > nav {
+    width: calc(212px + env(safe-area-inset-left));
+    margin-right: 0;
+    padding: 12px 12px 12px calc(12px + env(safe-area-inset-left));
+    mask-image: none;
+    overflow-y: auto;
+  }
+  .settings > nav > button {
+    flex: none;
+  }
+}

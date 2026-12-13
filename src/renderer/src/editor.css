@@ -1,0 +1,367 @@
+/* ── The file editor (beside the lines) ──────────────────────────────────────
+   Loaded with the panel. Surfaces are the app's own; the code colours are the
+   terminal's families a step calmer, each at least 4.5:1 on the active line.  */
+.ed {
+  --code-text: var(--color-chalk);
+  --code-mark: var(--color-fog);
+  --code-quiet: var(--color-smoke);
+  --code-bad: var(--color-danger);
+  --code-keyword: var(--color-purple-700);
+  --code-string: var(--color-lime-800);
+  --code-value: var(--color-amber-800);
+  --code-name: var(--color-blue-700);
+  --code-type: var(--color-cyan-800);
+  --code-tag: var(--color-rose-700);
+  --code-line: color-mix(in oklab, var(--color-raise) 70%, transparent);
+}
+.dark .ed {
+  --code-keyword: var(--color-purple-300);
+  --code-string: var(--color-lime-300);
+  --code-value: var(--color-amber-300);
+  --code-name: var(--color-sky-300);
+  --code-type: var(--color-teal-300);
+  --code-tag: var(--color-rose-300);
+  --code-line: color-mix(in oklab, var(--color-raise) 80%, transparent);
+}
+
+/* Top bar: the open files. */
+.ed-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 6px;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+}
+.ed-tabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ed-tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 220px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--color-fog);
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.ed-tab:hover {
+  background: var(--color-raise);
+  color: var(--color-chalk);
+}
+.ed-tab[data-on='true'] {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+.ed-tab > button:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 10px;
+  font-size: 12.5px;
+  line-height: 28px;
+}
+/* Focus rings are drawn inside: the strip clips what's outside it. */
+.ed-tabs button:focus-visible,
+.ed-tree :focus-visible {
+  outline-offset: -2px;
+}
+.ed-x {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  border-radius: 6px;
+  color: var(--color-fog);
+}
+.ed-x:hover {
+  background: color-mix(in oklab, var(--color-rail-2) 60%, transparent);
+  color: var(--color-chalk);
+}
+/* Unsaved: a dot where the close button is, until you point at it. */
+.ed-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-flame);
+}
+.ed-x[data-dirty='true'] svg {
+  display: none;
+}
+.ed-x[data-dirty='true']:is(:hover, :focus-visible) svg {
+  display: block;
+}
+.ed-x[data-dirty='true']:is(:hover, :focus-visible) .ed-dot {
+  display: none;
+}
+
+/* The folder. */
+.ed-tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 208px;
+  min-height: 0;
+  background: var(--color-panel);
+  border-right: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+}
+.ed-tree[data-full='true'] {
+  flex: 1;
+  width: auto;
+  border-right: 0;
+}
+.ed-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 28px;
+  padding-right: 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--color-fog);
+  cursor: default;
+  content-visibility: auto;
+  contain-intrinsic-height: 28px;
+}
+.ed-row:hover,
+.ed-row[data-hit='true'] {
+  background: var(--color-raise);
+  color: var(--color-chalk);
+}
+.ed-row[data-on='true'] {
+  background: var(--color-raise-2);
+  color: var(--color-chalk);
+}
+.ed-row > svg {
+  flex: none;
+  color: var(--color-smoke);
+}
+.ed-chev {
+  transition: transform 140ms var(--ease-out-strong);
+}
+[aria-expanded='true'] > .ed-chev {
+  transform: rotate(90deg);
+}
+
+/* Questions: closing with edits, changed on disk. */
+.ed-ask {
+  flex: none;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-flame) 34%, var(--color-rail));
+  background: color-mix(in oklab, var(--color-flame) 7%, var(--color-screen));
+}
+
+.ed-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--color-smoke);
+  border-top: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+}
+
+/* ── The text ── */
+.ed-code {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  user-select: text;
+}
+.ed-code .cm-editor {
+  height: 100%;
+  color: var(--code-text);
+  background: transparent;
+}
+.ed-code .cm-editor.cm-focused {
+  outline: none;
+}
+.ed-code .cm-editor .cm-scroller {
+  overflow: auto;
+  font-family: var(--font-term);
+  font-size: 13px;
+  line-height: 1.65;
+  letter-spacing: 0;
+  font-feature-settings: normal;
+  /* What's in the file, character by character: no arrows or joined slashes. */
+  font-variant-ligatures: none;
+}
+.ed-code .cm-editor .cm-content {
+  padding: 10px 0 40vh;
+  caret-color: var(--color-flame);
+}
+.ed-code .cm-editor .cm-line {
+  padding: 0 16px 0 10px;
+}
+.ed-code .cm-editor .cm-cursor {
+  border-left: 2px solid var(--color-flame);
+}
+.ed-code .cm-editor .cm-gutters {
+  color: var(--color-smoke);
+  background: var(--color-screen);
+  border: 0;
+}
+.ed-code .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 6px 0 12px;
+  font-size: 12px;
+  line-height: calc(13px * 1.65);
+  font-variant-numeric: tabular-nums;
+}
+.ed-code .cm-editor .cm-activeLine {
+  background: transparent;
+}
+.ed-code .cm-editor .cm-activeLineGutter {
+  background: transparent;
+}
+.ed-code .cm-editor.cm-focused .cm-activeLine {
+  background: var(--code-line);
+}
+.ed-code .cm-editor.cm-focused .cm-activeLineGutter {
+  color: var(--color-chalk);
+  background: var(--code-line);
+}
+.ed-code .cm-editor .cm-selectionBackground {
+  background: color-mix(in oklab, var(--color-flame) 14%, transparent) !important;
+}
+.ed-code .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in oklab, var(--color-flame) 24%, transparent) !important;
+}
+.ed-code .cm-editor .cm-content ::selection {
+  background: transparent;
+}
+.ed-code .cm-editor .cm-selectionMatch {
+  background: color-mix(in oklab, var(--color-rail-2) 60%, transparent);
+}
+.ed-code .cm-editor .cm-matchingBracket {
+  background: var(--color-raise-2);
+  box-shadow: 0 0 0 1px var(--color-rail-2);
+  border-radius: 2px;
+}
+.ed-code .cm-editor .cm-searchMatch {
+  background: color-mix(in oklab, var(--color-flame) 16%, transparent);
+  border-radius: 2px;
+}
+.ed-code .cm-editor .cm-searchMatch-selected {
+  background: color-mix(in oklab, var(--color-flame) 30%, transparent);
+  box-shadow: 0 0 0 1px var(--color-flame);
+}
+
+/* Find in file (lib/findPanel.ts), and CodeMirror's own "go to line". */
+.ed-code .cm-editor .cm-panels {
+  color: var(--color-chalk);
+  font-family: var(--font-sans);
+  background: var(--color-panel);
+  border: 0;
+  border-bottom: 1px solid var(--color-rail);
+}
+.ed-find {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+.ed-find > div {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ed-find .field,
+.ed-code .cm-editor .cm-gotoLine .cm-textfield {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin: 0 4px 0 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--color-chalk);
+  background: var(--color-screen);
+}
+.ed-find .icon-btn {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+.ed-find .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.ed-count {
+  flex: none;
+  min-width: 34px;
+  padding-right: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--color-fog);
+}
+.ed-code .cm-editor .cm-panel.cm-gotoLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 40px 6px 12px;
+  font-size: 12.5px;
+}
+.ed-code .cm-editor .cm-gotoLine label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.ed-code .cm-editor .cm-gotoLine .cm-textfield {
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+}
+.ed-code .cm-editor .cm-gotoLine .cm-button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--color-chalk);
+  background: var(--color-raise-2);
+}
+.ed-code .cm-editor .cm-gotoLine [name='close'] {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--color-fog);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-chev {
+    transition: none;
+  }
+}
+:root[data-motion='off'] .ed-chev {
+  transition: none;
+}

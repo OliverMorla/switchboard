@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
-import { kindLabel } from '@/lib/lines'
-import { contextName, openLine } from '@/lib/lines'
+import type { Profile } from '@shared/protocol'
+import { contextName, isShell, kindLabel, openLine } from '@/lib/lines'
 import { useProfiles, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Lamp } from './Lamp'
@@ -15,6 +15,39 @@ export function Launcher({ pane, compact }: { pane: number; compact?: boolean })
   useStore((s) => s.projects)
   const here = contextName(pane)
   const schedules = useStore((s) => s.hub?.schedules?.filter((x) => !x.done && !x.paused).length ?? 0)
+
+  const agents = profiles.filter((p) => !isShell(p))
+  const shells = profiles.filter(isShell)
+  const grid = `grid gap-2.5 ${compact ? 'mt-4 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]' : 'mt-5 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]'}`
+  const jack = (p: Profile): React.ReactNode => {
+    const i = profiles.indexOf(p)
+    return (
+      <motion.button
+        key={p.id}
+        className="jack"
+        aria-label={`Open ${p.name}${here ? ` in ${here}` : ''}`}
+        style={{ '--lamp': p.color } as React.CSSProperties}
+        onClick={() => void openLine(p.id, { pane })}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45, delay: 0.06 + i * 0.035, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <div className="flex items-center justify-between">
+          <Lamp color={p.color} size={compact ? 10 : 12} />
+          {i < 9 && <Kbd s={{ a: 'profile', n: i + 1 }} />}
+        </div>
+        <div>
+          <div className="flex items-center gap-2 text-[14.5px] font-medium text-chalk">
+            {p.name}
+            {p.id === defaultId && <span className="label !text-[11px] !text-flame">Default</span>}
+          </div>
+          <div className="mt-0.5 truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke">
+            {[p.command.replace(/\.exe$/i, ''), ...p.args].join(' ') || kindLabel(p.kind)}
+          </div>
+        </div>
+      </motion.button>
+    )
+  }
 
   return (
     <div className="h-full overflow-auto">
@@ -42,34 +75,15 @@ export function Launcher({ pane, compact }: { pane: number; compact?: boolean })
           <StartInPicker limit={compact ? 3 : 4} />
         </motion.div>
 
-        <div className={`grid gap-2.5 ${compact ? 'mt-4 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]' : 'mt-5 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]'}`}>
-          {profiles.map((p, i) => (
-            <motion.button
-              key={p.id}
-              className="jack"
-              aria-label={`Open ${p.name}${here ? ` in ${here}` : ''}`}
-              style={{ '--lamp': p.color } as React.CSSProperties}
-              onClick={() => void openLine(p.id, { pane })}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.06 + i * 0.035, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <div className="flex items-center justify-between">
-                <Lamp color={p.color} size={compact ? 10 : 12} />
-                {i < 9 && <Kbd s={{ a: 'profile', n: i + 1 }} />}
-              </div>
-              <div>
-                <div className="flex items-center gap-2 text-[14.5px] font-medium text-chalk">
-                  {p.name}
-                  {p.id === defaultId && <span className="label !text-[9px] !text-flame/80">Default</span>}
-                </div>
-                <div className="mt-0.5 truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke">
-                  {[p.command.replace(/\.exe$/i, ''), ...p.args].join(' ') || kindLabel(p.kind)}
-                </div>
-              </div>
-            </motion.button>
-          ))}
-        </div>
+        <div className={grid}>{agents.map(jack)}</div>
+        {shells.length > 0 && (
+          <>
+            <h2 className={`text-[13px] font-medium text-fog ${compact ? 'mt-5' : 'mt-8'}`}>Terminals</h2>
+            <div className={`${grid} !mt-2.5`}>
+              {shells.map(jack)}
+            </div>
+          </>
+        )}
 
         {!compact && (
           <button className="mt-5 self-start text-[13px] text-fog underline-offset-4 hover:text-chalk hover:underline" onClick={() => useStore.setState({ settings: 'schedules' })}>

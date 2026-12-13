@@ -4,14 +4,11 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
-  CornerDownLeft,
-  Delete,
   Expand,
   FileUp,
   Gamepad2,
   Gauge,
   Keyboard,
-  Mic,
   Minimize,
   Monitor,
   MousePointerClick,
@@ -29,6 +26,7 @@ import { loadSettings, saveSettings, screenFit, viewerCaps, ViewerStream, type S
 import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInput'
 import { StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
 import { ClipTray, DropHint, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
+import { QuickKeys, useRealKeyboard } from './RemoteKeys'
 import { loadTouchPad, saveTouchPad, TOUCH_SLOT, TouchPad } from './TouchPad'
 
 const ease = [0.23, 1, 0.32, 1] as const
@@ -38,50 +36,9 @@ const HOLD_MS = 480
 /** The expanded toolbar folds away after this long untouched. */
 const BAR_IDLE_MS = 5000
 const STATS = 'sb.streamStats'
+const KEYS = 'sb.screenKeys'
 
-interface Recognition {
-  continuous: boolean
-  interimResults: boolean
-  lang: string
-  start(): void
-  stop(): void
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
-  onend: (() => void) | null
-}
-const Speech = (window as unknown as { webkitSpeechRecognition?: new () => Recognition; SpeechRecognition?: new () => Recognition }).SpeechRecognition ??
-  (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition
-
-/** Hold to talk: what you say is typed on the computer when you let go. */
-function useHoldToTalk(send: (e: ScreenInput) => void): { listening: boolean; talk: (on: boolean) => void } {
-  const [listening, setListening] = useState(false)
-  const rec = useRef<Recognition | null>(null)
-  const talk = (on: boolean): void => {
-    if (!Speech) return
-    if (!on) return rec.current?.stop()
-    const r = new Speech()
-    let said = ''
-    r.continuous = true
-    r.interimResults = false
-    r.lang = navigator.language || 'en-US'
-    r.onresult = (e) => {
-      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i]!.isFinal) said += e.results[i]![0].transcript
-    }
-    r.onend = () => {
-      setListening(false)
-      if (said.trim()) send({ k: 'text', s: said.trim() })
-    }
-    rec.current = r
-    try {
-      r.start()
-      setListening(true)
-    } catch {
-      setListening(false)
-    }
-  }
-  return { listening, talk }
-}
-
-/** The hub computer's screen on a phone: a live picture, a trackpad, voice typing, and a keyboard if you need one. */
+/** The hub computer's screen on a phone: a live picture, a trackpad, the keys you need most, and your own keyboard if one is connected. */
 export function RemoteScreen() {
   const st = useStore((s) => s.screen)
   return <AnimatePresence>{st?.open && <Viewer key="screen" />}</AnimatePresence>
@@ -99,7 +56,7 @@ function Viewer() {
   const surface = useRef<HTMLElement | null>(null)
   const stream = useRef<ViewerStream | null>(null)
   const [hasFrame, setHasFrame] = useState(false)
-  const [keyboard, setKeyboard] = useState(false)
+  const [keys, setKeys] = useState(() => localStorage.getItem(KEYS) !== '0')
   // The on-screen Xbox controller (phones and tablets); remembered on this device.
   const [touchPad, setTouchPad] = useState(loadTouchPad)
   const [portrait, setPortrait] = useState(() => matchMedia('(orientation: portrait)').matches)
@@ -230,7 +187,6 @@ function Viewer() {
     hub.screenStop()
   }
   const waiting = !st.viewing && !st.error
-  const voice = useHoldToTalk(send)
   const displays = st.displays ?? []
   const at = displays.findIndex((d) => d.id === st.display)
   const nextDisplay = (): void => {
@@ -240,7 +196,7 @@ function Viewer() {
   }
 
   // The controls live in a glass pill over the screen; tap it to open the toolbar. It folds away
-  // after a few seconds, unless you're typing, talking or changing settings.
+  // after a few seconds, unless you're changing settings.
   const root = useRef<HTMLDivElement>(null)
   const [bar, setBar] = useState(false)
   const [touched, setTouched] = useState(0)
@@ -248,10 +204,10 @@ function Viewer() {
   const [menuOpen, setMenuOpen] = useState(false)
   const poke = (): void => setTouched(Date.now())
   useEffect(() => {
-    if (!bar || keyboard || voice.listening || sheet || menuOpen) return
+    if (!bar || sheet || menuOpen) return
     const t = setTimeout(() => setBar(false), BAR_IDLE_MS)
     return () => clearTimeout(t)
-  }, [bar, keyboard, voice.listening, touched, sheet, menuOpen])
+  }, [bar, touched, sheet, menuOpen])
 
   // Browsers that can (Android, iPad, PCs) hide their own bars too. Gaming on a PC also takes
   // the keys the system would keep (Esc, Alt+Tab, the Windows key); hold Esc to leave.
@@ -301,10 +257,15 @@ function Viewer() {
     const next = !touchPad
     setTouchPad(next)
     saveTouchPad(next)
-    if (next) {
-      setKeyboard(false)
-      setBar(false)
-    }
+    if (next) setBar(false)
+  }
+  const touch = live && !fine
+  const keysOn = touch && keys && !padOn
+  const real = useRealKeyboard(touch, send)
+  const toggleKeys = (): void => {
+    setKeys(!keys)
+    localStorage.setItem(KEYS, keys ? '0' : '1')
+    if (!keys && padOn) togglePad()
   }
 
   const picture = (
@@ -381,7 +342,7 @@ function Viewer() {
         <motion.div
           layout
           className="glass pointer-events-auto flex max-w-full items-center overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
-          style={{ borderRadius: 999 }}
+          style={{ borderRadius: bar ? 26 : 999 }}
           transition={{ duration: 0.24, ease }}
           onPointerDown={poke}
           role="toolbar"
@@ -403,7 +364,7 @@ function Viewer() {
               <ChevronDown size={15} className="flex-none opacity-80" aria-hidden />
             </motion.button>
           ) : (
-            <motion.div key="bar" className="flex items-center min-[401px]:gap-0.5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, delay: 0.06 }}>
+            <motion.div key="bar" className="flex items-center max-[500px]:flex-wrap max-[500px]:justify-center min-[401px]:gap-0.5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, delay: 0.06 }}>
               <button className="glass-btn" aria-expanded aria-label="Hide controls" onClick={() => setBar(false)}>
                 <ChevronUp size={18} />
               </button>
@@ -443,28 +404,18 @@ function Viewer() {
                   {full ? <Minimize size={17} /> : <Expand size={17} />}
                 </button>
               )}
-              {live && Speech && !fine && (
-                <button
-                  className="glass-btn"
-                  data-on={voice.listening}
-                  aria-label="Hold to talk: types what you say"
-                  onPointerDown={() => voice.talk(true)}
-                  onPointerUp={() => voice.talk(false)}
-                  onPointerCancel={() => voice.talk(false)}
-                  onContextMenu={(e) => e.preventDefault()}
-                >
-                  <Mic size={18} />
-                </button>
-              )}
               {live && !fine && (
                 <>
                   <button className="glass-btn" data-on={padOn} aria-label="Gamepad" aria-pressed={padOn} title="On-screen Xbox controller" onClick={togglePad}>
                     <Gamepad2 size={19} />
                   </button>
-                  <button className="glass-btn" aria-label="Right click" onClick={() => send({ k: 'click', b: 'right' })}>
-                    <MousePointerClick size={18} />
-                  </button>
-                  <button className="glass-btn" data-on={keyboard} aria-label="Keyboard" aria-pressed={keyboard} onClick={() => setKeyboard((v) => !v)}>
+                  {/* Two fingers do the same; upright there's no room to spare. */}
+                  {!portrait && (
+                    <button className="glass-btn" aria-label="Right click" onClick={() => send({ k: 'click', b: 'right' })}>
+                      <MousePointerClick size={18} />
+                    </button>
+                  )}
+                  <button className="glass-btn" data-on={keysOn} aria-label="Quick keys" aria-pressed={keysOn} title="Select all, copy, paste, delete, Enter, Alt Tab and Alt F4" onClick={toggleKeys}>
                     <Keyboard size={18} />
                   </button>
                 </>
@@ -486,11 +437,11 @@ function Viewer() {
             </motion.div>
           )}
         </motion.div>
-        {/* Under the bar, not at the bottom: a terminal's prompt is at the bottom of the screen. */}
-        <AnimatePresence>{bar && live && !fine && !keyboard && !padOn && <TypingKeys key="keys" send={send} poke={poke} />}</AnimatePresence>
+        <AnimatePresence>{real && <Connected key="kb" />}</AnimatePresence>
       </div>
 
-      {padOn && !keyboard && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
+      {padOn && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
+      <AnimatePresence>{keysOn && <QuickKeys key="keys" send={send} />}</AnimatePresence>
       <AnimatePresence>{st.viewing && st.secure && <SecureOverlay key="secure" url={signin} host={host} />}</AnimatePresence>
       <AnimatePresence>{files.dragging && <DropHint key="drop" host={host} />}</AnimatePresence>
       <input
@@ -503,7 +454,7 @@ function Viewer() {
           e.target.value = ''
         }}
       />
-      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+16px)] z-10 flex flex-col items-center gap-2 px-4">
+      <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 ${keysOn && portrait ? 'bottom-[calc(env(safe-area-inset-bottom)+152px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+16px)]'}`}>
         <ClipTray clip={st.clip} host={host} />
         <TransferTray transfers={files.transfers} dismiss={files.dismiss} />
       </div>
@@ -536,8 +487,22 @@ function Viewer() {
         )}
       </AnimatePresence>
       <AnimatePresence>{portrait && st.viewing && !fine && <Hint key="hint" />}</AnimatePresence>
-      <AnimatePresence initial={false}>{keyboard && st.control && <KeyPanel key="keys" send={send} />}</AnimatePresence>
     </motion.div>
+  )
+}
+
+/** A keyboard typed something: say where its keys go, once. */
+function Connected() {
+  const [show, setShow] = useState(true)
+  useEffect(() => {
+    const t = setTimeout(() => setShow(false), 3000)
+    return () => clearTimeout(t)
+  }, [])
+  if (!show) return null
+  return (
+    <motion.p className="glass rounded-full px-4 py-2 text-[14px]" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+      Keyboard connected
+    </motion.p>
   )
 }
 
@@ -758,147 +723,5 @@ function Trackpad({
       {children}
       {control && <div ref={dot} className="remote-pointer" data-down="false" hidden aria-hidden />}
     </div>
-  )
-}
-
-/** Hold ⌫ this long before it repeats, then repeat this often (faster after a few). */
-const REPEAT_AFTER_MS = 420
-const REPEAT_MS = [90, 40] as const
-
-/**
- * The keys you need after voice typing, without opening the keyboard: select all, delete (hold to
- * keep deleting) and Enter. In a terminal, Ctrl+A goes to the start of the line instead of selecting:
- * hold ⌫ there.
- */
-function TypingKeys({ send, poke }: { send: (e: ScreenInput) => void; poke: () => void }) {
-  const timer = useRef<number | undefined>(undefined)
-  const back = (): void => send({ k: 'key', key: 'Backspace' })
-  const stop = (): void => {
-    window.clearTimeout(timer.current)
-    timer.current = undefined
-    poke()
-  }
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  const hold = (e: React.PointerEvent<HTMLButtonElement>): void => {
-    if (e.button !== 0) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    window.clearTimeout(timer.current)
-    back()
-    poke()
-    let n = 0
-    const tick = (): void => {
-      back()
-      // A long hold mustn't let the bar fold away under the thumb.
-      if (++n % 20 === 0) poke()
-      timer.current = window.setTimeout(tick, n < 8 ? REPEAT_MS[0] : REPEAT_MS[1])
-    }
-    timer.current = window.setTimeout(tick, REPEAT_AFTER_MS)
-  }
-  return (
-    <motion.div
-      role="toolbar"
-      aria-label="Typing keys"
-      className="glass pointer-events-auto flex select-none items-center rounded-full p-1 [-webkit-touch-callout:none]"
-      style={{ borderRadius: 999 }}
-      initial={{ opacity: 0, y: -4 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
-      transition={{ duration: 0.18, ease }}
-      onPointerDown={poke}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <button className="glass-btn !w-auto px-3.5 text-[12.5px] font-medium" onClick={() => send({ k: 'key', key: 'a', mods: ['ctrl'] })}>
-        Select all
-      </button>
-      <button
-        className="glass-btn"
-        aria-label="Delete. Hold to keep deleting"
-        title="Delete (hold to keep deleting)"
-        onPointerDown={hold}
-        onPointerUp={stop}
-        onPointerCancel={stop}
-        onLostPointerCapture={stop}
-        // Pointer presses are sent on the way down; this is for Enter or Space on a keyboard.
-        onClick={(e) => e.detail === 0 && back()}
-      >
-        <Delete size={19} />
-      </button>
-      <button className="glass-btn" aria-label="Enter" onClick={() => send({ k: 'key', key: 'Enter' })}>
-        <CornerDownLeft size={17} />
-      </button>
-    </motion.div>
-  )
-}
-
-const KEYS: [string, ScreenInput][] = [
-  ['esc', { k: 'key', key: 'Escape' }],
-  ['tab', { k: 'key', key: 'Tab' }],
-  ['⌫', { k: 'key', key: 'Backspace' }],
-  ['⏎', { k: 'key', key: 'Enter' }],
-  ['←', { k: 'key', key: 'ArrowLeft' }],
-  ['↑', { k: 'key', key: 'ArrowUp' }],
-  ['↓', { k: 'key', key: 'ArrowDown' }],
-  ['→', { k: 'key', key: 'ArrowRight' }],
-  ['select all', { k: 'key', key: 'a', mods: ['ctrl'] }],
-  ['ctrl c', { k: 'key', key: 'c', mods: ['ctrl'] }],
-  ['ctrl v', { k: 'key', key: 'v', mods: ['ctrl'] }],
-  ['alt tab', { k: 'key', key: 'Tab', mods: ['alt'] }],
-  ['win', { k: 'key', key: 'Escape', mods: ['ctrl'] }]
-]
-
-function KeyPanel({ send }: { send: (e: ScreenInput) => void }) {
-  const [text, setText] = useState('')
-  const { listening, talk } = useHoldToTalk(send)
-
-  const submit = (enter: boolean): void => {
-    if (text) send({ k: 'text', s: text })
-    if (enter) send({ k: 'key', key: 'Enter' })
-    setText('')
-  }
-
-  return (
-    <motion.div
-      className="flex-none border-t border-rail/70 bg-panel"
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      exit={{ height: 0, opacity: 0, transition: { duration: 0.14 } }}
-      transition={{ duration: 0.2, ease }}
-    >
-      <div className="flex gap-2 px-2.5 pt-2.5">
-        <input
-          autoFocus
-          className="field !h-10 !text-[15px]"
-          value={text}
-          placeholder="Type, or use your keyboard’s mic"
-          enterKeyHint="send"
-          autoCapitalize="off"
-          autoCorrect="off"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submit(true))}
-        />
-        {Speech && (
-          <button
-            className="screen-btn flex-none"
-            data-on={listening}
-            aria-label="Hold to talk"
-            onPointerDown={() => talk(true)}
-            onPointerUp={() => talk(false)}
-            onPointerCancel={() => talk(false)}
-          >
-            <Mic size={18} />
-          </button>
-        )}
-        <button className="btn btn-primary !h-10 flex-none" onClick={() => submit(false)} disabled={!text}>
-          Type
-        </button>
-      </div>
-      <div className="keybar !border-t-0">
-        {KEYS.map(([label, e]) => (
-          <button key={label} onClick={() => send(e)}>
-            {label}
-          </button>
-        ))}
-      </div>
-    </motion.div>
   )
 }

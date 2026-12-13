@@ -2,7 +2,7 @@ import { kindMeta } from '@shared/kinds'
 import type { Profile, Project, SessionInfo } from '@shared/protocol'
 import { hub } from './client'
 import { ago } from './platform'
-import { useStore } from './store'
+import { showSession, toast, useStore } from './store'
 import { STATE_TEXT } from '@/components/Lamp'
 
 const NONE: Project[] = []
@@ -119,6 +119,7 @@ export function limitLabel(l: NonNullable<SessionInfo['limit']>): string {
 /** Second line under a line's title: what it is, and what it's doing. */
 /** The row's second line. `inGroup`: the sidebar already shows the project above it, so leave it out. */
 export function lineSubtitle(s: SessionInfo, inGroup = false): string {
+  if (s.paused) return 'Paused'
   if (s.handedTo) return `Handed to @${s.handedTo.name}`
   if (s.limit) return s.limit.model ? 'Model limit' : 'Out of quota'
   if (s.state === 'working' && s.step) return s.step
@@ -135,4 +136,28 @@ export function lineSubtitle(s: SessionInfo, inGroup = false): string {
           : `Idle · ${ago(s.lastActiveAt)}`
         : STATE_TEXT[s.state]
   return [s.state === 'waiting' ? null : what, state].filter(Boolean).join(' · ')
+}
+
+/** A plain terminal (PowerShell, Ubuntu, zsh) rather than an agent. */
+export const isShell = (x: { kind: string }): boolean => x.kind === 'shell' || x.kind === 'wsl'
+
+/** Take a line out of the list. Its chat stays with the agent, so this can be undone. */
+export function removeFromList(s: SessionInfo): void {
+  hub.remove(s.id)
+  const chat = s.chatId
+  if (!chat) return toast(`Removed @${s.name} from your lines`)
+  toast(`Removed @${s.name} from your lines. Its chat is kept.`, 'info', { label: 'Undo', run: () => void reopen(s, chat) })
+}
+
+async function reopen(s: SessionInfo, chat: string): Promise<void> {
+  // The computer opens chats from the list it last read, so have it read that again.
+  const where = s.side ?? 'local'
+  const found = (await hub.chats())?.chats.find((c) => c.id === chat && c.agent === s.kind)
+  if (!found) return toast('Nothing was said in that chat yet, so there’s nothing to reopen.')
+  const id = await hub.chatResume({ agent: found.agent, where: found.where ?? where, id: chat })
+  if (!id) return
+  // As it was: its call sign, and its name if you gave it one.
+  hub.setName(id, s.name)
+  if (s.titled) hub.rename(id, s.title)
+  showSession(id)
 }

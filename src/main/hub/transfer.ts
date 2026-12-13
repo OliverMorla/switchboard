@@ -9,6 +9,8 @@ import path from 'node:path'
 
 /** Biggest file a viewer may send. */
 export const MAX_UPLOAD = 4 * 1024 ** 3
+/** Biggest file that can go with a message from the chat view. */
+export const MAX_ATTACHMENT = 100 * 1024 ** 2
 /** How long a copied file stays downloadable. */
 export const CLIP_TTL_MS = 10 * 60_000
 

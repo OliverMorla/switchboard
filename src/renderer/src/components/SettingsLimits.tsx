@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
-import type { ApprovalRule, ResearchKey } from '@shared/protocol'
+import { MEMORY_STEPS, type ApprovalRule, type MemoryInfo, type ResearchKey } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { useStore } from '@/lib/store'
+import { setUi, useStore } from '@/lib/store'
+import { useHasResources } from '@/lib/resources'
 import { Row, Section, Switch } from './ui'
 
 const RULES: { id: ApprovalRule; label: string; what: string }[] = [
@@ -77,6 +78,8 @@ export function LimitsTab() {
       </Section>
 
       <BudgetSection />
+      <MemorySection />
+      <ReadingsSection />
     </>
   )
 }
@@ -116,6 +119,158 @@ function BudgetSection() {
           Today so far: <span className="tabular-nums text-chalk">${o.spentToday.toFixed(2)}</span>
           {o.dailyBudget > 0 ? <span className="text-smoke"> of ${o.dailyBudget.toFixed(2)}</span> : <span className="text-smoke"> (no cap)</span>}
         </p>
+      </div>
+    </Section>
+  )
+}
+
+const gb = (n: number): string => `${Number.isInteger(n) ? n : n.toFixed(1)} GB`
+
+/** Caps to offer: the steps up to this computer's memory, plus the current one if it's in between. */
+function capChoices(total: number, current: number): number[] {
+  const list = MEMORY_STEPS.filter((n) => n <= Math.ceil(total))
+  if (current > 0 && !list.includes(current)) list.push(current)
+  return list.sort((a, b) => a - b)
+}
+
+/** `start`: what Switchboard starts with on this computer, marked in the list. */
+function CapSelect({ label, value, start, total, none, disabled, onChange }: { label: string; value: number; start?: number; total: number; none: string; disabled: boolean; onChange: (v: number) => void }) {
+  return (
+    <select aria-label={label} className="field !h-9 !w-[170px]" value={value} disabled={disabled} onChange={(e) => onChange(Number(e.target.value))}>
+      {capChoices(total, value).map((n) => (
+        <option key={n} value={n}>
+          {n ? gb(n) : none}
+          {n === start ? ' (default)' : ''}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** What the two caps leave for everything else, in one sentence. */
+function leftover(m: MemoryInfo): string {
+  const wsl = m.wslGb === null ? 0 : m.wslGb || m.totalGb / 2
+  if (!m.windowsGb) return 'Lines on Windows have no cap, so together with WSL agents can still fill this computer’s memory.'
+  const most = m.windowsGb + wsl
+  const free = m.totalGb - most
+  return free > 0.5
+    ? `Agents can use at most ${gb(most)} together, so at least ${gb(free)} of this computer’s ${gb(m.totalGb)} stays free for games and everything else.`
+    : `Agents can use up to ${gb(Math.min(most, m.totalGb))} together, which is all of this computer’s ${gb(m.totalGb)}. Lower one of the caps to keep room for games.`
+}
+
+/** The small meters at the foot of the sidebar, on this device. Phones have no sidebar. */
+function ReadingsSection() {
+  const on = useStore((s) => s.ui.resourceHud)
+  if (!useHasResources()) return null
+  return (
+    <div className="max-[720px]:hidden">
+      <Section title="Computer readings" hint="How busy the computer is while your lines work.">
+        <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk, with details on click. Applies to this device only.">
+          <Switch label="Show computer readings in the sidebar" on={on} onChange={(v) => setUi({ resourceHud: v })} />
+        </Row>
+      </Section>
+    </div>
+  )
+}
+
+/** The cap on Windows lines alone, for the setup guide. Nothing where memory can't be capped. */
+export function WindowsCapRow() {
+  const admin = useStore((s) => !!s.me?.admin)
+  const [m, setM] = useState<MemoryInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => void hub.memory().then((r) => r && setM(r)), [])
+  if (!m?.supported) return null
+  return (
+    <Row label="Memory for lines on Windows" hint="A hard limit for all of them together, so games keep their room.">
+      <CapSelect
+        label="Memory for lines on Windows"
+        value={m.windowsGb}
+        start={m.windowsDefaultGb}
+        total={m.totalGb}
+        none="No cap"
+        disabled={!admin || busy}
+        onChange={(v) => {
+          setBusy(true)
+          void hub.setMemory({ windowsGb: v }).then((r) => {
+            setBusy(false)
+            if (r) setM(r)
+          })
+        }}
+      />
+    </Row>
+  )
+}
+
+function MemorySection() {
+  const admin = useStore((s) => !!s.me?.admin)
+  const [m, setM] = useState<MemoryInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    const load = (): void => void hub.memory().then((r) => live && r && setM(r))
+    load()
+    const t = setInterval(load, 5000)
+    return () => {
+      live = false
+      clearInterval(t)
+    }
+  }, [])
+  const set = (caps: { windowsGb?: number; wslGb?: number }): void => {
+    setBusy(true)
+    void hub.setMemory(caps).then((r) => {
+      setBusy(false)
+      if (r) setM(r)
+    })
+  }
+  if (!m) return null
+  if (!m.supported)
+    return (
+      <Section title="Memory for agents">
+        <p className="text-[13px] text-fog">Switchboard can cap how much memory agents take on Windows. It can’t on this computer.</p>
+      </Section>
+    )
+  const used =
+    !m.windowsGb || m.windowsUsedGb === undefined
+      ? ''
+      : m.windowsProcesses
+        ? `In use now: ${gb(m.windowsUsedGb)} across ${m.windowsProcesses} process${m.windowsProcesses === 1 ? '' : 'es'} (most at once: ${gb(m.windowsPeakGb ?? m.windowsUsedGb)}).${m.windowsUsedGb > m.windowsGb ? ' That’s over the cap: they keep what they have, but can’t take more until some is freed.' : ''}`
+        : 'No lines are running on Windows now.'
+  return (
+    <Section
+      title="Memory for agents"
+      hint={
+        <>
+          Hard limits that Windows enforces, so a game or anything else you run keeps its room. An agent that needs more than its cap gets an out-of-memory error instead of slowing the whole computer. {!admin && ONLY_ADMIN}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-5">
+        <Row
+          label="Lines on Windows"
+          hint={`Every line Switchboard runs on Windows, together with the tools they start. Applies right away, also to running lines.${used ? ` ${used}` : ''}`}
+        >
+          <CapSelect label="Memory cap for lines on Windows" value={m.windowsGb} start={m.windowsDefaultGb} total={m.totalGb} none="No cap" disabled={!admin || busy} onChange={(v) => set({ windowsGb: v })} />
+        </Row>
+        {m.wslGb !== null && (
+          <Row
+            label="WSL"
+            hint={
+              m.wslPending
+                ? `Everything in WSL, set in .wslconfig. WSL still has ${gb(m.wslNowGb ?? 0)}; the new size applies once WSL restarts (wsl --shutdown, which ends every WSL line, or a restart of the computer).`
+                : `Everything in WSL, set in .wslconfig. Applies the next time WSL starts.${m.wslNowGb !== undefined ? ` WSL has ${gb(m.wslNowGb)} now.` : ''}`
+            }
+          >
+            <CapSelect label="Memory for WSL" value={m.wslGb} start={m.wslDefaultGb} total={m.totalGb} none={`WSL’s own (${gb(Math.round(m.totalGb / 2))})`} disabled={!admin || busy} onChange={(v) => set({ wslGb: v })} />
+          </Row>
+        )}
+        <p className="max-w-[520px] text-[13px] text-fog" aria-live="polite">
+          {leftover(m)}
+        </p>
+        {m.problem && (
+          <p className="text-[13px] text-danger" role="alert">
+            The cap on Windows lines isn’t working: {m.problem}
+          </p>
+        )}
       </div>
     </Section>
   )

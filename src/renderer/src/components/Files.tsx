@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Copy, Download, ExternalLink, File, FileText, Film, Folder, FolderOpen, Image, Link2, RefreshCw, X } from 'lucide-react'
+import { AppWindow, Copy, Download, ExternalLink, File, FileText, Film, Folder, FolderOpen, Image, Link2, RefreshCw, X } from 'lucide-react'
 import type { Openable, OpenableKind } from '@shared/openables'
 import { hub } from '@/lib/client'
 import { copyItem, openItem, opensHere } from '@/lib/open'
+import { otherPlace, placesOf } from '@/lib/browser'
 import { ago } from '@/lib/platform'
 import { useStore } from '@/lib/store'
 
@@ -125,7 +126,7 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
 const detail = (x: Openable): string => {
   if (x.kind === 'link') {
     const full = x.shown.replace(/^https?:\/\//, '')
-    return full === x.name ? 'Opens in your browser' : full
+    return full === x.name ? `Opens ${placesOf(x.url!).here}` : full
   }
   return [x.shown, x.size !== undefined ? bytes(x.size) : '', x.mtime ? ago(x.mtime) : ''].filter(Boolean).join(' · ')
 }
@@ -145,9 +146,11 @@ function Thumb({ sessionId, item }: { sessionId: string; item: Openable }) {
 function Row({ sessionId, item }: { sessionId: string; item: Openable }) {
   const Icon = ICON[item.kind]
   const here = opensHere()
+  // Links have two places to open in the desktop app; the button (or Ctrl+click) is the other one.
+  const at = item.kind === 'link' ? placesOf(item.url!) : null
   return (
     <li className="files-row group">
-      <button className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left" title={item.shown} onClick={() => void openItem(sessionId, item)}>
+      <button className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left" title={item.shown} onClick={(e) => void openItem(sessionId, item, at && otherPlace(e) ? 'other' : 'open')}>
         <Icon size={15} className="flex-none text-fog" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] text-chalk">{item.name}</span>
@@ -155,6 +158,11 @@ function Row({ sessionId, item }: { sessionId: string; item: Openable }) {
         </span>
       </button>
       <span className="files-actions">
+        {at?.other && (
+          <button className="icon-btn !h-7 !w-7" aria-label={`Open ${item.name} ${at.other}`} title={`Open ${at.other}`} onClick={() => void openItem(sessionId, item, 'other')}>
+            {at.otherIs === 'panel' ? <AppWindow size={14} /> : <ExternalLink size={14} />}
+          </button>
+        )}
         {item.kind !== 'link' && here && (
           <button className="icon-btn !h-7 !w-7" aria-label={`Show ${item.name} in its folder`} title="Show in folder" onClick={() => void openItem(sessionId, item, 'reveal')}>
             <FolderOpen size={14} />

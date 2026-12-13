@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { isPhone } from './phone'
 import { desktop } from './platform'
 
 export type ThemePref = 'system' | 'light' | 'dark'
@@ -31,7 +32,9 @@ function apply(): void {
   root.classList.add('theme-switching')
   root.classList.toggle('dark', next === 'dark')
   root.style.colorScheme = next
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0a0a0a' : '#fafafa')
+  // Phones are pure black and white (phone.css), so the status bar is too.
+  const phone = isPhone()
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? (phone ? '#000000' : '#0a0a0a') : phone ? '#ffffff' : '#fafafa')
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')))
   resolved = next
   void desktop?.setTheme?.(pref)

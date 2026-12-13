@@ -23,7 +23,7 @@ export function History() {
     <AnimatePresence>
       {query !== null && (
         <motion.div
-          className="fixed inset-0 z-40 flex items-stretch justify-center bg-[var(--sb-overlay)] backdrop-blur-[2px] sm:items-start sm:p-8 sm:pt-[8vh]"
+          className="fixed inset-0 z-40 flex items-stretch justify-center bg-[var(--sb-overlay)] backdrop-blur-[2px] sm:items-start sm:p-8 sm:pt-[8vh] split:!items-stretch split:!p-0"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.12 } }}
@@ -33,7 +33,7 @@ export function History() {
             role="dialog"
             aria-modal="true"
             aria-label="Search history"
-            className="flex w-full max-w-[760px] flex-col overflow-hidden bg-panel pt-[env(safe-area-inset-top)] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)] sm:max-h-[78vh] sm:rounded-[16px] sm:pt-0"
+            className="flex w-full max-w-[760px] flex-col overflow-hidden bg-panel pt-[env(safe-area-inset-top)] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)] sm:max-h-[78vh] sm:rounded-[16px] sm:pt-0 split:!max-h-none split:!max-w-none split:!rounded-none split:px-[env(safe-area-inset-left)]"
             initial={{ opacity: 0, scale: 0.985, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.99, transition: { duration: 0.12 } }}
@@ -265,7 +265,7 @@ function Reader({ page, line, terms, back, close }: { page: HistoryPage; line: n
           const n = page.from + i
           return (
             <div key={n} data-hit={n === line || undefined} className={`flex gap-4 px-4 whitespace-pre ${n === line ? 'bg-flame/10' : ''}`}>
-              <span className="w-10 flex-none text-right text-smoke/70 select-none">{n + 1}</span>
+              <span className="w-10 flex-none text-right text-smoke select-none">{n + 1}</span>
               <span className="text-chalk">{mark(l) }</span>
             </div>
           )

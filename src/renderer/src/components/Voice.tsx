@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { hub } from '@/lib/client'
 import { desktop, isMac } from '@/lib/platform'
+import { micId } from '@/lib/mic'
 import { toast, useStore } from '@/lib/store'
+import { earKind, listen, type Listening as Ear } from '@/lib/voice'
 
 const HOLD_MS = 220
 
@@ -28,6 +30,7 @@ let rec: Recognition | null = null
 let target: string | null = null
 let finalText = ''
 let viaOs = false
+let recording: Ear | null = null
 const setInterim = (t: string): void => interimListeners.forEach((l) => l(t))
 const interimListeners = new Set<(t: string) => void>()
 
@@ -37,6 +40,19 @@ export async function startDictation(id: string | null): Promise<void> {
   if (useStore.getState().listening) return
   target = id
   finalText = ''
+  if (desktop && earKind() === 'record' && micId()) {
+    // A microphone was picked here: Windows voice typing would listen to another one.
+    const l = (recording = listen({ onWriting: () => setInterim('Writing it down…') }))
+    useStore.setState({ listening: true })
+    return void l.text
+      .then((t) => t && target && hub.input(target, t))
+      .catch((e: Error) => toast(e.message, 'error'))
+      .finally(() => {
+        recording = null
+        setInterim('')
+        useStore.setState({ listening: false })
+      })
+  }
   if (desktop) {
     // Windows voice typing (Win+H) types straight into the focused terminal.
     viaOs = await desktop.dictate()
@@ -77,6 +93,7 @@ export async function startDictation(id: string | null): Promise<void> {
 
 export function stopDictation(): void {
   if (!useStore.getState().listening) return
+  if (recording) return recording.finish()
   if (viaOs) {
     viaOs = false
     void desktop?.dictate()
@@ -147,7 +164,7 @@ export function Listening() {
         <motion.div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 bottom-20 z-[60] flex justify-center px-4"
+          className="pointer-events-none fixed right-[var(--panel-w)] bottom-20 left-0 z-[60] flex justify-center px-4"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 4, transition: { duration: 0.12 } }}

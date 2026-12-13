@@ -2,6 +2,17 @@
 @import '@xterm/xterm/css/xterm.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* A phone, also held sideways; and sideways with the list beside the open line (see lib/phone.ts). */
+@custom-variant phone {
+  @media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+    @slot;
+  }
+}
+@custom-variant split {
+  @media (pointer: coarse) and (max-height: 500px) and (min-width: 640px) and (max-width: 1000px) {
+    @slot;
+  }
+}
 
 /* ── Tokens ──────────────────────────────────────────────────────────────────
    Matte surfaces: Tailwind neutral, black and white, flat (no gloss). Orange is
@@ -65,9 +76,10 @@
   --sb-rail-2: var(--color-neutral-300);
   --sb-text: var(--color-neutral-950);
   --sb-text-2: var(--color-neutral-600);
-  --sb-text-3: var(--color-neutral-500);
+  /* Between two neutrals: 500 is too faint for small text on anything but white (4.5:1 needed, also on raise-2). */
+  --sb-text-3: color-mix(in oklab, var(--color-neutral-500) 45%, var(--color-neutral-600));
   --sb-flame: var(--color-orange-700);
-  --sb-danger: var(--color-red-600);
+  --sb-danger: var(--color-red-700);
   --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 10%, transparent);
   --sb-success: var(--color-lime-700);
   --sb-success-ink: var(--color-lime-800);
@@ -88,6 +100,8 @@
   --titlebar: 44px;
   --rail-w: 264px;
   --wco-right: 0px;
+  /* The browser panel beside the lines, when it's open: toasts and banners stay clear of it. */
+  --panel-w: 0px;
 }
 .dark {
   color-scheme: dark;
@@ -99,7 +113,7 @@
   --sb-rail-2: var(--color-neutral-700);
   --sb-text: var(--color-neutral-50);
   --sb-text-2: var(--color-neutral-400);
-  --sb-text-3: var(--color-neutral-500);
+  --sb-text-3: color-mix(in oklab, var(--color-neutral-500) 35%, var(--color-neutral-400));
   --sb-flame: var(--color-orange-500);
   --sb-danger: var(--color-red-400);
   --sb-danger-soft: color-mix(in oklab, var(--color-red-500) 14%, transparent);
@@ -393,6 +407,18 @@ textarea {
 .pane {
   container-type: inline-size;
 }
+/* A narrow pane keeps its title. The rest is in the pane's menu, or comes back with the room. */
+@container (max-width: 520px) {
+  .pane-head .pane-wide,
+  .pane-head [data-side-other] {
+    display: none;
+  }
+}
+@container (max-width: 400px) {
+  .pane-head .pane-roomy {
+    display: none;
+  }
+}
 .pane-body {
   position: relative;
   display: flex;
@@ -406,10 +432,11 @@ textarea {
   min-height: 0;
   /* Pinch changes the terminal's text size (TerminalView), not the page's zoom. */
   touch-action: pan-x pan-y;
-  padding: 10px 4px 6px 14px;
 }
 .term-host .xterm {
   height: 100%;
+  /* Here, not on the host: the fit addon only leaves this element's padding out of the rows and columns. */
+  padding: 10px 4px 6px 14px;
 }
 .term-host .xterm-viewport {
   background: transparent !important;
@@ -445,6 +472,96 @@ textarea {
 .icon-btn[data-on='true'] {
   background: var(--color-raise-2);
   color: var(--color-chalk);
+}
+
+/* ── Browser panel (beside the lines) ─────────────────────────────────────── */
+.browser-bar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 38px;
+  padding: 0 6px;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-rail) 70%, transparent);
+}
+.browser-bar .icon-btn:disabled {
+  color: var(--color-rail-2);
+  pointer-events: none;
+}
+/* The page sits 4px in, so the ring that says it has the keyboard shows around it. */
+.browser-page {
+  flex: 1;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 0 0 12px 12px;
+}
+.browser-page[data-focused='true'],
+.browser-page:has(> :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--color-flame);
+}
+.browser-progress {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+}
+.browser-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: var(--color-flame);
+  animation: browser-progress 1.1s ease-in-out infinite;
+}
+@keyframes browser-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-progress::after {
+    width: 100%;
+    animation: none;
+  }
+}
+:root[data-motion='off'] .browser-progress::after {
+  width: 100%;
+  animation: none;
+}
+.browser-hint {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 4px;
+  left: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-danger);
+  background: var(--color-screen);
+  box-shadow:
+    0 0 0 1px var(--color-rail-2),
+    var(--sb-shadow);
+}
+.browser-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 9px;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px var(--color-rail);
+  transition: background 120ms ease;
+}
+.browser-open:hover {
+  background: var(--color-raise);
 }
 
 /* ── Files and links (beside a line's terminal) ───────────────────────────── */
@@ -885,6 +1002,15 @@ textarea.field {
   background: color-mix(in oklab, var(--lamp, var(--color-flame)) 9%, transparent);
   transition: background 120ms ease;
 }
+/* The agent's own hue, at a lightness that reads (4.5:1) on each theme. */
+@supports (color: oklch(from red l c h)) {
+  .call-sign {
+    color: oklch(from var(--lamp, var(--color-flame)) min(l, 0.48) c h);
+  }
+  .dark .call-sign {
+    color: oklch(from var(--lamp, var(--color-flame)) max(l, 0.76) c h);
+  }
+}
 .call-sign:hover {
   background: color-mix(in oklab, var(--lamp, var(--color-flame)) 18%, transparent);
 }
@@ -1233,25 +1359,6 @@ mark {
   background: rgb(255 255 255 / 0.85);
 }
 
-.screen-btn {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 40px;
-  border-radius: 11px;
-  color: var(--color-fog);
-  background: var(--color-raise);
-  box-shadow: inset 0 0 0 1px var(--color-rail);
-  transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease-out-strong);
-}
-.screen-btn:active {
-  transform: scale(0.95);
-}
-.screen-btn[data-on='true'] {
-  color: var(--color-on-flame);
-  background: var(--color-flame);
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1566,6 +1673,96 @@ html[data-motion='off'] *::after {
 .tp-guide {
   width: 48px;
   height: 48px;
+}
+
+/* ── Quick keys over the remote screen ── */
+.rk {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.rk-key {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 48px;
+  padding: 0 4px;
+  border-radius: 14px;
+  pointer-events: auto;
+  touch-action: none;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: #fff;
+  background: rgb(38 38 38 / 0.86);
+  transition: transform 100ms ease-out;
+}
+.rk-key:active {
+  transform: scale(0.94);
+  background: rgb(82 82 82 / 0.9);
+}
+.rk-key[data-on='true'] {
+  color: #000;
+  background: #fff;
+}
+.rk-heard {
+  position: absolute;
+  inset-inline: 0;
+  width: fit-content;
+  max-width: min(560px, calc(100% - 40px));
+  margin-inline: auto;
+  padding: 10px 16px;
+  border-radius: 16px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+@media (orientation: portrait) {
+  .rk {
+    inset: auto 12px calc(env(safe-area-inset-bottom) + 16px);
+    display: grid;
+    gap: 8px;
+  }
+  .rk-side {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .rk-gap {
+    display: none;
+  }
+  .rk-heard {
+    bottom: calc(100% + 12px);
+  }
+}
+/* Sideways: in the black bars beside the picture. Clear of the rounded corners, and of the camera,
+   which is in the middle of one of the short sides. */
+@media (orientation: landscape) {
+  .rk {
+    display: flex;
+    justify-content: space-between;
+    padding: 22px max(8px, min(16px, env(safe-area-inset-right))) 22px max(8px, min(16px, env(safe-area-inset-left)));
+  }
+  .rk-side {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 58px;
+  }
+  .rk-gap {
+    flex: 1;
+  }
+  .rk-key {
+    height: 44px;
+    font-size: 13px;
+  }
+  .rk-heard {
+    bottom: calc(env(safe-area-inset-bottom) + 16px);
+  }
 }
 
 /* Landscape: laid out like the controller in your hands. View, Xbox and Menu sit top middle, like

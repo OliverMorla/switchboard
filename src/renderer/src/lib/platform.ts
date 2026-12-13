@@ -11,7 +11,8 @@ export const isDesktop = !!desktop
 export const isMac = desktop ? desktop.platform === 'darwin' : /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 export const isTouch = matchMedia('(pointer: coarse)').matches
 
-export function openLink(url: string): void {
+/** Opens in your own browser. Links a person clicks go through `openLink` in lib/browser.ts, which picks the place. */
+export function openOutside(url: string): void {
   if (!/^https?:\/\//.test(url)) return
   if (desktop) void desktop.openExternal(url)
   else window.open(url, '_blank', 'noopener,noreferrer')

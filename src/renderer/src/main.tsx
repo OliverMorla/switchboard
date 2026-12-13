@@ -1,6 +1,7 @@
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import './styles.css'
+import './phone.css'
 import './lib/theme'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

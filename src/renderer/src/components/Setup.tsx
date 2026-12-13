@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ArrowUpCircle, Check, Cpu, Download, ExternalLink, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
 import type { SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { openLink } from '@/lib/platform'
+import { openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 import { Row, Section, Switch } from './ui'
 import { FindProjects } from './FindProjects'
+import { openGuide } from './SetupGuide'
 
 /**
  * Everything a new person needs to get going: the basics (Node, Git, Tailscale), each agent
@@ -51,12 +52,22 @@ export function SetupTab() {
       title="Setup"
       hint="Install the agents you want, sign in to each with your own account, and Switchboard connects them so they can hand work to each other. Installs open in a line so you can see and answer them."
     >
-      <div className="mb-5 flex items-center gap-2">
-        <button className="btn" onClick={() => void scan()} disabled={busy}>
+      <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+        <div className="min-w-[220px] flex-1">
+          <div className="text-[13px] font-medium text-chalk">Setup guide</div>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-fog">Five short steps: look, defaults, sidebar, alerts and this computer.</p>
+        </div>
+        <button className="btn btn-primary" onClick={() => openGuide()}>
+          Start
+        </button>
+      </div>
+
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <button className="btn flex-none whitespace-nowrap" onClick={() => void scan()} disabled={busy}>
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> {busy ? 'Checking…' : 'Check again'}
         </button>
         {st && admin && updatable('local').length + updatable('wsl').length > 0 && (
-          <button className="btn" onClick={() => void updateAll()} title="Runs each installed agent's update in a line you can watch">
+          <button className="btn flex-none whitespace-nowrap" onClick={() => void updateAll()} title="Runs each installed agent's update in a line you can watch">
             <ArrowUpCircle size={14} /> Update all agents
           </button>
         )}
@@ -76,7 +87,7 @@ export function SetupTab() {
                   <>
                     {!b.local && b.install && <InstallBtn onClick={() => void run('basic', b.id, 'local')} label={st.wslAvailable ? 'Windows' : undefined} />}
                     {st.wslAvailable && b.wsl === null && b.id !== 'tailscale' && <InstallBtn onClick={() => void run('basic', b.id, 'wsl')} label="WSL" />}
-                    <button className="icon-btn" title="Website" onClick={() => openLink(b.url)}>
+                    <button className="icon-btn" title="Website" onClick={() => openOutside(b.url)}>
                       <ExternalLink size={14} />
                     </button>
                   </>
@@ -162,7 +173,7 @@ function Found({ v, where }: { v: string | null | undefined; where?: string }) {
     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success-ink' : 'bg-raise-2 text-smoke'}`}>
       {v ? <Check size={11} /> : null}
       {v ? (where ?? 'Installed') : where ? `${where} · not installed` : 'Not installed'}
-      {v ? <span className="font-[family-name:var(--font-term)] opacity-80">{v}</span> : null}
+      {v ? <span className="font-[family-name:var(--font-term)]">{v}</span> : null}
     </span>
   )
 }
@@ -236,7 +247,7 @@ function AgentRow({
   return (
     <div className="rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="h-2 w-2 flex-none rounded-full" style={{ background: a.color }} />
+        <span className="agent-dot h-2 w-2 flex-none rounded-full" style={{ background: a.color }} />
         <div className="min-w-[140px] flex-1">
           <div className="text-[13px] text-chalk">
             {a.name} <span className="text-[11.5px] text-smoke">@{a.id}</span>
@@ -274,7 +285,7 @@ function AgentRow({
           </button>
         )}
         {a.install?.url && (
-          <button className="icon-btn" title="Docs" onClick={() => openLink(a.install!.url!)}>
+          <button className="icon-btn" title="Docs" onClick={() => openOutside(a.install!.url!)}>
             <ExternalLink size={14} />
           </button>
         )}
@@ -337,7 +348,7 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
               <div className="text-[13px] text-chalk">{p.name}</div>
               <div className="text-[11.5px] leading-relaxed text-smoke">{p.hint}</div>
             </div>
-            <button className="btn btn-ghost !h-8" onClick={() => openLink(p.link.url)}>
+            <button className="btn btn-ghost !h-8" onClick={() => openOutside(p.link.url)}>
               <ExternalLink size={13} /> {p.link.label}
             </button>
             <button className="btn !h-8" disabled={!admin || on} onClick={() => add(p)}>
@@ -458,7 +469,7 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
           </div>
         </div>
         {!lm.installed ? (
-          <button className="btn !h-8" onClick={() => openLink('https://lmstudio.ai/download')}>
+          <button className="btn !h-8" onClick={() => openOutside('https://lmstudio.ai/download')}>
             <ExternalLink size={13} /> Get LM Studio
           </button>
         ) : lm.running ? (
@@ -480,7 +491,7 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
           </div>
         </div>
         {!ol.installed && (
-          <button className="btn !h-8" onClick={() => openLink('https://ollama.com/download')}>
+          <button className="btn !h-8" onClick={() => openOutside('https://ollama.com/download')}>
             <ExternalLink size={13} /> Get Ollama
           </button>
         )}

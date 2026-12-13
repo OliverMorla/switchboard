@@ -4,6 +4,7 @@ import { PERSON_SWATCHES } from '@shared/kinds'
 import type { PersonInfo } from '@shared/protocol'
 import type { UpdateView } from '../../../preload/index'
 import { hub } from '@/lib/client'
+import { mayLeave } from '@/lib/editor'
 import { ago, desktop, isMac } from '@/lib/platform'
 import { setVoiceKey, toast, useStore, type VoiceKey } from '@/lib/store'
 import { Avatar } from './People'
@@ -198,7 +199,7 @@ export function AgentsTab() {
       <div className="overflow-hidden rounded-[11px] shadow-[inset_0_0_0_1px_var(--color-rail)]">
         {agents.map((a, i) => (
           <div key={a.id} className={`grid grid-cols-[14px_1fr_auto] items-center gap-3 px-4 py-2.5 ${i ? 'border-t border-rail/70' : ''}`}>
-            <span className="h-2 w-2 rounded-full" style={{ background: a.color }} />
+            <span className="agent-dot h-2 w-2 rounded-full" style={{ background: a.color }} />
             <div className="min-w-0">
               <div className="text-[13px] text-chalk">
                 {a.name} <span className="font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{a.command}</span>
@@ -338,7 +339,7 @@ function UpdateStatus({ u }: { u: UpdateView }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className={`flex-1 text-[12.5px] ${u.status === 'error' ? 'text-danger' : 'text-fog'}`}>{text}</span>
         {u.status === 'ready' ? (
-          <button className="btn btn-primary" onClick={() => void desktop!.updates.install()}>
+          <button className="btn btn-primary" onClick={() => mayLeave() && void desktop!.updates.install()}>
             <RotateCcw size={14} /> Restart to {u.rollback ? 'go back' : 'update'}
           </button>
         ) : (

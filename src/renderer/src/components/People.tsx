@@ -12,7 +12,7 @@ export function Avatar({ p, size = 28, className = '' }: { p: Pick<PersonInfo, '
   return (
     <span
       aria-hidden
-      className={`grid flex-none place-items-center rounded-full font-semibold ${className}`}
+      className={`person-face grid flex-none place-items-center rounded-full font-semibold ${className}`}
       style={{
         width: size,
         height: size,

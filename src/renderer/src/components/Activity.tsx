@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowRightLeft,
   AtSign,
+  FileKey,
+  FilePenLine,
   FolderTree,
   Gauge,
   GitBranch,
@@ -10,6 +12,7 @@ import {
   Lock,
   MessageCircleQuestion,
   OctagonX,
+  Pause,
   Play,
   Radio,
   Reply,
@@ -32,6 +35,7 @@ const ease = [0.23, 1, 0.32, 1] as const
 const ICON: Record<string, typeof Play> = {
   'line.start': Play,
   'line.end': Square,
+  'line.pause': Pause,
   'line.remove': Trash2,
   handoff: ArrowRightLeft,
   message: AtSign,
@@ -40,6 +44,8 @@ const ICON: Record<string, typeof Play> = {
   limit: Gauge,
   'git.switch': GitBranch,
   'git.worktree': FolderTree,
+  'file.save': FilePenLine,
+  'file.read': FileKey,
   'stop.all': OctagonX,
   'screen.start': ScreenShare,
   'screen.stop': ScreenShare,

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { PanelEvent } from '../shared/browser'
 import type { HostState } from '../shared/protocol'
 
 export type HostResult = { ok: boolean; error?: string; warnings?: string[] }
@@ -26,14 +27,30 @@ const api = {
   connection: (): Promise<{ url: string; token: string }> => ipcRenderer.invoke('sb:connection'),
   pickFolder: (start?: string): Promise<string | null> => ipcRenderer.invoke('sb:pick-folder', start),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('sb:open-external', url),
+  /** The browser panel beside the lines. The page itself lives in the main process; this only steers it. */
+  browser: {
+    open: (url: string): Promise<void> => ipcRenderer.invoke('sb:browser', 'open', url),
+    act: (op: 'back' | 'forward' | 'reload' | 'stop' | 'close' | 'clear'): Promise<void> => ipcRenderer.invoke('sb:browser', op),
+    /** Keyboard into the page, or back to Switchboard. */
+    focus: (page: boolean): Promise<void> => ipcRenderer.invoke('sb:browser', 'focus', page),
+    /** Where the page goes in this window; null hides it. */
+    layout: (r: { x: number; y: number; width: number; height: number } | null): Promise<void> => ipcRenderer.invoke('sb:browser', 'layout', r),
+    /** A picture of the page, to draw while something is over it. */
+    snapshot: (): Promise<string | null> => ipcRenderer.invoke('sb:browser', 'snapshot'),
+    onEvent: (cb: (e: PanelEvent) => void) => on('sb:browser-event', cb)
+  },
   /** Open a file or folder in its own app (or `reveal` it in its folder). Resolves to an error message, if any. */
   openPath: (p: string, reveal?: boolean): Promise<string | undefined> => ipcRenderer.invoke('sb:open-path', p, reveal),
   openConfig: (): Promise<void> => ipcRenderer.invoke('sb:open-config'),
   openAgents: (): Promise<string> => ipcRenderer.invoke('sb:open-agents'),
   show: (): Promise<void> => ipcRenderer.invoke('sb:show'),
   newWindow: (): Promise<void> => ipcRenderer.invoke('sb:new-window'),
+  /** How many files in this window's editor have unsaved edits, so quitting can ask first. */
+  unsaved: (n: number): void => ipcRenderer.send('sb:unsaved', n),
   /** Toggle the OS's own voice typing (Win+H). False where there isn't one to toggle. */
   dictate: (): Promise<boolean> => ipcRenderer.invoke('sb:dictate'),
+  /** Windows' own page for picking the microphone every app uses. */
+  soundSettings: (): Promise<void> => ipcRenderer.invoke('sb:soundSettings'),
   /** Match the window frame and title-bar buttons to the app's theme. */
   setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('sb:theme', pref),
   loginItem: (on?: boolean): Promise<boolean> => ipcRenderer.invoke('sb:login-item', on),

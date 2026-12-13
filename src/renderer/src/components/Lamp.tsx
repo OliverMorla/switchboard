@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { Pause } from 'lucide-react'
 import type { SessionState } from '@shared/protocol'
 import { useStore } from '@/lib/store'
 
@@ -24,6 +25,7 @@ export function SessionLamp({ id, size }: { id: string; size?: number }) {
   const s = useStore((st) => st.sessions[id])
   const level = useStore((st) => (st.ui.lampMotion ? (st.levels[id] ?? 0) : 0))
   if (!s) return null
+  if (s.paused) return <Pause size={(size ?? 10) + 2} strokeWidth={2.5} className="text-smoke" aria-hidden />
   return <Lamp color={s.color} state={s.state} level={level} size={size} />
 }
 

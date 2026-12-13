@@ -39,7 +39,7 @@ export function Approvals() {
       <div className="sr-only" role="alert" aria-live="assertive">
         {newest ? `@${newest.line} ${WANTS[newest.rule]}: ${newest.command.slice(0, 140)}. Allow or deny.` : ''}
       </div>
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-3 px-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:items-end md:px-5">
+      <div className="pointer-events-none fixed right-[var(--panel-w)] bottom-0 left-0 z-[70] flex flex-col items-center gap-3 px-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:items-end md:px-5">
         <AnimatePresence initial={false}>
           {list.map((a) => (
             <Card key={a.id} a={a} left={a.until - now} />

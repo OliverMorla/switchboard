@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Profile, Project, ProjectRoot } from '../../shared/protocol'
 import { setWslHome, which } from './env'
+import { fromWslPath, isWinShell, needsDriveFolder } from './sides'
 
 const isWin = process.platform === 'win32'
 
@@ -311,6 +312,8 @@ export function projectLaunch(profile: Profile, project: Project, opts: { wslPat
     else args.unshift('--cd', project.path)
     return { profile: { ...profile, args } }
   }
+  // Windows terminals reach the files through \\wsl.localhost (Command Prompt can't: it starts in its own folder).
+  if (isWinShell(profile)) return { profile, cwd: needsDriveFolder(profile) ? undefined : fromWslPath(project.path, project.distro ?? 'Ubuntu') }
   if (profile.kind === 'shell') return { profile: { ...profile, command: 'wsl.exe', args: ['--cd', project.path] } }
 
   const env = Object.entries(profile.env ?? {}).map(([k, v]) => `${k}=${v.startsWith('~/') ? `"$HOME"/${shq(v.slice(2))}` : shq(v)}`)

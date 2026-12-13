@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import type { ApprovalRule, NotifyEvents, Profile, ProjectRoot, RemoteMode } from '../../shared/protocol'
 import { defaultRules } from './approvals'
 import { defaultResearch, type ResearchStored } from './research'
+import { defaultSpeech, type SpeechStored } from './speech'
 import type { PersonRecord } from './people'
 import type { KnownMachine } from './power'
 import type { StoredSchedule } from './schedule'
@@ -19,6 +20,8 @@ export interface Space {
   projectsOpened?: Record<string, number>
   /** Prompts that open a line by themselves at a set time. */
   schedules?: StoredSchedule[]
+  /** Lines added once by an update, so removing one keeps it gone. */
+  offered?: string[]
 }
 
 export interface HubConfig {
@@ -58,7 +61,20 @@ export interface HubOptionsStored {
   approvals: { enabled: boolean; rules: Record<ApprovalRule, boolean>; minutes: number; chosen?: boolean }
   /** Daily cap on paid API spend, US dollars (0 = none). */
   dailyBudget: number
+  /**
+   * Most memory every line on Windows may take together, GB (0 = none). Only there once someone
+   * picked it; until then it's this computer's default (memory.ts, windowsDefaultFor). WSL's own
+   * cap lives in .wslconfig.
+   */
+  memoryWindowsGb?: number
+  /**
+   * WSL's size has been settled: Switchboard gave it its default once (or found one already in
+   * .wslconfig), or the user picked one. After that only the user changes it.
+   */
+  wslMemorySet?: boolean
   research: ResearchStored
+  /** Speech to text for voice mode; the key stays on this computer. */
+  voice: SpeechStored
   /** Start lines with the agents' telemetry off (agents.yaml `quiet`). */
   quiet: boolean
   /** The bot token and chat stay on this computer; clients only learn whether it's linked. */
@@ -76,6 +92,7 @@ export const defaultOptions = (): HubOptionsStored => ({
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
   dailyBudget: 0,
   research: defaultResearch(),
+  voice: defaultSpeech(),
   quiet: true,
   telegram: { events: { attention: true, done: true, limit: true, security: true }, replies: false }
 })
@@ -89,6 +106,7 @@ export function withOptions(o: Partial<HubOptionsStored> | undefined): HubOption
     // Before 0.2.3 approvals were on for everyone; only a choice the user made keeps them on.
     approvals: { ...d.approvals, ...o?.approvals, enabled: o?.approvals?.chosen === true && o.approvals.enabled === true, rules: { ...d.approvals.rules, ...o?.approvals?.rules } },
     research: { servers: { ...o?.research?.servers }, keys: { ...o?.research?.keys } },
+    voice: { ...d.voice, ...o?.voice },
     telegram: { ...d.telegram, ...o?.telegram, events: { ...d.telegram.events, ...o?.telegram?.events } }
   }
 }

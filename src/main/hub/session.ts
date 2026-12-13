@@ -1,13 +1,17 @@
 import { EventEmitter } from 'node:events'
+import { plainTitle } from './linetitle'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs'
 import * as pty from 'node-pty'
 import { Terminal, type IMarker } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import type { GitStatusInfo, Profile, Project, SessionInfo, SessionState, Shot } from '../../shared/protocol'
+import type { GitStatusInfo, Profile, Project, ScreenMenu, SessionInfo, SessionState, Shot } from '../../shared/protocol'
 import { detectStep } from './activity'
 import { matchLimit } from './catalog'
+import { screenMenu } from './menu'
+import { dropStaleWraps } from './screen'
+import { runsInWsl } from './sides'
 import { findAuthLinks, findPorts } from './tailscale'
 import { childEnv, expandHome, isDir, resolveSpawn, WINDOWS_PTY, wslHomeDir } from './env'
 
@@ -28,6 +32,8 @@ export interface SessionEvents {
   done: [number]
   /** The agent said no to the last request. */
   declined: [string]
+  /** A process started for this line (its id, and whether it runs through wsl.exe). */
+  spawned: [number, boolean]
 }
 
 /** What the hub needs to (re)start a line: the command line, folder and extra environment. */
@@ -93,6 +99,7 @@ export interface LineRecord {
   chatId?: string
   /** False while the conversation Switchboard named (`--session-id`) has had nothing sent to it. */
   chatStarted?: boolean
+  paused?: boolean
   /** Its program was running at the last save; a line someone ended (or the whole hub, on purpose) isn't. */
   running?: boolean
 }
@@ -144,6 +151,8 @@ export class Session extends EventEmitter<SessionEvents> {
   /** Sign-in links the CLI printed, newest last. */
   links: string[] = []
   restored = false
+  /** Ended on purpose to free its memory, to be resumed later. */
+  paused = false
   shots: Shot[] = []
 
   level = 0
@@ -167,8 +176,11 @@ export class Session extends EventEmitter<SessionEvents> {
   startWith?: { resume?: string; fork?: string }
   /** A first-run question on screen (folder trust): prompts wait in `held` until it's answered. */
   gate?: string
+  /** The question on its screen, as a menu to pick from (agents only). */
+  menu?: ScreenMenu
 
   private proc?: pty.IPty
+  private viaWsl = false
   private mirror: Terminal
   private serializer = new SerializeAddon()
   /**
@@ -269,7 +281,9 @@ export class Session extends EventEmitter<SessionEvents> {
     this.note = undefined
     this.limit = undefined
     this.restored = false
+    this.paused = false
     this.gate = undefined
+    this.menu = undefined
     this.held = []
     this.pastGates = false
     // A new process: its first status line sets the cost baseline (a resumed chat may carry its old total).
@@ -287,6 +301,7 @@ export class Session extends EventEmitter<SessionEvents> {
       return
     }
     const viaWsl = /(^|[\\/])wsl(\.exe)?$/i.test(spec.file)
+    this.viaWsl = viaWsl
     const own = { ...(l.profile.env ?? {}) }
     // wsl.exe passes values as-is, so `~/x` has to be spelled out for Linux.
     const wslHome = wslHomeDir()
@@ -312,7 +327,9 @@ export class Session extends EventEmitter<SessionEvents> {
     this.startedAt = Date.now()
     this.lastOutputAt = 0
     const proc = this.proc
+    this.emit('spawned', proc.pid, viaWsl)
     proc.onData((d) => {
+      if (this.proc !== proc) return
       this.emitOut(d)
       this.tickBytes += d.length
       const now = Date.now()
@@ -333,8 +350,9 @@ export class Session extends EventEmitter<SessionEvents> {
       this.step = undefined
       // Prompts held for a question the agent quit on (Claude Code's "No, exit") go with it.
       this.gate = undefined
+      this.menu = undefined
       this.held = []
-      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  Line ended · exit ${exitCode} · ${this.enterHint}\x1b[0m\r\n`)
+      this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${this.paused ? 'Line paused' : `Line ended · exit ${exitCode}`} · ${this.enterHint}\x1b[0m\r\n`)
       this.mirror.write('', () => this.flushHistory(true))
       this.emit('changed')
     })
@@ -343,6 +361,16 @@ export class Session extends EventEmitter<SessionEvents> {
 
   get alive(): boolean {
     return !!this.proc
+  }
+
+  /** The running process's id. */
+  get pid(): number | undefined {
+    return this.proc?.pid
+  }
+
+  /** Runs through wsl.exe (in WSL's virtual machine, not on Windows itself). */
+  get inWsl(): boolean {
+    return !!this.proc && this.viaWsl
   }
 
   /** What Enter does in this line once it has ended (the hub resumes it on Enter). */
@@ -417,6 +445,56 @@ export class Session extends EventEmitter<SessionEvents> {
     return undefined
   }
 
+  /**
+   * A message from the chat view. Agents take one at any time (while busy, they queue it), so it
+   * doesn't wait for quiet, except right after a start. `images` are pasted on their own first, which
+   * is how Codex attaches a picture. Returns the first-run question that holds it back, if any.
+   */
+  message(text: string, images: string[] = []): string | undefined {
+    const proc = this.proc
+    if (!proc) return undefined
+    const now = Date.now()
+    const go = (): void => {
+      if (this.proc !== proc) return
+      if (this.findGate(Date.now())) return void this.held.push(text)
+      images.forEach((p, i) => setTimeout(() => this.proc === proc && this.write(`\x1b[200~${/\s/.test(p) ? `"${p}"` : p}\x1b[201~`), i * 250))
+      setTimeout(() => this.proc === proc && this.type(images.length ? ` ${text}` : text), images.length * 250)
+    }
+    if (now - this.startedAt < 6000 || !this.lastOutputAt) {
+      this.whenSettled(go)
+      return this.findGate(now)
+    }
+    const gate = this.findGate(now)
+    if (!gate && screenMenu(this.screenLines())) {
+      // A question is up: Esc turns it down, then the message says what to do instead.
+      this.write('\x1b')
+      setTimeout(go, 700)
+    } else go()
+    return gate
+  }
+
+  /** Pick an option of the question on screen. False when it's no longer the one that was shown. */
+  answer(n: number, label: string): boolean {
+    const proc = this.proc
+    const m = proc && screenMenu(this.screenLines())
+    if (!m || m.multi || m.options[n - 1]?.label !== label) return false
+    const same = (): boolean => {
+      const x = this.proc === proc ? screenMenu(this.screenLines()) : null
+      return x?.question === m.question && x.options.length === m.options.length
+    }
+    if (m.numbered && n <= 9) {
+      this.write(String(n))
+      // Some menus only move the cursor there; Enter confirms it.
+      setTimeout(() => same() && screenMenu(this.screenLines())?.at === n - 1 && this.write('\r'), 700)
+    } else {
+      const steps = n - 1 - m.at
+      const arrow = this.mirror.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b['
+      for (let i = 0; i < Math.abs(steps); i++) setTimeout(() => same() && this.write(`${arrow}${steps > 0 ? 'B' : 'A'}`), i * 60)
+      setTimeout(() => same() && screenMenu(this.screenLines())?.at === n - 1 && this.write('\r'), Math.abs(steps) * 60 + 250)
+    }
+    return true
+  }
+
   /** Run `cb` once the line has started and its output has gone quiet (or after `timeout`). */
   whenSettled(cb: () => void, timeout = 20000): void {
     this.settled.push({ cb, until: Date.now() + timeout })
@@ -453,6 +531,7 @@ export class Session extends EventEmitter<SessionEvents> {
 
   /** The screen and every mode a fresh terminal needs to show it as the agent left it. */
   private serialize(scrollback: number): string {
+    dropStaleWraps(this.mirror)
     return this.serializer.serialize({ scrollback }) + (this.sgrMouse ? '\x1b[?1006h' : '') + (this.cursorHidden ? '\x1b[?25l' : '')
   }
 
@@ -528,6 +607,13 @@ export class Session extends EventEmitter<SessionEvents> {
     return out
   }
 
+  /** End the program to free its memory, to pick the conversation up later. Only for agents that can. */
+  pause(): void {
+    if (!this.proc || !this.canResume) return
+    this.paused = true
+    this.kill()
+  }
+
   kill(): void {
     try {
       this.proc?.kill()
@@ -551,12 +637,18 @@ export class Session extends EventEmitter<SessionEvents> {
     this.start(resume)
   }
 
-  dispose(): void {
+  /** Ends the line for good. Resolves once its program has gone. */
+  dispose(): Promise<void> {
     this.flushHistory(true)
+    const proc = this.proc
+    const gone = proc ? new Promise<void>((resolve) => proc.onExit(() => resolve())) : Promise.resolve()
     this.kill()
+    // What it still prints and its exit are nobody's business now: the mirror and the saved history are closed.
+    this.proc = undefined
     clearTimeout(this.flushTimer)
     this.mirror.dispose()
     this.removeAllListeners()
+    return gone
   }
 
   rename(title: string): void {
@@ -691,6 +783,11 @@ export class Session extends EventEmitter<SessionEvents> {
       this.emit('limit', text)
     }
     this.findGate(now)
+    const menu = this.gates?.length ? (screenMenu(lines) ?? undefined) : undefined
+    if (JSON.stringify(menu) !== JSON.stringify(this.menu)) {
+      this.menu = menu
+      changed = true
+    }
     const links = findAuthLinks(this.logicalLines())
     // Shown while the link is on screen; gone once the sign-in moves on.
     if (links.join() !== this.links.join()) {
@@ -773,7 +870,8 @@ export class Session extends EventEmitter<SessionEvents> {
       handedTo: this.handedTo,
       parent: this.parent,
       chatId: this.chatId,
-      ...(this.chatStarted ? {} : { chatStarted: false })
+      ...(this.chatStarted ? {} : { chatStarted: false }),
+      ...(this.paused ? { paused: true } : {})
     }
   }
 
@@ -785,6 +883,7 @@ export class Session extends EventEmitter<SessionEvents> {
       kind: this.base.kind,
       color: this.base.color,
       title: this.title,
+      ...(this.userTitle && { titled: true }),
       cwd: this.cwd,
       state: this.state,
       exitCode: this.exitCode,
@@ -794,7 +893,7 @@ export class Session extends EventEmitter<SessionEvents> {
       agentKeys: !!this.base.agentKeys,
       note: this.note,
       project: this.projectTag,
-      side: process.platform === 'win32' ? (this.project?.where === 'wsl' || /(^|[\\/])wsl(\.exe)?$/i.test(this.base.command) ? 'wsl' : 'local') : undefined,
+      side: process.platform === 'win32' ? (runsInWsl(this.base, this.project) ? 'wsl' : 'local') : undefined,
       step: this.step,
       git: this.git,
       handedTo: this.handedTo,
@@ -804,11 +903,13 @@ export class Session extends EventEmitter<SessionEvents> {
       spent: this.spent ? Math.round(this.spent * 100) / 100 : undefined,
       declined: this.declined,
       gate: this.gate,
+      menu: this.menu,
       ports: this.ports.length ? this.ports : undefined,
       links: this.links.length ? this.links : undefined,
       resumable: this.canResume,
       chatId: this.chatId,
       restored: this.restored || undefined,
+      paused: (this.paused && !this.proc) || undefined,
       shots: this.shots
     }
   }
@@ -841,7 +942,7 @@ export class Session extends EventEmitter<SessionEvents> {
   private onTitle(raw: string): void {
     if (this.userTitle) return
     // Agents prefix titles with spinners and glyphs; shells report their own exe path.
-    const t = raw.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+    const t = plainTitle(raw).replace(/^[^\p{L}\p{N}]+/u, '').trim()
     if (!t || /\.exe$/i.test(t) || t.includes(path.sep) || t.length > 80) return
     if (t === this.title) return
     // In a project, the project name beats a generic "Claude Code" title.

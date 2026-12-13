@@ -1,15 +1,21 @@
 import { createPortal } from 'react-dom'
-import { AtSign, Code, Columns2, Copy, CopyPlus, FolderOpen, PanelRight, Pencil, Play, Power, RotateCcw, Trash2 } from 'lucide-react'
+import { AtSign, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
+import { openLink } from '@/lib/browser'
+import { hasEditor, openEditor } from '@/lib/editor'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
+import { useRepo } from '@/lib/repo'
+import { memText } from '@/lib/groupMemory'
+import { isShell, removeFromList } from '@/lib/lines'
+import { useCanPause } from '@/lib/resources'
 import { showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem } from './Menu'
 
 const WIDTH = 280
-/** About how tall the menu is with every item (12 rows, 4 dividers, padding). */
-const TALL = 440
+/** About how tall the menu is with every item (16 rows, 4 dividers, padding). */
+const TALL = 600
 
 /**
  * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
@@ -34,6 +40,9 @@ export function LineContextMenu({
   const canSplit = useStore((st) => st.panes.length < 4)
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
   const ended = s.state === 'exited'
+  const canPause = useCanPause() && s.resumable
+  const repo = useRepo(s.id, !!at)
+  const mb = useStore((st) => st.resources?.lines?.[s.id])
   const busy = s.state === 'working' || s.state === 'waiting'
 
   const copy = (text: string, what: string): void => {
@@ -95,6 +104,28 @@ export function LineContextMenu({
             Duplicate with this conversation
           </MenuItem>
         )}
+        {!isShell(s) && (
+          <MenuItem icon={<GitFork size={14} />} onClick={() => useStore.setState({ childrenOf: s.id })}>
+            Lines it opened
+          </MenuItem>
+        )}
+        {hasEditor() && (
+          <MenuItem
+            icon={<FilePenLine size={14} />}
+            hint={<Kbd s={{ a: 'files' }} />}
+            onClick={() => {
+              showSession(s.id)
+              openEditor()
+            }}
+          >
+            Edit files
+          </MenuItem>
+        )}
+        {repo && (
+          <MenuItem icon={<FolderGit2 size={14} />} onClick={() => openLink(repo.url)}>
+            Open on {repo.name}
+          </MenuItem>
+        )}
         {editors.map((e) => (
           <MenuItem key={e.id} icon={<Code size={14} />} onClick={() => openInEditor({ sessionId: s.id }, e.id)}>
             Open in {e.name}
@@ -110,20 +141,22 @@ export function LineContextMenu({
             <MenuItem icon={<RotateCcw size={14} />} onClick={() => hub.restart(s.id)}>
               Restart line
             </MenuItem>
+            {canPause && (
+              <MenuItem icon={<Pause size={14} />} hint={mb ? `frees ${memText(mb)}` : undefined} onClick={() => hub.pause(s.id)}>
+                Pause line
+              </MenuItem>
+            )}
             <MenuItem icon={<Power size={14} />} onClick={() => hub.kill(s.id)}>
               End line
             </MenuItem>
           </>
         )}
         <MenuItem
-          icon={<Trash2 size={14} />}
-          danger
-          onClick={() => {
-            hub.remove(s.id)
-            toast(`Removed @${s.name}`)
-          }}
+          icon={<ListX size={14} />}
+          hint={s.chatId && 'keeps the chat'}
+          onClick={() => removeFromList(s)}
         >
-          {busy ? 'End and remove line' : 'Remove line'}
+          {busy ? 'End and remove from list' : 'Remove from list'}
         </MenuItem>
       </Menu>
     </div>,

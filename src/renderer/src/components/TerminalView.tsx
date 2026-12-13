@@ -5,7 +5,8 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { hub } from '@/lib/client'
-import { isMac, isTouch, openLink } from '@/lib/platform'
+import { linkHint, openLink, otherPlace } from '@/lib/browser'
+import { isMac, isTouch } from '@/lib/platform'
 import { openFromTerminal } from '@/lib/open'
 import { candidatesIn } from '@shared/openables'
 import { matchShortcut } from '@/lib/shortcuts'
@@ -44,7 +45,6 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
     // CLIs assume a dark background; on a white one, nudge any too-faint colour until it's readable.
     t.options.minimumContrastRatio = theme === 'light' ? 4.5 : 1
   }, [theme])
-  const fitRef = useRef<FitAddon | null>(null)
   /** Fit this view and make its size the line's size. */
   const claimRef = useRef<() => void>(() => {})
   const fontSize = useStore((s) => s.fontSize) ?? (compact ? 12 : 13.5)
@@ -82,13 +82,20 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
       drawBoldTextInBrightColors: false,
       minimumContrastRatio: themeRef.current === 'light' ? 4.5 : 1,
       rightClickSelectsWord: isMac,
-      theme: termTheme(themeRef.current)
+      theme: termTheme(themeRef.current),
+      // Links an agent wrote as text ("the docs"). xterm's own way asks, then opens an empty window
+      // and fills in the address, which this app doesn't allow: OK did nothing. The address shows on hover.
+      linkHandler: {
+        activate: (e, uri) => openLink(uri, otherPlace(e)),
+        hover: (_e, uri) => (el.title = linkHint(uri)),
+        leave: () => el.removeAttribute('title')
+      }
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
-    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)))
+    term.loadAddon(new WebLinksAddon((e, uri) => openLink(uri, otherPlace(e)), { hover: (_e, uri) => (el.title = linkHint(uri)), leave: () => el.removeAttribute('title') }))
     // File and folder paths the agent printed: click to open (the hub checks they exist).
     term.registerLinkProvider({
       provideLinks(y, cb) {
@@ -116,7 +123,6 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
       }
     }
     termRef.current = term
-    fitRef.current = fit
     if (term.textarea) {
       term.textarea.setAttribute('autocapitalize', 'off')
       term.textarea.setAttribute('autocorrect', 'off')
@@ -166,8 +172,11 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
     })
     const onBinary = term.onBinary((d) => hub.input(id, d))
 
+    // A snapshot fits only the width it was made for, and a long one takes several frames to draw:
+    // no new size until it's done (then it fits).
+    let drawing = 0
     const safeFit = (): void => {
-      if (!el.isConnected || el.clientWidth < 40 || el.clientHeight < 30) return
+      if (drawing || !el.isConnected || el.clientWidth < 40 || el.clientHeight < 30) return
       try {
         fit.fit()
       } catch {
@@ -181,7 +190,9 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
       snapshot: (data, cols, rows) => {
         term.reset()
         if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows)
+        drawing++
         term.write(data, () => {
+          drawing--
           safeFit()
           if (cols !== term.cols || rows !== term.rows) hub.resize(id, term.cols, term.rows)
           term.scrollToBottom()
@@ -189,10 +200,12 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
       },
       data: (d) => term.write(d),
       // Draw at the size the line has now, so the agent's screen lines up here too.
-      resized: (cols, rows) => {
-        if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows)
-        borrowed = true
-      }
+      // Output that came before the new size is drawn first.
+      resized: (cols, rows) =>
+        term.write('', () => {
+          if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows)
+          borrowed = true
+        })
     })
 
     // Resize once the layout settles (a split or a side panel animates over several frames):
@@ -278,14 +291,7 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
     if (!term || term.options.fontSize === fontSize) return
     term.options.fontSize = fontSize
     clearTimeout(fontTimer.current)
-    fontTimer.current = window.setTimeout(() => {
-      try {
-        fitRef.current?.fit()
-        hub.resize(id, term.cols, term.rows)
-      } catch {
-        /* ignore */
-      }
-    }, 150)
+    fontTimer.current = window.setTimeout(() => claimRef.current(), 150)
   }, [fontSize, id])
 
   useEffect(() => {

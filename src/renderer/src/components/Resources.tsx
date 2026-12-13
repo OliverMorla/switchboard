@@ -1,0 +1,228 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { EyeOff, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { setUi, toast, useStore } from '@/lib/store'
+import { HIGH, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
+
+/**
+ * How busy the hub's computer is. `ResourceHud` is the desktop's: four small meters at the foot of
+ * the sidebar, details on click. `ResourceStrip` and `ResourceDetails` are its two halves, for
+ * anywhere else (the phone): both read for themselves and only while they're on screen.
+ */
+
+function Bar({ pct, high, label, text }: { pct?: number; high: boolean; label: string; text?: string }) {
+  return (
+    <span
+      className="block h-[3px] overflow-hidden rounded-full bg-rail-2"
+      {...(text ? { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct ?? 0, 'aria-valuetext': text } : { 'aria-hidden': true })}
+    >
+      <span className={`block h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none ${high ? 'bg-flame' : 'bg-fog'}`} style={{ width: `${pct ?? 0}%` }} />
+    </span>
+  )
+}
+
+/** RAM, CPU, GPU and disk, side by side. `large` for the phone's text size. */
+export function ResourceStrip({ large = false }: { large?: boolean }) {
+  const list = readings(useResources())
+  return (
+    <span className={`grid w-full ${large ? 'gap-4' : 'gap-3'}`} style={{ gridTemplateColumns: `repeat(${list.length}, minmax(0, 1fr))` }}>
+      {list.map((r) => (
+        <span key={r.id} className="min-w-0">
+          <span className={`flex items-center gap-1 leading-4 text-fog ${large ? 'text-[13px]' : 'text-[11px]'}`}>
+            {r.label}
+            {(r.high || r.warn) && <TriangleAlert size={large ? 12 : 10} className="flex-none text-flame" aria-hidden />}
+          </span>
+          <span className={`mb-1 block tabular-nums ${large ? 'text-[17px] leading-6' : 'text-[12.5px] leading-[18px]'} ${r.high ? 'font-semibold text-flame' : 'font-medium text-chalk'}`}>
+            {r.pct === undefined ? '–' : `${r.pct}%`}
+          </span>
+          <Bar pct={r.pct} high={r.high} label={r.label} />
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** `long`: the name for screen readers, where the rows around it don't say the rest. */
+function Line({ name, long = name, value, pct, high, sub, large }: { name: string; long?: string; value: string; pct?: number; high: boolean; sub?: ReactNode; large: boolean }) {
+  return (
+    <div>
+      <div className={`mb-1.5 flex items-baseline gap-3 ${large ? 'text-[16px]' : 'text-[13px]'}`}>
+        <span className="min-w-0 flex-1 truncate text-chalk" title={long}>
+          {name}
+        </span>
+        {high && (
+          <span className="flex flex-none items-center gap-1 self-center font-medium text-flame">
+            <TriangleAlert size={12} aria-hidden /> High
+          </span>
+        )}
+        <span className="flex-none text-fog tabular-nums">{value}</span>
+      </div>
+      {pct !== undefined && <Bar pct={pct} high={high} label={long} text={value} />}
+      {sub && <div className={`mt-1.5 text-fog ${large ? 'text-[14px]' : 'text-[12px]'}`}>{sub}</div>}
+    </div>
+  )
+}
+
+function Group({ title, large, children }: { title: string; large: boolean; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className={`mb-2.5 font-medium text-fog ${large ? 'text-[14px]' : 'text-[12px]'}`}>{title}</h3>
+      <div className="flex flex-col gap-4">{children}</div>
+    </section>
+  )
+}
+
+/** Everything that's known: memory on Windows and in WSL with their lines and caps, processor, graphics and every drive. */
+export function ResourceDetails({ large = false }: { large?: boolean }) {
+  const i = useResources()
+  if (!i) return <p className={`text-fog ${large ? 'text-[16px]' : 'text-[13px]'}`}>Reading…</p>
+  const room = roomSummary(i)
+  return (
+    <div className={`flex flex-col ${large ? 'gap-7' : 'gap-5'}`}>
+      <p className={`flex gap-2.5 leading-relaxed text-chalk ${large ? 'text-[16px]' : 'text-[13px]'}`}>
+        {!room.ok && <TriangleAlert size={large ? 18 : 15} className="mt-[3px] flex-none text-flame" aria-hidden />}
+        {room.text}
+      </p>
+      <Group title="Memory" large={large}>
+        {i.envs.flatMap((e) => {
+          const p = share(e.usedGb, e.totalGb)
+          // A cap on the lines apart from the place's own size (Windows) gets its own bar.
+          const cap = e.id === 'local' && e.capGb ? e.capGb : 0
+          const c = share(e.capUsedGb ?? 0, cap)
+          return [
+            <Line
+              key={e.id}
+              large={large}
+              name={e.name}
+              value={e.running ? usedOf(e.usedGb, e.totalGb) : 'Not running'}
+              pct={e.running ? p : undefined}
+              high={e.running && p >= HIGH}
+              sub={!e.running ? `Can take up to ${size(e.totalGb)}` : cap ? undefined : linesIn(e)}
+            />,
+            ...(cap ? [<Line key={`${e.id}-cap`} large={large} name={linesIn(e)} long={`${linesIn(e)} on ${e.name}`} value={`${usedOf(e.capUsedGb ?? 0, cap)} limit`} pct={c} high={c >= HIGH} />] : [])
+          ]
+        })}
+      </Group>
+      {(i.cpu !== undefined || i.gpus.length > 0) && (
+        <Group title="Processor and graphics" large={large}>
+          {i.cpu !== undefined && <Line large={large} name="Processor" value={`${i.cpu}%`} pct={i.cpu} high={i.cpu >= HIGH} />}
+          {i.gpus.map((g, n) => (
+            <Line
+              key={`${n}:${g.name}`}
+              large={large}
+              name={g.name}
+              value={g.pct === undefined ? '' : `${g.pct}%`}
+              pct={g.pct}
+              high={(g.pct ?? 0) >= HIGH}
+              sub={g.totalGb ? `${usedOf(g.usedGb ?? 0, g.totalGb)} of its own memory` : undefined}
+            />
+          ))}
+        </Group>
+      )}
+      {i.disks.length > 0 && (
+        <Group title="Disk space used" large={large}>
+          {i.disks.map((d) => {
+            const p = share(d.usedGb, d.totalGb)
+            return <Line key={d.name} large={large} name={d.name} value={usedOf(d.usedGb, d.totalGb)} pct={p} high={p >= HIGH} />
+          })}
+        </Group>
+      )}
+    </div>
+  )
+}
+
+/** The sidebar's meters, with everything behind them on click. Hide it there or in Settings → Limits. */
+export function ResourceHud() {
+  const on = useStore((s) => s.ui.resourceHud)
+  const can = useHasResources()
+  return on && can ? <Hud /> : null
+}
+
+function Hud() {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const id = useId()
+  const host = useStore((s) => s.hub?.hostname)
+  const list = readings(useStore((s) => s.resources))
+
+  useEffect(() => {
+    if (!open) return
+    panel.current?.focus({ preventScroll: true })
+    const down = (e: PointerEvent): void => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      button.current?.focus()
+    }
+    window.addEventListener('pointerdown', down)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('pointerdown', down)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+
+  const known = list.filter((r) => r.pct !== undefined)
+  return (
+    <div
+      ref={box}
+      className="relative flex-none border-t border-rail/70 px-3 py-2"
+      // Tabbing on past its last button puts it away.
+      onBlur={(e) => open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+    >
+      <button
+        ref={button}
+        className="w-full rounded-[8px] px-2 pt-1.5 pb-2.5 text-left transition-colors hover:bg-raise aria-expanded:bg-raise"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={known.length ? `This computer: ${known.map((r) => `${r.long} ${r.pct}%${r.high ? ', high' : ''}${r.warn ? `, ${r.warn}` : ''}`).join('. ')}. Show details` : 'How busy this computer is'}
+        title="How busy this computer is"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ResourceStrip />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            id={id}
+            role="dialog"
+            aria-label={`How busy ${host ?? 'this computer'} is`}
+            // Never up into the title bar: the window would take the clicks there as dragging it.
+            className="no-drag absolute bottom-[calc(100%+6px)] left-3 z-50 flex max-h-[min(640px,calc(100vh-200px))] w-[320px] max-w-[calc(100vw-24px)] flex-col rounded-[12px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)]"
+            style={{ transformOrigin: 'bottom left' }}
+            initial={{ opacity: 0, scale: 0.97, y: 4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+          >
+            {/* Focusable, so the arrow keys scroll it. */}
+            <div ref={panel} tabIndex={0} role="group" aria-label="Readings" className="min-h-0 flex-1 overflow-y-auto rounded-t-[12px] p-5 -outline-offset-2">
+              <h2 className="mb-3 truncate text-[15px] font-semibold tracking-[-0.01em]">{host ?? 'This computer'}</h2>
+              <ResourceDetails />
+            </div>
+            <div className="flex flex-none gap-1 border-t border-rail-2 p-2">
+              <button className="btn btn-ghost flex-1 !justify-start" onClick={() => (setOpen(false), useStore.setState({ settings: 'limits' }))}>
+                <SlidersHorizontal size={14} aria-hidden /> Memory limits
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  setUi({ resourceHud: false })
+                  toast('Hidden. Turn it back on in Settings → Limits.', 'info', { label: 'Undo', run: () => setUi({ resourceHud: true }) })
+                }}
+              >
+                <EyeOff size={14} aria-hidden /> Hide
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}

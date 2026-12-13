@@ -1,11 +1,13 @@
 import { create } from 'zustand'
 import { kindMeta } from '@shared/kinds'
+import { isPhone } from './phone'
+import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo } from '@shared/protocol'
+import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
-export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
+export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
 export type PaletteMode = 'all' | 'projects' | 'mention' | 'continue' | 'research'
 export type VoiceKey = 'AltRight' | 'ControlRight' | 'off'
 
@@ -35,6 +37,8 @@ interface State {
   approvals: ApprovalInfo[]
   /** Usage of each of your sign-ins. */
   usage: UsageInfo[]
+  /** How busy the hub's computer is, while something on screen shows it (lib/resources.ts). */
+  resources: ResourceInfo | null
   levels: Record<string, number>
   panes: (string | null)[]
   focused: number
@@ -42,6 +46,8 @@ interface State {
   /** The keyboard shortcuts sheet is open. */
   help: boolean
   settings: SettingsTab | null
+  /** The setup guide is open; `first` on a new computer. */
+  guide: { first: boolean } | null
   projects: ProjectsState | null
   /** The search for projects on the hub computer (Settings → Projects, Setup). */
   discovery: DiscoveryState | null
@@ -56,6 +62,8 @@ interface State {
   historyTab: 'chats' | 'output'
   /** The line whose branch & worktree picker is open. */
   branchPicker: string | null
+  /** The line whose opened lines are listed. */
+  childrenOf: string | null
   /** Activity timeline: null while closed. */
   activity: ActivityEntry[] | null
   /** Screenshot viewer: a line's gallery, opened on one shot. */
@@ -107,6 +115,10 @@ export interface UiPrefs {
   sideToggle: boolean
   /** Continue in Chrome button on lines (Windows only). */
   chromeButton: boolean
+  /** Memory, processor, graphics and disk meters at the foot of the sidebar. */
+  resourceHud: boolean
+  /** What each sidebar group's lines take in memory, beside its name. */
+  groupMemory: boolean
   /** Branch chip and changed-file count in each line's header. */
   gitChip: boolean
   /** "Running npm test"-style step under each line's name. */
@@ -134,6 +146,8 @@ export const UI_DEFAULTS: UiPrefs = {
   machines: true,
   sideToggle: true,
   chromeButton: true,
+  resourceHud: true,
+  groupMemory: true,
   gitChip: true,
   steps: true,
   lampMotion: true,
@@ -213,12 +227,14 @@ export const useStore = create<State>(() => ({
   sessions: {},
   approvals: [],
   usage: [],
+  resources: null,
   levels: {},
   panes: [null],
   focused: 0,
   palette: null,
   help: false,
   settings: null,
+  guide: null,
   projects: null,
   discovery: null,
   startIn: loadStart(),
@@ -228,6 +244,7 @@ export const useStore = create<State>(() => ({
   history: null,
   historyTab: (typeof localStorage !== 'undefined' && localStorage.getItem('sb.historyTab') === 'output' ? 'output' : 'chats') as 'chats' | 'output',
   branchPicker: null,
+  childrenOf: null,
   activity: null,
   shots: null,
   preview: null,
@@ -285,7 +302,7 @@ export function restorePanes(): void {
     /* ignore */
   }
   // Phones start on the list of lines, not inside one.
-  if (matchMedia('(max-width: 720px)').matches) {
+  if (isPhone()) {
     panes = [null]
     focused = 0
   } else if (panes.every((p) => !p)) {
@@ -296,6 +313,7 @@ export function restorePanes(): void {
 }
 
 export function showSession(id: string, paneIndex?: number): void {
+  showLines()
   const { panes, focused } = get()
   const existing = panes.indexOf(id)
   if (existing >= 0) {
@@ -319,6 +337,7 @@ export function focusPane(i: number): void {
 export function splitPane(): void {
   const { panes } = get()
   if (panes.length >= 4) return
+  showLines()
   set({ panes: [...panes, null], focused: panes.length })
   persistPanes()
 }
@@ -360,7 +379,7 @@ export function setStartIn(v: StartIn): void {
 // ── Preferences & toasts ──────────────────────────────────────────────────────
 
 /** Font size in use: the user's choice, else 12px on phones and 13.5px elsewhere. */
-export const effectiveFont = (compact = matchMedia('(max-width: 720px)').matches): number => get().fontSize ?? (compact ? 12 : 13.5)
+export const effectiveFont = (compact = isPhone()): number => get().fontSize ?? (compact ? 12 : 13.5)
 
 export function setFontSize(n: number): void {
   const v = Math.max(10, Math.min(22, Math.round(n * 2) / 2))

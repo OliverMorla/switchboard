@@ -382,7 +382,8 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 - [ ] Richer `@agent` context: an option to send a full hand-over brief instead of the last screen, and `@agent` in the middle of a prompt, not only at the start.
 
 *Performance*
-- [ ] Per-line CPU and memory in Activity, with a warning when the PC is under pressure.
+- [x] **Memory caps and computer readings:** lines on Windows share a job object with a commit limit (`memory.ts`), WSL's size goes in `.wslconfig`. `resources.ts` samples memory per environment, CPU, GPU and disks only while someone watches or asks, through one long-lived helper on Windows (performance counters, so any GPU brand) and one shell inside WSL while lines run there. Shown at the foot of the sidebar, in the phone's menu and through `sb resources` / `switchboard_resources`; opening a line warns when its side is nearly full.
+- [ ] Per-line CPU and memory in Activity.
 - [ ] Shared MCP servers start once per tool, not once per line (a local proxy that agents connect to), so many lines with Chrome or image tools don't multiply node processes.
 - [ ] Optionally end idle resumable lines after N hours (they resume in one tap).
 
@@ -399,6 +400,14 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 5. Push-to-talk voice.
 6. Agent screenshots.
 7. Phone remote screen.
+
+### 8.1 The file editor: who may read and write what
+
+- **Scope:** only the folder of the line it sits beside. The client sends a line and a path below its folder; the hub finds the folder itself, resolves the real path, and refuses anything that ends up outside it (links, junctions, `..`, drive and network paths), for reading and for writing. Git's own `.git` folder is refused too.
+- **Who:** whoever may type into the line: its owner, signed in, on this computer or a paired device. Typing into a line already lets you read and change these files through the agent, so a separate rule would only look safer.
+- **Secrets:** `.env` files open like any other. Their content is never in logs, the activity timeline, messages or the browser's storage; unsaved edits stay in memory. The timeline names each save, and each env file opened from another device.
+- **Saves** are made next to the file and swapped in, keep its permissions, line endings and encoding, and stop when the file changed since it was opened: you reload or overwrite.
+- **CodeMirror, not Monaco:** Monaco is about 80 MB and needs web workers the content policy would have to allow. CodeMirror loads when the editor is first opened, and each language when it's first needed.
 
 ## 9. Rules of the road (keep the system legitimate)
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Command } from 'cmdk'
-import { Activity as ActivityIcon, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FolderCog, FolderGit2, GitBranch, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, X } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, GitBranch, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -10,6 +10,10 @@ import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, targetLabel, targets, useProjectList } from '@/lib/lines'
 import { kindMeta, parseMention } from '@shared/kinds'
 import { deviceInfo } from '@/lib/device'
+import { hasPanel, openLink, togglePanelFocus } from '@/lib/browser'
+import { hasEditor, toggleEditor } from '@/lib/editor'
+import { useRepo } from '@/lib/repo'
+import { toggleLines, toggleRail } from './PanelControls'
 import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
 import { Kbd } from './Kbd'
@@ -23,7 +27,7 @@ export function CommandPalette() {
   if (!mode) return null
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--sb-overlay)] px-4 pt-[12vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--sb-overlay)] px-4 pt-[12vh] split:!pt-3 backdrop-blur-[2px]"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
       <div role="dialog" aria-modal="true" aria-label="Command palette" className="w-full max-w-[620px] overflow-hidden rounded-[14px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]">
@@ -54,6 +58,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const me = useStore((s) => s.me)
   const many = useStore((s) => s.people.length > 1)
   const host = useStore((s) => s.hub)
+  const repo = useRepo(focusedId ?? '', !!focusedId)
 
   // Refresh the project list when it's more than a minute old.
   useEffect(() => hub.scanProjects(60_000), [])
@@ -209,6 +214,38 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <span className="flex-1">Close pane</span>
                 <Kbd s={{ a: 'closePane' }} />
               </Command.Item>
+              {hasEditor() && (
+                <>
+                  <Command.Item value="file editor edit files env ide code" onSelect={run(toggleEditor)}>
+                    <FilePenLine size={15} />
+                    <span className="flex-1">File editor</span>
+                    <Kbd s={{ a: 'files' }} />
+                  </Command.Item>
+                  <Command.Item value="hide line full width wide focus show line" onSelect={run(toggleLines)}>
+                    <UnfoldHorizontal size={15} />
+                    <span className="flex-1">Hide or show the line</span>
+                    <Kbd s={{ a: 'wide' }} />
+                  </Command.Item>
+                  <Command.Item value="hide sidebar show sidebar" onSelect={run(toggleRail)}>
+                    <PanelLeft size={15} />
+                    <span className="flex-1">Hide or show the sidebar</span>
+                    <Kbd s={{ a: 'rail' }} />
+                  </Command.Item>
+                </>
+              )}
+              {repo && (
+                <Command.Item value={`open git repository on ${repo.name} repo remote web`} onSelect={run(() => openLink(repo.url))}>
+                  <FolderGit2 size={15} />
+                  <span className="flex-1">Open on {repo.name}</span>
+                </Command.Item>
+              )}
+              {hasPanel() && (
+                <Command.Item value="browser panel web page localhost dev server preview" onSelect={run(() => togglePanelFocus())}>
+                  <AppWindow size={15} />
+                  <span className="flex-1">Browser panel</span>
+                  <Kbd s={{ a: 'browser' }} />
+                </Command.Item>
+              )}
               <Command.Item value="bigger text font size increase" onSelect={run(() => setFontSize(effectiveFont() + 1))}>
                 <Type size={15} />
                 <span className="flex-1">Bigger text</span>
@@ -282,6 +319,12 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <Command.Item value="screen remote view control computer desktop" onSelect={run(() => hub.screenStart(deviceInfo()))}>
                   <ScreenShare size={15} />
                   <span className="flex-1">See {host.hostname}’s screen</span>
+                </Command.Item>
+              )}
+              {host?.platform === 'win32' && me?.admin && (
+                <Command.Item value="powershell terminal administrator admin elevated run as" onSelect={run(() => void hub.adminShell(focused?.id))}>
+                  <ShieldCheck size={15} />
+                  <span className="flex-1">Open PowerShell as administrator</span>
                 </Command.Item>
               )}
               <Command.Item value="chats resume past claude codex conversation open history" onSelect={run(() => useStore.setState({ history: '', historyTab: 'chats' }))}>

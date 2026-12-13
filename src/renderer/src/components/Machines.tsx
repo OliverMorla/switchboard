@@ -4,7 +4,7 @@ import { ChevronRight, Laptop, Link2, Monitor, PackagePlus, RefreshCw, Server, S
 import type { MachineInfo, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { resolveTarget, savedHubs, saveHubs, setActiveHubId, type HubTarget } from '@/lib/hubs'
-import { isDesktop, openLink } from '@/lib/platform'
+import { isDesktop, openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 import { SendSetup } from '@/components/SendSetup'
 import { RestartComputer, WakeMachine } from '@/components/Power'
@@ -119,7 +119,7 @@ export function Machines() {
     const t = savedFor(m)
     if (!t || !isDesktop) {
       // A browser can't hold two hubs: open that machine's own page (pair there once).
-      if (m.switchboard) openLink(`${m.switchboard.url}/${lineId ? `#line=${lineId}` : ''}`)
+      if (m.switchboard) openOutside(`${m.switchboard.url}/${lineId ? `#line=${lineId}` : ''}`)
       return
     }
     if (lineId) history.replaceState(null, '', `${location.pathname}${location.search}#line=${lineId}`)

@@ -1,4 +1,6 @@
 import type { Openable } from './openables'
+import type { Encoding, Eol, FileEntry, FileRead, FileSaved } from './files'
+import type { RepoPage } from './repo'
 // Wire protocol between the hub (a background process) and every client
 // (the desktop window, a phone browser, another machine's app).
 // JSON over one WebSocket per client; remote-screen frames travel as binary.
@@ -105,6 +107,7 @@ export interface HubOptionsInfo {
   /** Today's paid API spend so far, in US dollars, and what it covers. */
   spentToday: number
   research: { servers: ResearchServerInfo[]; keys: Record<ResearchKey, boolean> }
+  voice: VoiceInfo
   /** New lines start with each agent's telemetry and crash reporting off (agents.yaml `quiet`). */
   quiet: boolean
   telegram: {
@@ -115,6 +118,80 @@ export interface HubOptionsInfo {
     /** Let replies in Telegram be typed into the line they answer. Off by default. */
     replies: boolean
   }
+}
+
+/** Memory caps you can pick, GB (0 = none). */
+export const MEMORY_STEPS = [0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 96, 128]
+
+/** Settings → Limits: how much memory agents may take, so the computer keeps room for other things. */
+export interface MemoryInfo {
+  /** False where Switchboard can't cap memory (it can on Windows). */
+  supported: boolean
+  /** This computer's memory, GB. */
+  totalGb: number
+  /** Cap on every line running on Windows itself, all together, GB (0 = none). */
+  windowsGb: number
+  /** What Switchboard starts with on this computer until you pick a size (WSL: 0 = WSL's own). */
+  windowsDefaultGb?: number
+  wslDefaultGb?: number
+  /** What those lines have committed now, and the most they've had at once, GB (while a cap is on). */
+  windowsUsedGb?: number
+  windowsPeakGb?: number
+  windowsProcesses?: number
+  /** WSL's size from .wslconfig, GB (0 = WSL's default, half the computer's); null without WSL. */
+  wslGb: number | null
+  /** What WSL has now, GB, when it's running. */
+  wslNowGb?: number
+  /** WSL is still on its old size: the new one applies once WSL restarts. */
+  wslPending?: boolean
+  /** Why the Windows cap isn't working, when it isn't. */
+  problem?: string
+}
+
+/** Is there memory for another line: yes, only just, or not really. */
+export type Room = 'ok' | 'tight' | 'full'
+
+/** One place lines run, and its memory: the computer itself, or WSL on a Windows hub. */
+export interface ResourceEnv {
+  id: 'local' | 'wsl'
+  /** "Windows", "WSL", "macOS", "Linux". */
+  name: string
+  /** False for WSL while it's stopped. */
+  running: boolean
+  /** Memory used and there in all, GB. For WSL that's its virtual machine. */
+  usedGb: number
+  totalGb: number
+  /** The cap on lines there, GB, when there is one, and what counts against it now. */
+  capGb?: number
+  capUsedGb?: number
+  /** What a new line could still take, GB: the least of what the place, its cap and the computer have left. */
+  freeGb: number
+  /** Lines running there now (everyone's). */
+  lines: number
+  room: Room
+  /** The same in a sentence, for people and agents. */
+  note: string
+}
+
+export interface ResourceGpu {
+  name: string
+  pct?: number
+  usedGb?: number
+  totalGb?: number
+}
+
+/** How busy the hub's computer is now. What can't be read there is left out. */
+export interface ResourceInfo {
+  at: number
+  /** The whole computer's processor, percent. */
+  cpu?: number
+  gpus: ResourceGpu[]
+  /** Space on each local drive, the system's first. */
+  disks: { name: string; usedGb: number; totalGb: number }[]
+  /** The computer itself first, then WSL. */
+  envs: ResourceEnv[]
+  /** Memory of each of your running lines, with everything it started, MB. Left out where it can't be read. */
+  lines?: Record<string, number>
 }
 
 export type ResearchKey = 'exa' | 'tavily' | 'jina'
@@ -487,6 +564,21 @@ export interface ChatInfo {
   snippet?: string
 }
 
+/** A line another line opened. */
+export interface ChildLine {
+  id: string
+  name: string
+  kind: string
+  title: string
+  where: 'local' | 'wsl'
+  /** Its conversation, when the agent keeps one that can be opened again. */
+  chat?: string
+  project?: string
+  at: number
+  /** Still in the sidebar, and what it's doing. Left out once it's gone from there. */
+  state?: SessionState
+}
+
 /** One thing said in a past conversation. */
 export interface ChatTurn {
   /** Position in the conversation (0 = first). */
@@ -495,6 +587,57 @@ export interface ChatTurn {
   who: 'you' | 'agent' | 'summary'
   text: string
   at?: number
+}
+
+/** What kind of thing an agent did, for its icon in the chat view. */
+export type ToolKind = 'run' | 'edit' | 'read' | 'search' | 'web' | 'agent' | 'ask' | 'plan' | 'other'
+
+/** One entry of a line's live conversation (the chat view on phones). */
+export interface ChatItem {
+  /** Position in this feed; an entry that changes (a command that finished) comes again with its id. */
+  id: number
+  /** You, the agent, something the agent did, or a note (`/compact`, "Interrupted"). */
+  k: 'you' | 'agent' | 'tool' | 'note'
+  /** What was said (Markdown), or a short label for what was done. */
+  text: string
+  at?: number
+  /** Spoken in voice mode. */
+  voice?: boolean
+  /** Files sent with a message. `id` is set for ones this line received (`/upload/<line>/<id>`). */
+  files?: { name: string; image: boolean; id?: string }[]
+  tool?: ToolKind
+  state?: 'running' | 'done' | 'failed'
+  /** The command, path, query or address. */
+  detail?: string
+  /** The end of what it printed. */
+  out?: string
+  /** Changed lines of an edit, each starting with `+`, `-` or a space. */
+  diff?: string[]
+  added?: number
+  removed?: number
+}
+
+/** A question an agent is showing as a menu on its screen, to answer with a tap or by voice. */
+export interface ScreenMenu {
+  question: string
+  /** What it's about: the command it wants to run, the file it wants to change. */
+  context?: string
+  options: { label: string; desc?: string }[]
+  /** The option the cursor is on. */
+  at: number
+  /** Options have numbers, so pressing one picks it. */
+  numbered: boolean
+  /** Several can be ticked: answer in the terminal. */
+  multi?: boolean
+}
+
+/** Speech to text on the hub, for phones that can't do it themselves: an OpenAI-compatible server. */
+export interface VoiceInfo {
+  url: string
+  hasKey: boolean
+  /** It can be used: there's a key, or the server is your own. */
+  ready: boolean
+  model: string
 }
 
 /** A file a past conversation changed or read, as that agent's filesystem names it. */
@@ -567,6 +710,8 @@ export interface SessionInfo {
   kind: AgentKind
   color: string
   title: string
+  /** You gave it that title: the agent's own no longer replace it. */
+  titled?: boolean
   cwd: string
   state: SessionState
   exitCode: number | null
@@ -609,6 +754,8 @@ export interface SessionInfo {
   declined?: { text: string; at: number; next?: { profileId: string; name: string } }
   /** A question the agent asks before it takes a prompt (folder trust): prompts wait until it's answered. */
   gate?: string
+  /** The question on its screen right now, with the answers it offers. */
+  menu?: ScreenMenu
   /** Local web servers this line printed (`http://localhost:5173`), for sharing on the tailnet. */
   ports?: number[]
   /** Sign-in links the CLI printed, to open or scan on a phone. */
@@ -617,6 +764,8 @@ export interface SessionInfo {
   resumable: boolean
   /** Brought back after the hub restarted; the process isn't running. */
   restored?: boolean
+  /** You paused it: its program was ended to free its memory, and it waits to be resumed. */
+  paused?: boolean
   shots: Shot[]
 }
 
@@ -654,7 +803,7 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line. */
   api?: number
   hostname: string
   platform: NodeJS.Platform | string
@@ -840,6 +989,8 @@ export type ClientMsg =
   | { t: 'input'; id: string; data: string }
   | { t: 'resize'; id: string; cols: number; rows: number }
   | { t: 'kill'; id: string }
+  /** End it to free its memory, keeping it marked as paused; `resume` brings its conversation back. */
+  | { t: 'pause'; id: string }
   | { t: 'restart'; id: string }
   /** Start an ended line again, picking its conversation back up. */
   | { t: 'resume'; id: string }
@@ -858,6 +1009,19 @@ export type ClientMsg =
    * once the line is ready; `as` names an outside agent, so the line is told the text isn't from the user.
    */
   | { t: 'type'; rid: number; id: string; text: string; submit?: boolean; as?: string; task?: boolean }
+  /**
+   * Follow a line's conversation as it happens (the chat view). Answered with `chatFeed`, then again
+   * on each change. `earlier` asks for a longer stretch of it.
+   */
+  | { t: 'chatWatch'; id: string; earlier?: boolean }
+  | { t: 'chatUnwatch'; id: string }
+  /**
+   * Send a message from the chat view: typed into the agent right away, even while it works. `files`
+   * are ids from `/upload`; `voice` marks it as spoken, `brief` asks for an answer that's short enough to hear.
+   */
+  | { t: 'say'; rid: number; id: string; text: string; files?: string[]; voice?: boolean; brief?: boolean }
+  /** Pick option `n` (1-based) of the question on a line's screen; `label` proves it's the one you saw. */
+  | { t: 'answer'; rid: number; id: string; n: number; label: string }
   | { t: 'dismissLimit'; id: string }
   /** Switch a line whose model ran out to the model its limit bar offers (`/model`), and carry on. */
   | { t: 'switchModel'; id: string }
@@ -869,7 +1033,12 @@ export type ClientMsg =
   | { t: 'remoteAdd'; rid: number; url: string; model: string; name: string; context?: number; label?: string }
   /** Open a past chat in a new line; with `into`, switch that line to it when it can (same agent, side and folder). */
   | { t: 'chatResume'; rid: number; agent: string; where: string; id: string; into?: string }
-  | { t: 'switchSide'; rid: number; id: string }
+  /** `fresh`: start the agent there without the conversation or a brief. */
+  | { t: 'switchSide'; rid: number; id: string; fresh?: boolean }
+  /** The lines this line opened, also ones no longer in the sidebar. */
+  | { t: 'children'; rid: number; id: string }
+  /** Open PowerShell as administrator in a window of its own on the computer (Windows asks first). */
+  | { t: 'adminShell'; rid: number; id?: string }
   | { t: 'runInChrome'; rid: number; id: string }
   | { t: 'historyRead'; rid: number; sessionId: string; line: number }
   | { t: 'removeShot'; id: string; shotId: string }
@@ -877,6 +1046,15 @@ export type ClientMsg =
   | { t: 'openables'; rid: number; id: string }
   /** One path or link the user clicked in a line's terminal: resolved and checked. */
   | { t: 'openPath'; rid: number; id: string; text: string }
+  /** The web page of the git remote a line's folder has. */
+  | { t: 'repo'; rid: number; id: string }
+  /** The file editor. `path` is below the line's own folder, with `/` between names ('' is the folder itself). */
+  | { t: 'files'; rid: number; id: string; path: string }
+  | { t: 'fileIndex'; rid: number; id: string }
+  /** `known`: the version this device has; the answer is `same` when it's still that. */
+  | { t: 'fileRead'; rid: number; id: string; path: string; known?: string }
+  /** `base`: the version the edit started from; null creates the file. */
+  | { t: 'fileSave'; rid: number; id: string; path: string; text: string; eol: Eol; enc: Encoding; base: string | null }
   | { t: 'saveProfiles'; profiles: Profile[]; defaultProfileId: string }
   | { t: 'rescan' }
   | { t: 'setRemote'; enabled: boolean; mode?: RemoteMode }
@@ -933,11 +1111,13 @@ export type ClientMsg =
   | { t: 'adoptTool'; id: string; agents: string[] }
   | {
       t: 'setOptions'
-      options: Partial<Omit<HubOptionsInfo, 'telegram' | 'research' | 'spentToday' | 'approvals'>> & {
+      options: Partial<Omit<HubOptionsInfo, 'telegram' | 'research' | 'spentToday' | 'approvals' | 'voice'>> & {
         telegram?: Partial<Pick<HubOptionsInfo['telegram'], 'events' | 'replies'>>
         approvals?: Partial<Omit<HubOptionsInfo['approvals'], 'rules'>> & { rules?: Partial<Record<ApprovalRule, boolean>> }
         /** Server id → on/off; a key of '' removes it. */
         research?: { servers?: Record<string, boolean>; keys?: Partial<Record<ResearchKey, string>> }
+        /** A key of '' removes it. */
+        voice?: { url?: string; key?: string; model?: string }
       }
     }
   /** Your answer to a risky step (from any of your devices). */
@@ -952,6 +1132,14 @@ export type ClientMsg =
   /** Delete one sign-in's chats older than `days` (0: all of them). */
   | { t: 'purgeChats'; rid: number; key: string; days: number }
   | { t: 'clearCaches'; rid: number }
+  /** The memory caps on agents, and what they use now. */
+  | { t: 'memory'; rid: number }
+  /** Change a memory cap, in GB (0 = none). Answers with the new state. */
+  | { t: 'setMemory'; rid: number; windowsGb?: number; wslGb?: number }
+  /** How busy the computer is now (hub API 3). */
+  | { t: 'resources'; rid: number }
+  /** Keep sending it every few seconds (`resources` without a rid), until turned off or disconnected. */
+  | { t: 'watchResources'; on: boolean }
   | { t: 'telegramLink'; rid: number; token: string }
   | { t: 'telegramUnlink' }
   | { t: 'telegramTest'; rid: number }
@@ -992,7 +1180,14 @@ export type HubMsg =
   /** Usage of each of your sign-ins (the whole list, each time it changes). */
   | { t: 'usage'; list: UsageInfo[] }
   | { t: 'storage'; rid: number; rows: StorageRow[]; message?: string }
+  | { t: 'memory'; rid: number; info: MemoryInfo }
+  | { t: 'resources'; rid?: number; info: ResourceInfo }
   | { t: 'openables'; rid: number; items: Openable[] }
+  | { t: 'repo'; rid: number; page: RepoPage | null }
+  | { t: 'files'; rid: number; entries: FileEntry[] }
+  | { t: 'fileIndex'; rid: number; paths: string[] }
+  | { t: 'fileRead'; rid: number; file: FileRead }
+  | { t: 'fileSaved'; rid: number; result: FileSaved }
   | { t: 'pushDevices'; rid: number; list: PushDevice[] }
   | { t: 'session'; session: SessionInfo }
   | { t: 'gone'; id: string }
@@ -1013,6 +1208,12 @@ export type HubMsg =
   | { t: 'shot'; id: string; name: string; shot: Shot }
   | { t: 'history'; rid: number; hits: HistoryHit[]; more: boolean }
   | ({ t: 'chatRead'; rid: number } & ChatRead)
+  /**
+   * A line's conversation: everything with `reset`, else only new and changed entries. `status` says
+   * why it's empty: nothing said yet, or an agent that keeps no conversation Switchboard can read.
+   */
+  | { t: 'chatFeed'; id: string; status: 'ok' | 'empty' | 'unsupported'; reset: boolean; items: ChatItem[]; more: boolean }
+  | { t: 'children'; rid: number; children: ChildLine[] }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }

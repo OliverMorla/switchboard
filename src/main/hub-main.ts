@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { Hub } from './hub/hub'
+import { setHelperDir } from './winhelper'
 
 const dataDir = process.env.SB_DATA_DIR
 const staticDir = process.env.SB_STATIC_DIR
@@ -47,6 +48,8 @@ function running(): Promise<boolean> {
 
 async function main(): Promise<void> {
   if (await running()) return process.exit(0)
+  // The memory cap's helper is built here once, like the desktop app's (winhelper.ts).
+  setHelperDir(dataDir!)
   const hub = new Hub({ dataDir: dataDir!, staticDir: staticDir!, resourcesDir: resourcesDir!, version })
   await hub.start()
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, port: hub.port, version }))
@@ -63,6 +66,9 @@ async function main(): Promise<void> {
     } catch {
       /* already gone */
     }
+    // With Windows terminals still closing, process.exit() can hang for good after its exit event.
+    // Everything is saved by now, so end at once; this can't hang.
+    if (process.platform === 'win32') process.kill(process.pid, 'SIGKILL')
     process.exit(0)
   }
   hub.on('shutdown', () => void stop('asked to shut down'))

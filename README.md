@@ -55,10 +55,12 @@ Every release's installers are scanned on VirusTotal; the links are in the [rele
 <p>
   <img src="docs/screenshots/phone-lines.png" width="260" alt="Switchboard's line list on a phone">
   &nbsp;
-  <img src="docs/screenshots/phone-terminal.png" width="260" alt="A Claude Code line on a phone, with a key bar">
+  <img src="docs/screenshots/phone-chat.png" width="260" alt="A Claude Code line on a phone, as a chat">
+  &nbsp;
+  <img src="docs/screenshots/phone-voice.png" width="260" alt="Voice mode, listening">
 </p>
 
-The same lines on a phone: a Home Screen app over your tailnet, with a key bar, dictation and push notifications.
+The same lines on a phone: a Home Screen app over your tailnet, with a chat view, voice mode and push notifications.
 
 ## Set up a new machine
 
@@ -127,6 +129,7 @@ Renderer (React) ── same UI in the window, in a phone browser, or in another
 | Hand this work to another agent | Ctrl ⇧ H | ⌘ ⇧ H |
 | Message an agent (`@…`) | Ctrl ⇧ M | ⌘ ⇧ M |
 | Activity and stop all | Ctrl ⇧ A | ⌘ ⇧ A |
+| Browser panel, and back to the line (desktop app) | Ctrl ⇧ U | ⌘ ⇧ U |
 | New window | Ctrl ⇧ N | ⌘ ⇧ N |
 | Settings | Ctrl , | ⌘ , |
 | All shortcuts (also the keyboard button in the sidebar) | F1 or Ctrl Alt H | F1 or ⌘ / |
@@ -141,9 +144,15 @@ Switchboard scans folders of projects (by default `~/projects` inside WSL and `~
 - **Ctrl ⇧ O** opens the picker: Enter opens your default line there, Shift+Enter picks another agent or an editor, Ctrl+Enter opens it in your editor.
 - The **Start in** chips on an empty pane choose where new lines open. A new line opened while you're in a project line opens in the same project.
 - WSL projects run the agent inside WSL (`claude` on Windows becomes `claude` in the distro), so it sees Linux paths and tools.
-- **Windows | WSL switch** in each line's header (Windows hub): moves the line to the other side in the same folder (`/mnt/c/…` ⇄ `C:\…`, `~/x` ⇄ `\\wsl.localhost\<distro>\…`). Claude Code and Codex keep the exact conversation: each side has its own `~/.claude` / `~/.codex`, so the transcript is copied across and resumed. Other agents get a handoff brief. Turn it off in Settings → Interface.
+- **Windows | WSL switch** in each line's header (Windows hub): moves the line to the other side, with the conversation or starting fresh without it, in the same folder (`/mnt/c/…` ⇄ `C:\…`, `~/x` ⇄ `\\wsl.localhost\<distro>\…`). Claude Code and Codex keep the exact conversation: each side has its own `~/.claude` / `~/.codex`, so the transcript is copied across and resumed. Other agents get a handoff brief. Turn it off in Settings → Interface.
 - **Continue in Chrome** (globe button on a line, Windows hub): Claude in Chrome's extension can't reach agents inside WSL, so this hands the work to Windows Claude Code started with `--chrome`. A WSL Claude Code line moves across with its conversation; any other agent hands off with a brief and keeps running. For browser control from inside WSL itself, Chrome DevTools MCP with `--autoConnect` (run through `cmd.exe /c npx …`) attaches to your running Chrome after you allow it at `chrome://inspect/#remote-debugging`.
-- Editors: VS Code, Cursor, Windsurf, Antigravity, Kiro, Zed, JetBrains IDEs and Sublime are detected; pick yours in Settings → Projects. VS Code-family editors open WSL projects through their WSL support.
+- Editors: VS Code, Cursor, Windsurf, Antigravity, Kiro, Zed, JetBrains IDEs and Sublime are detected; pick yours in Settings → Projects. A folder opens where its files are: in WSL for a WSL folder (VS Code-family editors use their WSL support), on Windows for a Windows one, `/mnt/c/…` included, whichever side the line runs on.
+- **Terminals:** PowerShell, Command Prompt, Ubuntu or your shell are under *Terminals* where you open a line, also in an empty pane after a split. PowerShell and Command Prompt stay Windows terminals in a WSL project too; Command Prompt can't open WSL folders, so there it starts in your Windows home folder. *PowerShell as administrator* is in the command palette: it opens in a window of its own, after Windows asks. It isn't a line on purpose: agents can type into lines, and mustn't reach an administrator's prompt.
+- **File editor:** `Ctrl+Shift+I` opens a small editor beside your lines, for the line's own folder: env files first, then the folder tree, with tabs, colours, find and replace, and go to file (`Ctrl+P`). It reads and saves through the hub, so it works for WSL projects and from your other computers too. If an agent changed the file meanwhile, it asks whether to reload or overwrite. Files stay inside the project (links out of it are refused), up to 2 MB, and the timeline names each save but never what's in it. Whoever may type into a line may edit its files. `Ctrl+Shift+S` hides the sidebar and `Ctrl+Shift+X` hides the lines, so the editor or browser gets the whole window; press again to bring them back. On a Mac, use Cmd.
+- **Open git repo:** a line's ⋯ menu and its right-click menu open the project's page on GitHub, GitLab, Bitbucket or your own server, when it has one.
+- **Memory per group:** beside each group in the sidebar is what its running lines take, with everything they started (tools, MCP servers, dev servers). Click it to pause, end or clear them. **Pausing** ends a line's program, which frees its memory, and keeps its place and conversation; Resume (or Enter in the line) brings it back, and a paused line stays paused over a restart. Text you typed but didn't send isn't kept. An **ended** line uses no memory or processor either: it stays in the list only to show its last screen and to be resumed. Terminals can be ended, not paused. Agents can pause lines with `sb pause <line>`.
+- **Setup guide:** Settings → Setup → Start goes through the choices people change most in five steps: look, default agent and editor, sidebar, alerts, and this computer. It opens by itself the first time.
+- **Removing a line** takes it out of the list and keeps its chat: Undo in the message that follows, or find it in past chats.
 
 ## Conversations
 
@@ -158,7 +167,7 @@ Switchboard scans folders of projects (by default `~/projects` inside WSL and `~
 Every line has a call sign (`@claude`, `@codex`, `@codex-2`; rename it from the line's header).
 
 - **Type `@codex …` right in a line:** at the start of any agent's prompt, `@codex fix the failing test` + Enter goes to codex with this line's recent output as context, instead of to the agent you're in. `@codex` on its own hands the whole task over with a brief. (Setup → *Catch @agent in a line*.)
-- **Agents talk natively (MCP):** each Claude, Codex, OpenCode and Gemini line gets Switchboard's MCP server for that launch only (`--mcp-config`, `-c mcp_servers…`, `OPENCODE_CONFIG_CONTENT`, and for Gemini an extension of the line's own that's off everywhere else and removed with the line), so "hand this to codex" or "ask opencode for a second opinion" just works: `switchboard_handoff`, `switchboard_send`, `switchboard_ask`, `switchboard_reply`, `switchboard_lines`, `switchboard_status`, `switchboard_attach_image`. Your own agent configs aren't edited, apart from that Gemini extension. Cursor and Antigravity use the `sb` command below.
+- **Agents talk natively (MCP):** each Claude, Codex, OpenCode and Gemini line gets Switchboard's MCP server for that launch only (`--mcp-config`, `-c mcp_servers…`, `OPENCODE_CONFIG_CONTENT`, and for Gemini an extension of the line's own that's off everywhere else and removed with the line), so "hand this to codex" or "ask opencode for a second opinion" just works: `switchboard_handoff`, `switchboard_send`, `switchboard_ask`, `switchboard_reply`, `switchboard_lines`, `switchboard_resources`, `switchboard_status`, `switchboard_attach_image`. Your own agent configs aren't edited, apart from that Gemini extension. Cursor and Antigravity use the `sb` command below.
 - **Message a line:** type `@codex fix the failing test` in the palette. It goes to that agent's line in the same project, or starts one. Shift+Enter also attaches the current line's last reply.
 - **Hand work over:** the line's menu → *Hand this work to*, or `/continue @codex` inside Claude Code or Codex (Settings → Agents → Install). Switchboard writes a brief to `~/.agents/handoffs` in the `/pickup` format, sends it to the other line, and marks the first one "Handed to @codex".
 - **Declined:** when an agent ends by saying it can't help, the line offers *Continue in @opencode* (open-weight or local models) with a brief. You tap it; Switchboard never does it on its own. Choose other agents per agent with `declineTo` in agents.yaml.
@@ -174,6 +183,7 @@ Every line has a call sign (`@claude`, `@codex`, `@codex-2`; rename it from the 
 
 ```bash
 sb lines --all                                   # every line: call sign, agent, state, project, id
+sb resources                                     # memory on Windows and in WSL, CPU, GPU, disks: room for another line?
 sb projects add "C:\Users\me\Games\space-game"  # a project outside ~/projects (also /mnt/c/… or a WSL path)
 sb open codex --in space-game "Fix the build in apps/launcher" --wait 600   # start it, prompt it, wait for the answer
 sb send @claude --in space-game "Now run the tests" --wait 300
@@ -218,7 +228,15 @@ New agent CLIs are one entry in `agents.yaml` (Settings → Agents → Open agen
 
 ## Files and links
 
-The paperclip in a line's header (the line's menu on a phone) opens **Files and links**: every link the agent printed, and every path to a file or folder that exists on this computer, grouped as images, documents, video, links, folders and other files, newest first. Relative paths are looked up in the line's folder, the folder the shell is in now, and folders the agent named. Images and videos open in Switchboard's own viewer; documents and folders open in their own app (desktop), or in a new tab or as a download (phone and browser); links open in your browser. Paths in the terminal are clickable too. Scripts and installers are only shown in their folder, never run, and files are served to the browser sandboxed, only to the line's owner, and only ones the panel found.
+The paperclip in a line's header (the line's menu on a phone) opens **Files and links**: every link the agent printed, and every path to a file or folder that exists on this computer, grouped as images, documents, video, links, folders and other files, newest first. Relative paths are looked up in the line's folder, the folder the shell is in now, and folders the agent named. Images and videos open in Switchboard's own viewer; documents and folders open in their own app (desktop), or in a new tab or as a download (phone and browser); links open in your browser, or beside the lines (next section). Paths in the terminal are clickable too. Scripts and installers are only shown in their folder, never run, and files are served to the browser sandboxed, only to the line's owner, and only ones the panel found.
+
+## Browser panel
+
+In the desktop app, dev servers open beside your lines: click `localhost:5173` in a terminal, in Files and links, or on a line's `:5173` chip. Everything else opens in your own browser. Settings → Interface changes that to every link or none, and Ctrl+click (⌘+click) opens a link in the other place. Sign-in pages always go to your own browser, where you're signed in.
+
+- **Open it** with Ctrl ⇧ U or the button at the top right. Type a port, or pick a dev server your lines are running. F6 moves between the page and the address bar.
+- **Another computer's lines:** there, `localhost` means that computer. The panel uses the port's shared address; if it isn't shared yet, share it on that computer (Settings → Devices).
+- **Kept apart:** pages run in their own sandbox, with their own cookies. They can't reach Switchboard or its hub, use the camera, microphone, notifications or location, read your clipboard, or save files. Certificate errors can't be skipped. *Clear the panel's data* is in Settings → Interface.
 
 ## General and Research
 
@@ -231,6 +249,13 @@ Settings → Limits:
 
 - **Ask before risky steps** (off unless you turn it on in Settings → Limits; the agents' own permission modes, like Claude Code's auto mode, already decide, and a line left overnight shouldn't stop on a question): a Claude Code line holds `git push`, `rm -r` (build output like `node_modules` excepted), `git reset --hard`, deploys and publishes, and `DROP`/`TRUNCATE`/`DELETE` without `WHERE` until you allow it, from the app, your phone or Telegram (with control from Telegram on). No answer in 10 minutes means no. It's a Claude Code hook added for that launch only; your own settings aren't changed. Codex and the others ask in their own line.
 - **Daily spending cap:** paid API use (Claude Code on an API key, and what OpenCode records for paid providers). A heads-up at 80%; at the cap, the lines that are spending are stopped until you raise it.
+- **Memory for agents (Windows):** hard limits Windows enforces, so a game or anything else keeps its room. Lines on Windows share one cap together with every tool they start (16 GB to begin with; it applies right away, also to running lines). WSL's size is the `memory=` line in `.wslconfig` (32 GB to begin with, when you have none; it applies when WSL next starts). Those fit a 64 GB computer. On a smaller one, lines on Windows start with a quarter of the memory, at least 8 GB and at most half, and WSL keeps its own default of half. A size you picked, "No cap" included, is never changed.
+
+## How busy the computer is
+
+The foot of the sidebar shows memory, processor, graphics and disk use, for the computer the hub runs on. Click it for memory on Windows and in WSL apart, how much of its cap your lines use, each graphics card and each drive, and whether there's room for another line. The phone has the same in its menu. To hide it, use Hide in that panel, or the switch in Settings → Limits or Settings → Interface. The hub only measures while someone is looking or an agent asks.
+
+Agents see it too: `switchboard_resources`, or `sb resources` in any terminal, gives the numbers with a plain answer on whether another line fits. Opening a line (`switchboard_open`, `sb open`, `sb duplicate`, `sb split`) says so when memory there is nearly full, and opens it anyway.
 
 ## Branches and worktrees
 
@@ -247,7 +272,7 @@ Every worktree (and every branch open in one) shows what's uncommitted there: **
 
 **Lines in the sidebar** are grouped by project by default, each group with its count and a + for a new line there. The menu next to "Lines" groups them by status (needs you, working, idle, ended), by agent, or not at all; sorts them by recent use (when you last typed into a line; agents working don't reshuffle the list), newest, oldest or name; and hides ended lines. Click a group's name to fold it; a dot on a folded group means a line inside needs you. Ctrl Alt 1–9 count the rows as you see them. The choice is kept on each device. Drag the sidebar's edge to make it wider or narrower (or focus it and use the arrow keys; double-click resets it). On Windows, a **WSL** or **Win** tag says where a project's lines run, on the group or on the line itself when a group mixes both.
 
-**Helper lines** sit under the line that opened them. When an agent starts another line (`switchboard_open`, `sb open`, `sb split`, a duplicate, an `@name` message that opens a new line, or a handoff it starts), the new line is drawn indented under its parent, with guide lines, and the parent shows how many it opened: click that count to fold them. A helper whose parent is in another group says "for @parent" instead, and its header has a "for @parent" link back. `sb lines` marks them "(opened by you)" or "(opened by @parent)". Only a line's own key can claim it as a parent, and the link survives restarts. Subagents an agent runs inside its own terminal (Claude Code's Task agents) aren't separate lines, so they don't show here. To get a line rather than one of those, ask for a **line**, a **helper line** (or sub-line) or a **Switchboard agent**: Switchboard's tools tell agents those words mean a new line, and that a plain "subagent" means their own.
+**Helper lines** sit under the line that opened them. When an agent starts another line (`switchboard_open`, `sb open`, `sb split`, a duplicate, an `@name` message that opens a new line, or a handoff it starts), the new line is drawn indented under its parent, with guide lines, and the parent shows how many it opened: click that count to fold them. A helper whose parent is in another group says "for @parent" instead, and its header has a "for @parent" link back. `sb lines` marks them "(opened by you)" or "(opened by @parent)". Right-click a line and choose **Lines it opened** for all of them, also the ones that left the sidebar: click one to go to it, or to reopen its chat. Only a line's own key can claim it as a parent, and the link survives restarts. Subagents an agent runs inside its own terminal (Claude Code's Task agents) aren't separate lines, so they don't show here. To get a line rather than one of those, ask for a **line**, a **helper line** (or sub-line) or a **Switchboard agent**: Switchboard's tools tell agents those words mean a new line, and that a plain "subagent" means their own.
 
 **Activity** in the sidebar shows what's running and a timeline of starts, hand-overs, messages, questions and branch moves. The log lives in your data folder (`audit/audit.jsonl`), and each entry is hash-chained to the one before, so edits show. **Stop all** ends every line at once; admins can also stop everyone's.
 
@@ -263,7 +288,13 @@ Several people can share one computer. Each profile has its own lines, projects,
 
 Turning on access when Tailscale isn't ready says why and offers the fix: *Install Tailscale*, *Sign in to Tailscale* (opens Tailscale's sign-in page, then carries on), or *Turn on Tailscale*. Turning on HTTPS certificates for your tailnet is a one-time switch in Tailscale's admin console; Switchboard links you there when it's needed.
 
-Open the hub's Tailscale address and pair: type the PIN you set in Settings → Devices (like Chrome Remote Desktop; only devices signed in to your own Tailscale account may try, and wrong PINs lock out and notify you), or scan the QR code there. The pairing page also lists your other computers running Switchboard, and the Machines list pairs another computer by its PIN. From the phone you can use every line, hold the mic key to dictate, hand work over, and (the managing profile only) see and control the computer's screen. The first time, the computer asks you to allow that device, and a bar on its screen shows while it's being viewed. Remote control works on Windows; on macOS it's view-only.
+Open the hub's Tailscale address and pair: type the PIN you set in Settings → Devices (like Chrome Remote Desktop; only devices signed in to your own Tailscale account may try, and wrong PINs lock out and notify you), or scan the QR code there. The pairing page also lists your other computers running Switchboard, and the Machines list pairs another computer by its PIN. From the phone you can use every line, talk to it, hand work over, and (the managing profile only) see and control the computer's screen. The first time, the computer asks you to allow that device, and a bar on its screen shows while it's being viewed. Remote control works on Windows; on macOS it's view-only.
+
+**Chat instead of a terminal:** lines are grouped by project, with the ones waiting for you on top and their questions as buttons. Claude Code, Codex and OpenCode lines open as a chat, read from the agent's own transcript: formatted replies, what it ran and changed folded into one line, and a box to answer in. Attach photos and files (or paste an image); they're saved on the computer for that line and removed with it. The terminal is one tap away under ⋯, and other agents open in it. Hold a line in the list for everything else you can do with it.
+
+**Sideways:** turn the phone and the list stays beside the open line. **Menu** (top right) has search, past chats, activity, scheduled lines, how busy the computer is, its screen, notifications, voice, theme and settings.
+
+**Voice mode:** tap the sound-wave button in a line and talk. Switchboard sends what you said, reads the answer aloud and listens again, with the screen kept on. It reads out questions too, and takes the number of your answer. Approvals that are hard to undo, that apply for good, or that are too long to read out need a tap. Say “repeat that”, “stop” or “hang up” at any time. It needs HTTPS (Settings → Devices), and replies use the phone's own voices. Turning speech into text uses the browser; an iPhone's Home Screen app can't do that, so there, add a key for an OpenAI-compatible speech server in Settings → Voice, or open Switchboard in Safari. Pick the microphone, and test that it hears you, in Settings → Voice. Claude Code's own voice mode and Windows voice typing always use the microphone Windows is set to; the link there opens that page.
 
 **Home Screen:** the phone shows how to add Switchboard to the Home Screen (iPhone: Share → Add to Home Screen; Android: Install). It then opens full screen, like an app, and stays paired: an iPhone gives a Home Screen app storage of its own, so the install carries this phone's pairing with it. If it ever opens unpaired, paste the pairing link from Settings → Devices.
 
@@ -271,7 +302,7 @@ Open the hub's Tailscale address and pair: type the PIN you set in Settings → 
 
 **Text size:** pinch the terminal with two fingers to make its text bigger or smaller; the lines rewrap instead of the page zooming.
 
-On the remote screen, turn the phone sideways for the full picture. The screen works as a trackpad (tap to click, two fingers to scroll, hold to drag). Hold the mic to type by voice; the row under the controls has Select all, Delete (hold to keep deleting) and Enter, so you rarely need the keyboard. In a terminal, Ctrl+A goes to the start of the line, so hold Delete there instead. For games, the controller button puts a see-through Xbox controller on the screen: two sticks (double-tap and hold one to click it), a D-pad, A B X Y (slide between them), bumpers, triggers, View, Xbox and Menu, all usable at once. The computer sees a real Xbox controller, so it needs the ViGEmBus driver like a plugged-in controller does, and a direct connection. With several monitors, the monitor button flips between them and brings the pointer along.
+On the remote screen, turn the phone sideways for the full picture. The screen works as a trackpad (tap to click, two fingers to scroll, hold to drag). Beside the picture (below it, upright) are Select all, Ctrl C, Ctrl V, Delete (hold to keep deleting), Enter, Alt Tab, Alt F4 (tap twice) and a microphone that types what you say; the keyboard button in the controls hides them. In a terminal, Ctrl+A goes to the start of the line, so hold Delete there instead. A Bluetooth keyboard connected to the phone types on the computer, with ⌘ as Ctrl; Ctrl+Alt+Shift hands it back to the phone. For games, the controller button puts a see-through Xbox controller on the screen: two sticks (double-tap and hold one to click it), a D-pad, A B X Y (slide between them), bumpers, triggers, View, Xbox and Menu, all usable at once. The computer sees a real Xbox controller, so it needs the ViGEmBus driver like a plugged-in controller does, and a direct connection. With several monitors, the monitor button flips between them and brings the pointer along.
 
 **Clipboard and files on the remote screen:** text you copy on the computer lands on your device's clipboard (or behind a Copy button, where the browser asks first), and Ctrl+V on a PC, or the paste button, pastes your device's clipboard there. Drop files on the screen, or use the send button, to put them in Downloads\Switchboard on the computer; files you copy in Explorer show up as download links for ten minutes.
 
@@ -287,7 +318,9 @@ If a direct connection can't be made, the picture falls back to images sent thro
 
 **Machines:** the sidebar lists your other computers on the tailnet and whether Switchboard runs there. Once you've paired one (Settings → Other hubs, with the link from that machine's Devices page), it shows that machine's lines; click one to switch this window there and open it.
 
-**Shared ports:** when a line prints a local URL (`http://localhost:5173`), its header shows a `:5173` chip. Click it to publish that port on your tailnet (`https://<machine>.<tailnet>.ts.net:5173`, copied for you), then scan the QR code next to it to open your dev server on your phone.
+**Shared ports:** when a line prints a local URL (`http://localhost:5173`), its header shows a `:5173` chip. Click it (in the desktop app, the arrow beside it, then *Share on your tailnet*) to publish that port on your tailnet (`https://<machine>.<tailnet>.ts.net:5173`, copied for you), then scan the QR code next to it to open your dev server on your phone.
+
+**Titles in the Claude app:** with Claude Code's Remote Control on at startup, a line's session is named `[main] - project: topic`, or `[sub] - …` when another line opened it, so you can tell them apart there. The topic is the name you gave the line, else your first message. With Remote Control off, Claude Code names its sessions itself.
 
 **Sign-in links:** when an agent prints a sign-in URL (Claude's login link, `codex login --device-auth`…), the line's header shows a QR button so you can finish signing in on your phone. The list is in Settings → Devices. Some dev servers need the tailnet host allowed, e.g. Vite's `server.allowedHosts`.
 

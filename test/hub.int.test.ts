@@ -31,8 +31,8 @@ async function until<T>(fn: () => T | undefined | false | null, ms = 8000): Prom
 class Client {
   ws: WebSocket
   msgs: HubMsg[] = []
-  constructor(port: number, token: string) {
-    this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws?t=${token}`)
+  constructor(port: number, token: string, headers: Record<string, string> = {}) {
+    this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws?t=${token}`, { headers })
     this.ws.on('message', (raw, bin) => !bin && this.msgs.push(JSON.parse(String(raw))))
   }
   open(): Promise<void> {
@@ -309,6 +309,33 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect((await c.wait('openables', (m) => m.rid === 121)).items).toMatchObject([{ kind: 'doc', name: 'secret.txt' }])
     c.send({ t: 'openPath', rid: 122, id: s.id, text: path.join(dir, 'nope.txt') })
     expect((await c.wait('openables', (m) => m.rid === 122)).items).toEqual([])
+  }, 20000)
+
+  it('shares a port only from the hub machine, even one a line printed', async () => {
+    const calls = path.join(dir, 'tailscale-calls')
+    const bin = path.join(dir, 'tailscale')
+    fs.writeFileSync(bin, `#!/bin/sh\necho "$*" >> "${calls}"\n`, { mode: 0o755 })
+    process.env.SB_TAILSCALE = bin
+    const far = new Client(hub.port, 'tok', { 'x-forwarded-for': '100.64.0.2' }) // as `tailscale serve` passes it on
+    try {
+      await far.open()
+      const s = [...hub.sessions.values()].find((x) => x.name === 'codex')!
+      c.send({ t: 'input', id: s.id, data: 'Local: http://localhost:47981/\r' })
+      await until(() => s.ports.includes(47981), 10000)
+      for (const [rid, on] of [[130, true], [131, false]] as const) {
+        far.send({ t: 'sharePort', rid, port: 47981, on })
+        expect((await far.wait('error', (m) => m.rid === rid)).message).toMatch(/on the hub machine/)
+      }
+      expect(fs.existsSync(calls)).toBe(false)
+      c.send({ t: 'sharePort', rid: 132, port: 47981, on: true })
+      await c.wait('done', (m) => m.rid === 132)
+      expect(fs.readFileSync(calls, 'utf8').trim()).toBe('serve --bg --https=47981 http://127.0.0.1:47981')
+      c.send({ t: 'sharePort', rid: 133, port: 47981, on: false })
+      await c.wait('done', (m) => m.rid === 133)
+    } finally {
+      far.ws.close()
+      delete process.env.SB_TAILSCALE
+    }
   }, 20000)
 
   it('lets any agent harness drive the hub with sb from outside a line', async () => {
@@ -602,7 +629,12 @@ describe.skipIf(!pty)('hub end to end', () => {
       expect((await sb(['chats', '--since', 'soon'])).err).toMatch(/--since takes a time/)
       expect((await sb(['search', 'zz-nothing-printed-this'])).out).toMatch(/Nothing any line printed matches/)
       // A working line isn't interrupted (the chat opens beside it); an idle one switches in place.
-      await until(() => hub.sessions.get(b.id)!.state !== 'working', 10000)
+      // Settled, not just between two bursts of output: it would count as working again by the time sb asks.
+      let since = Date.now()
+      await until(() => {
+        if (hub.sessions.get(b.id)!.state === 'working') since = Date.now()
+        return Date.now() - since > 1500
+      }, 15000)
       const sw = await sb(['chats', 'open', old.slice(0, 8), '--into', b.id])
       expect(sw.out).toMatch(/Switched @claude-2 to “Make the webshop header sticky”/)
       await until(() => args(b.id).includes(`--resume ${old}`), 8000)
@@ -648,6 +680,48 @@ describe.skipIf(!pty)('hub end to end', () => {
     c.send({ t: 'saveProfiles', defaultProfileId: 'codex', profiles: [fakeProfiles[0]] as never })
     await c.wait('profiles', (m) => !m.profiles.some((p) => p.id === 'claude'))
   }, 120000)
+
+  it('says how busy the computer is, and warns when a line opens where memory is nearly full', async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
+    for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
+    const sb = (args: string[]): Promise<{ code: number; out: string }> =>
+      new Promise((r) => execFile(process.execPath, [path.join(root, 'resources/cli/sb.mjs'), ...args], { env, cwd: dir, timeout: 60000 }, (err, out) => r({ code: err ? 1 : 0, out })))
+    // This computer's real numbers.
+    const live = [...hub.sessions.values()].filter((x) => x.alive).length
+    const real = JSON.parse((await sb(['resources', '--json'])).out).data
+    expect(real.envs[0]).toMatchObject({ id: 'local', running: true, lines: live })
+    expect(real.envs[0].totalGb).toBeGreaterThan(real.envs[0].usedGb)
+    expect(real.cpu).toBeGreaterThanOrEqual(0)
+    expect(real.disks.length).toBeGreaterThan(0)
+
+    // A computer that's almost out of memory.
+    const monitor = (hub as unknown as { resources: { source: object } }).resources
+    const source = monitor.source
+    monitor.source = { sample: async () => ({ totalGb: 16, availGb: 0.6, cpu: 97, gpus: [], disks: [] }), stop: () => {} }
+    try {
+      const r = await sb(['resources'])
+      expect(r.code).toBe(0)
+      expect(r.out).toMatch(/15\.4 of 16 GB used \(96%\)/)
+      expect(r.out).toMatch(/Nearly full: 0\.6 GB of memory left/)
+      expect(r.out).toMatch(/The processor is at 97%/)
+      const o = await sb(['open', 'codex', '--in', 'general', '--json'])
+      expect(o.code).toBe(0)
+      const opened = JSON.parse(o.out)
+      expect(opened.message).toMatch(/^Opened @.*\n\nHeads-up: Nearly full: 0\.6 GB/s)
+      expect(hub.sessions.get(opened.data.id)!.alive).toBe(true)
+      await sb(['close', opened.data.id])
+      // Whoever watches gets it without asking, until they stop.
+      const w = new Client(hub.port, 'tok')
+      await w.open()
+      await w.wait('welcome')
+      w.send({ t: 'watchResources', on: true })
+      expect((await w.wait('resources', (m) => m.rid === undefined)).info.envs[0]!.room).toBe('full')
+      w.ws.close()
+      await until(() => (monitor as unknown as { watchers: Map<object, unknown> }).watchers.size === 0)
+    } finally {
+      monitor.source = source
+    }
+  }, 60000)
 
   it('holds a prompt while the agent asks whether to trust the folder, and keeps the name asked for', async () => {
     const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
@@ -1219,6 +1293,8 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(before.some((x) => x.parent)).toBe(true)
     c.ws.close()
     await hub.stop()
+    // A save that comes due while the hub is leaving must not write its emptied list over everyone's lines.
+    ;(hub as unknown as { persist(screens: boolean): void }).persist(false)
     hub = new Hub({ dataDir: data, staticDir: stat, resourcesDir: path.join(root, 'resources'), version: 'test' })
     await hub.start()
     const back = [...hub.sessions.values()]
@@ -1283,4 +1359,81 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(hub.sessions.get(keep.id)!.alive).toBe(false)
     expect(hub.sessions.get(keep.id)!.restored).toBe(true)
   }, 45000)
+
+  it.skipIf(process.platform !== 'linux')('pauses a line: its programs go, its place and conversation stay, also over a restart', async () => {
+    const programs = (id: string): number =>
+      fs.readdirSync('/proc').filter((p) => {
+        try {
+          return /^\d+$/.test(p) && fs.readFileSync(`/proc/${p}/environ`, 'utf8').includes(`SWITCHBOARD_SESSION=${id}\0`)
+        } catch {
+          return false
+        }
+      }).length
+    const open = async (rid: number): Promise<string> => {
+      c.send({ t: 'create', rid, cols: 100, rows: 30 })
+      return (await c.wait('created', (m) => m.rid === rid)).id
+    }
+    c.send({ t: 'setOptions', options: { autoResume: true } })
+    const id = await open(190)
+    const other = await open(191)
+    await until(() => hub.sessions.get(id)!.recentLines(40).some((l) => l.includes('READY')) || programs(id) > 0)
+    c.send({ t: 'resources', rid: 192 })
+    const before = (await c.wait('resources', (m) => m.rid === 192)).info.lines!
+    expect(before[id]).toBeGreaterThan(5)
+
+    c.send({ t: 'pause', id })
+    const info = (await c.wait('session', (m) => m.session.id === id && !!m.session.paused)).session
+    expect(info.state).toBe('exited')
+    await until(() => programs(id) === 0)
+    expect(programs(other)).toBeGreaterThan(0)
+    expect(hub.sessions.get(id)!.recentLines(10).some((l) => l.includes('Line paused · press Enter to resume'))).toBe(true)
+    c.send({ t: 'resources', rid: 193 })
+    const after = (await c.wait('resources', (m) => m.rid === 193)).info.lines!
+    expect(after[id]).toBeUndefined()
+    expect(after[other]).toBeGreaterThan(5)
+    await sleep(1200) // the line store saves shortly after
+
+    // A paused line stays paused when the computer comes back; the running one starts again.
+    c.ws.close()
+    await hub.stop()
+    hub = new Hub({ dataDir: data, staticDir: stat, resourcesDir: path.join(root, 'resources'), version: 'test' })
+    await hub.start()
+    await until(() => hub.sessions.get(other)!.alive, 10000)
+    await sleep(600)
+    expect(hub.sessions.get(id)!.alive).toBe(false)
+    expect(hub.sessions.get(id)!.info().paused).toBe(true)
+
+    c = new Client(hub.port, 'tok')
+    await c.open()
+    await c.wait('welcome')
+    c.send({ t: 'signIn', personId: adminId })
+    await c.wait('welcome', (m) => m.me?.id === adminId)
+    c.send({ t: 'resume', id })
+    await until(() => hub.sessions.get(id)!.alive && hub.sessions.get(id)!.recentLines(40).some((l) => l.includes('RESUMED')), 10000)
+    expect(hub.sessions.get(id)!.info().paused).toBeUndefined()
+  }, 45000)
+
+  it('answers go to the line that opened this one, though another has the same name', async () => {
+    const open = async (rid: number, cwd: string): Promise<string> => {
+      fs.mkdirSync(cwd, { recursive: true })
+      c.send({ t: 'create', rid, cwd, cols: 100, rows: 30 })
+      return (await c.wait('created', (m) => m.rid === rid)).id
+    }
+    const boss = hub.sessions.get(await open(200, path.join(dir, 'one')))!
+    const helper = hub.sessions.get(await open(201, path.join(dir, 'two')))!
+    const decoy = hub.sessions.get(await open(202, path.join(dir, 'two')))!
+    boss.name = decoy.name = 'boss'
+    helper.parent = { id: boss.id, name: 'boss' }
+    type Inside = { deliver(me: unknown, o: { to: string; text: string; from: unknown; attach: boolean; byAgent: boolean }): Promise<{ id: string }> }
+    const deliver = (to: string, from: unknown): Promise<{ id: string }> =>
+      (hub as unknown as Inside).deliver((hub as unknown as { config: { data: { people: unknown[] } } }).config.data.people[0], { to, text: 'done', from, attach: false, byAgent: true })
+    expect((await deliver('@boss', helper)).id).toBe(boss.id)
+    // By id, from anywhere; by name, the opener finds its helper in another folder.
+    expect((await deliver(decoy.id, helper)).id).toBe(decoy.id)
+    helper.name = 'helper'
+    expect((await deliver('helper', boss)).id).toBe(helper.id)
+    // Without family ties the name means the one in the same folder, as before.
+    helper.parent = undefined
+    expect((await deliver('boss', helper)).id).toBe(decoy.id)
+  }, 20000)
 })

@@ -104,7 +104,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
           .filter((f) => f === 'all' || (all ?? []).some((c) => c.agent === f))
           .map((f) => (
             <button key={f} role="radio" aria-checked={filter === f} className="chip" onClick={() => setFilter(f)}>
-              {f !== 'all' && <span className="h-1.5 w-1.5 rounded-full" style={{ background: color(f) }} />}
+              {f !== 'all' && <span className="agent-dot h-1.5 w-1.5 rounded-full" style={{ background: color(f) }} />}
               {f === 'all' ? 'All' : AGENT[f]}
             </button>
           ))}
@@ -136,13 +136,14 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                 onMouseMove={() => setSel(i)}
                 onClick={() => void open(c)}
               >
-                <span className="mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
+                <span className="agent-dot mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 truncate text-[13.5px] text-chalk">{c.title}</span>
+                    <span className="min-w-0 truncate text-[13.5px] text-chalk phone:text-[16px]">{c.title}</span>
                     <span className="ml-auto flex-none text-[11.5px] tabular-nums text-smoke">{ago(c.at)}</span>
                   </div>
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-smoke">
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-smoke phone:mt-1 phone:text-[14px]">
+                    <span className="hidden flex-none phone:inline">{AGENT[c.agent] ?? c.agent}</span>
                     <span className="truncate font-[family-name:var(--font-term)]" title={c.cwd}>
                       {folder(c.cwd)}
                     </span>
@@ -150,7 +151,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                     {twoSides && <span className="tag flex-none">{c.where === 'wsl' ? 'WSL' : 'Windows'}</span>}
                     {c.account && <span className="tag flex-none">{c.account}</span>}
                     {c.auto && <span className="tag flex-none">automated</span>}
-                    <span className="min-w-0 flex-1 truncate text-right">{tilde(c.cwd) !== folder(c.cwd) ? tilde(c.cwd) : ''}</span>
+                    <span className="min-w-0 flex-1 truncate text-right phone:hidden">{tilde(c.cwd) !== folder(c.cwd) ? tilde(c.cwd) : ''}</span>
                   </div>
                   {(c.snippet || c.last || (c.prompt && c.prompt !== c.title)) && (
                     <div className="mt-0.5 truncate text-[12px] text-fog">{c.snippet ?? (c.last ? `Last: ${c.last}` : c.prompt)}</div>

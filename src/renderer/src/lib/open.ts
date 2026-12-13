@@ -1,6 +1,7 @@
 import type { Openable } from '@shared/openables'
 import { hub } from './client'
-import { desktop, openLink } from './platform'
+import { openLink } from './browser'
+import { desktop } from './platform'
 import { toast, useStore } from './store'
 
 /** Files can open in their own apps only in the desktop app, on the computer the hub runs on. */
@@ -16,11 +17,11 @@ async function copy(text: string, what: string): Promise<void> {
 }
 
 /**
- * Open something from a line's output: links in the browser, images and videos in Switchboard's
+ * Open something from a line's output: links beside the lines or in your browser, images and videos in Switchboard's
  * own viewer, other files in their own app (desktop) or a new tab (phone and browser).
  */
-export async function openItem(sessionId: string, item: Openable, how: 'open' | 'app' | 'reveal' = 'open'): Promise<void> {
-  if (item.kind === 'link') return openLink(item.url!)
+export async function openItem(sessionId: string, item: Openable, how: 'open' | 'app' | 'reveal' | 'other' = 'open'): Promise<void> {
+  if (item.kind === 'link') return openLink(item.url!, how === 'other')
   if (how === 'open' && (item.kind === 'image' || item.kind === 'video')) return void useStore.setState({ preview: { sessionId, item } })
   if (opensHere()) {
     const err = await desktop!.openPath(item.path!, how === 'reveal')

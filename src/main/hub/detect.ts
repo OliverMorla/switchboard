@@ -15,6 +15,12 @@ function base(id: string, name: string, kind: 'shell' | 'wsl', command: string, 
   return { id, name, kind, command, args, color: m.color, enabled: true, agentKeys: m.agent }
 }
 
+export const COMMAND_PROMPT: Profile = base('cmd', 'Command Prompt', 'shell', 'cmd.exe', [])
+
+/** The saved lines with Command Prompt at the end, unless one is there already. */
+export const withCommandPrompt = (saved: Profile[]): Profile[] =>
+  saved.some((p) => p.id === COMMAND_PROMPT.id || /(^|[\\/])cmd(\.exe)?$/i.test(p.command)) ? saved : [...saved, COMMAND_PROMPT]
+
 function wslHas(cmd: string): Promise<boolean> {
   return new Promise((resolve) => {
     execFile('wsl.exe', ['-e', 'bash', '-lic', `command -v ${cmd}`], { timeout: 10000, windowsHide: true }, (err, out) =>
@@ -44,6 +50,7 @@ export async function detectProfiles(agents: AgentDef[]): Promise<Profile[]> {
   if (isWin) {
     const pwsh = which('pwsh.exe')
     found.push(base('shell', pwsh ? 'PowerShell 7' : 'PowerShell', 'shell', pwsh ? 'pwsh.exe' : 'powershell.exe', ['-NoLogo']))
+    found.push(COMMAND_PROMPT)
     if (which('wsl.exe')) found.push(base('wsl', 'Ubuntu', 'wsl', 'wsl.exe', ['--cd', '~']))
   } else {
     const sh = process.env.SHELL || '/bin/zsh'
