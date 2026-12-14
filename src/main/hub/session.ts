@@ -10,6 +10,7 @@ import type { GitStatusInfo, Profile, Project, ScreenMenu, SessionInfo, SessionS
 import { backgroundWork, detectStep } from './activity'
 import { matchLimit } from './catalog'
 import { screenMenu } from './menu'
+import { endPty, freePty } from './pty-end'
 import { dropStaleWraps } from './screen'
 import { runsInWsl } from './sides'
 import { findAuthLinks, findPorts } from './tailscale'
@@ -344,6 +345,7 @@ export class Session extends EventEmitter<SessionEvents> {
       }
     })
     proc.onExit(({ exitCode }) => {
+      freePty(proc)
       if (this.proc !== proc) return
       this.proc = undefined
       this.flush()
@@ -644,22 +646,14 @@ export class Session extends EventEmitter<SessionEvents> {
   }
 
   kill(): void {
-    try {
-      this.proc?.kill()
-    } catch {
-      /* already gone */
-    }
+    if (this.proc) endPty(this.proc)
   }
 
   restart(resume = false): void {
     if (this.proc) {
       const old = this.proc
       this.proc = undefined
-      try {
-        old.kill()
-      } catch {
-        /* ignore */
-      }
+      endPty(old)
     }
     this.handedTo = undefined
     this.emitOut(`${RESET_MODES}\r\n\x1b[2m  ${resume ? 'Resuming…' : this.base.ssh ? 'Connecting…' : 'Restarting…'}\x1b[0m\r\n`)
