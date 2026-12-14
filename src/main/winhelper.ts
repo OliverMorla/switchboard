@@ -95,8 +95,22 @@ export function spawnWinHelper(h: WinHelper): ChildProcessWithoutNullStreams {
     return p
   }
   if (dir) build(h, dir)
-  return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(h.ps, 'utf16le').toString('base64')], {
+  return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...viaPowerShell(h)], {
     windowsHide: true,
     stdio: 'pipe'
   })
+}
+
+/** A longer command line than this, Windows refuses (32,767 characters, the program and its options included). */
+export const MAX_COMMAND = 32_000
+
+/** How PowerShell gets the helper's script: on the command line, or from a file when it's too long for one. */
+export function viaPowerShell(h: WinHelper, base = dir): string[] {
+  const line = Buffer.from(h.ps, 'utf16le').toString('base64')
+  if (line.length <= MAX_COMMAND || !base) return ['-EncodedCommand', line]
+  const file = path.join(base, `${h.file}.ps1`)
+  fs.mkdirSync(base, { recursive: true })
+  // Windows PowerShell reads a file as UTF-8 only with this mark in front.
+  fs.writeFileSync(file, `\ufeff${h.ps}`)
+  return ['-File', file]
 }
