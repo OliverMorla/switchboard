@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun } from 'lucide-react'
+import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun, Undo2 } from 'lucide-react'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
 import { useHasResources } from '@/lib/resources'
@@ -7,6 +7,7 @@ import { useStore } from '@/lib/store'
 import { setTheme, useThemePref, type ThemePref } from '@/lib/theme'
 import { openActivity } from '../Activity'
 import { Avatar } from '../People'
+import { openRemoved } from '../Removed'
 import { ResourceDetails, ResourceStrip } from '../Resources'
 import { Sheet, SheetRow } from './Sheet'
 
@@ -80,6 +81,11 @@ export function MenuSheet({ open, onClose }: { open: boolean; onClose: () => voi
               {(h.api ?? 1) >= 5 && (
                 <SheetRow icon={<Gauge size={20} />} hint={h.mode === 'game' ? 'Gaming mode is on' : h.mode === 'work' ? 'Work mode is on' : undefined} onClick={go(() => set({ settings: 'performance' }))}>
                   Modes and specs
+                </SheetRow>
+              )}
+              {(h.api ?? 1) >= 7 && (
+                <SheetRow icon={<Undo2 size={20} />} disabled={!online} onClick={go(openRemoved)}>
+                  Put back removed lines
                 </SheetRow>
               )}
               <SheetRow icon={<MonitorSmartphone size={20} />} onClick={go(() => set({ settings: 'devices' }))}>

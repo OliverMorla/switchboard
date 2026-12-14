@@ -51,6 +51,16 @@ export class Family {
     return this.list.filter((r) => r.person === person).sort((a, b) => b.at - a.at)
   }
 
+  byId(person: string, id: string): ChildRecord | undefined {
+    return this.list.find((r) => r.person === person && r.id === id)
+  }
+
+  /** Drop the ones that left the sidebar. */
+  forget(person: string, open: (id: string) => boolean): void {
+    this.list = this.list.filter((r) => r.person !== person || open(r.id))
+    this.dirty = true
+  }
+
   /** What's known about a conversation that a line opened. */
   byChat(person: string, kind: string, chat: string): ChildRecord | undefined {
     return this.list.findLast((r) => r.person === person && r.kind === kind && r.chat === chat)

@@ -34,7 +34,7 @@ import {
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
-import { isShell, kindLabel, limitLabel, removeFromList, targetLabel, targets } from '@/lib/lines'
+import { isShell, kindLabel, limitLabel, removeLines, targetLabel, targets } from '@/lib/lines'
 import { openEditor } from '@/lib/editor'
 import { useRepo } from '@/lib/repo'
 import { hasPanel, openLink, otherPlace, placesOf } from '@/lib/browser'
@@ -324,7 +324,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
                 </MenuItem>
               </>
             ) : (
-              <MenuItem icon={<ListX size={14} />} hint={s.chatId && 'keeps the chat'} onClick={() => removeFromList(s)}>
+              <MenuItem icon={<ListX size={14} />} hint={s.chatId && 'keeps the chat'} onClick={() => removeLines([s])}>
                 Remove from list
               </MenuItem>
             )}
@@ -570,7 +570,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
         {/* The hub takes Enter typed into an ended line as this bar's main button. */}
         <span className="block text-[12px] text-fog">Press Enter in the line to {s.ssh ? 'connect again' : s.resumable ? 'resume' : 'restart'}</span>
       </span>
-      <button className="btn btn-ghost !h-8" title={s.chatId && 'Its chat is kept in past chats'} onClick={() => removeFromList(s)}>
+      <button className="btn btn-ghost !h-8" title={s.chatId && 'Its chat is kept in past chats'} onClick={() => removeLines([s])}>
         Remove from list
       </button>
       {s.resumable ? (

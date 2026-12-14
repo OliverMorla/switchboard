@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowRightLeft, AtSign, Camera, CopyPlus, GitBranch, GitFork, ListX, MonitorCog, Paperclip, Pause, Pencil, Play, Power, RotateCcw, SquareTerminal, MessageSquareText } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { isShell, removeFromList, targetLabel, targets } from '@/lib/lines'
+import { isShell, removeLines, targetLabel, targets } from '@/lib/lines'
 import { useCanPause } from '@/lib/resources'
 import { showSession, toast, useStore } from '@/lib/store'
 import { ChildList } from '../Children'
@@ -136,7 +136,7 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
           </SheetRow>
         </>
       )}
-      <SheetRow icon={<ListX size={20} />} hint={s.chatId && 'Keeps the chat'} onClick={run(() => removeFromList(s))}>
+      <SheetRow icon={<ListX size={20} />} hint={s.chatId && 'Keeps the chat'} onClick={run(() => removeLines([s]))}>
         {ended ? 'Remove from list' : 'End and remove'}
       </SheetRow>
     </>

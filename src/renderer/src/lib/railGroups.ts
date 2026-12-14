@@ -242,3 +242,17 @@ export function railOrder(sections: RailSection[], collapsed: string[], visibleO
     return g.items.filter((s) => !off.has(s.id))
   })
 }
+
+/** What's picked after clicking `id`. `order` is the rows you can see, top to bottom; `open` the line in front. */
+export function pickNext(st: { picked: string[]; from: string | null; open: string | null }, id: string, how: 'one' | 'range', order: string[]): { picked: string[]; pickFrom: string | null } {
+  // The line in front counts as the first one, the way a file you clicked before does.
+  const start = st.picked.length ? st.picked : st.open && order.includes(st.open) ? [st.open] : []
+  if (how === 'range') {
+    const anchor = st.picked.length && st.from && order.includes(st.from) ? st.from : (start[0] ?? id)
+    const [a, b] = [order.indexOf(anchor), order.indexOf(id)]
+    return { picked: a < 0 || b < 0 ? [id] : order.slice(Math.min(a, b), Math.max(a, b) + 1), pickFrom: anchor }
+  }
+  // Ctrl + click on the open line, with nothing else picked, picks just that one.
+  const was = st.picked.length || id !== st.open ? start : []
+  return { picked: was.includes(id) ? was.filter((x) => x !== id) : [...was, id], pickFrom: id }
+}

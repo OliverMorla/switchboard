@@ -3,16 +3,17 @@ import { createPortal } from 'react-dom'
 import { ListX, MoreHorizontal, Pause, Play, Power } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
+import { endLines, removeLines } from '@/lib/lines'
 import { groupUse, memText, type GroupUse } from '@/lib/groupMemory'
 import { useCanPause, useResources } from '@/lib/resources'
 import { toast, useStore } from '@/lib/store'
 import { Menu, MenuDivider, MenuHeading, MenuItem } from './Menu'
 
 const WIDTH = 264
-const count = (n: number, what = 'line'): string => `${n} ${what}${n === 1 ? '' : 's'}`
+export const count = (n: number, what = 'line'): string => `${n} ${what}${n === 1 ? '' : 's'}`
 
 /** Pause these lines, with a way back in the toast. */
-function pauseAll(list: SessionInfo[], freed?: number): void {
+export function pauseAll(list: SessionInfo[], freed?: number): void {
   for (const s of list) hub.pause(s.id)
   toast(`Paused ${list.length === 1 ? `@${list[0]!.name}` : count(list.length)}${freed ? `, freeing ${memText(freed)}` : ''}`, 'info', {
     label: 'Resume',
@@ -36,13 +37,13 @@ function Reading(p: { label: string; items: SessionInfo[] }) {
 
 function Control({ label, items, mem }: { label: string; items: SessionInfo[]; mem?: Record<string, number> }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const [ask, setAsk] = useState<'end' | 'clear' | null>(null)
+  const [ask, setAsk] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   // The menu closes on pointer-down anywhere outside it, this button included: don't open it again on the click.
   const wasOpen = useRef(false)
   const close = useCallback(() => {
     setAt(null)
-    setAsk(null)
+    setAsk(false)
   }, [])
   const u = groupUse(items, mem)
   const text = u.mb === undefined ? null : memText(u.mb)
@@ -74,7 +75,7 @@ function Control({ label, items, mem }: { label: string; items: SessionInfo[]; m
       {createPortal(
         <div className="fixed z-50 h-0" style={{ left: at?.x ?? 0, top: at?.y ?? 0, width: WIDTH }} onContextMenu={(e) => e.preventDefault()}>
           <Menu open={!!at} onClose={close} align="left" className="w-[264px]">
-            {ask ? <Confirm what={ask} u={u} back={() => setAsk(null)} close={close} /> : <Items u={u} ask={setAsk} text={text} />}
+            {ask ? <ConfirmEnd u={u} back={() => setAsk(false)} close={close} /> : <Items u={u} ask={() => setAsk(true)} text={text} />}
           </Menu>
         </div>,
         document.body
@@ -83,10 +84,8 @@ function Control({ label, items, mem }: { label: string; items: SessionInfo[]; m
   )
 }
 
-function Items({ u, ask, text }: { u: GroupUse; ask: (what: 'end' | 'clear') => void; text: string | null }) {
+function Items({ u, ask, text }: { u: GroupUse; ask: () => void; text: string | null }) {
   const can = useCanPause()
-  // These two ask first, in the same menu: keep it open.
-  const stay = (what: 'end' | 'clear') => (): void => ask(what)
   return (
     <>
       <MenuHeading>{u.live.length ? `${count(u.live.length)} running${text ? `, ${text}` : ''}` : 'Nothing running'}</MenuHeading>
@@ -106,8 +105,9 @@ function Items({ u, ask, text }: { u: GroupUse; ask: (what: 'end' | 'clear') => 
         </MenuItem>
       )}
       {u.live.length > 0 && (
+        // It asks first, in the same menu: keep it open.
         <span className="contents" onClick={(e) => e.stopPropagation()}>
-          <MenuItem icon={<Power size={14} />} onClick={stay('end')}>
+          <MenuItem icon={<Power size={14} />} onClick={ask}>
             End {u.live.length === 1 ? 'line' : `all ${u.live.length} lines`}…
           </MenuItem>
         </span>
@@ -115,38 +115,34 @@ function Items({ u, ask, text }: { u: GroupUse; ask: (what: 'end' | 'clear') => 
       {u.ended.length > 0 && (
         <>
           {(u.live.length > 0 || u.paused.length > 0) && <MenuDivider />}
-          <span className="contents" onClick={(e) => e.stopPropagation()}>
-            <MenuItem icon={<ListX size={14} />} onClick={stay('clear')}>
-              Remove {count(u.ended.length, 'ended line')}…
-            </MenuItem>
-          </span>
+          <MenuItem icon={<ListX size={14} />} onClick={() => removeLines(u.ended)}>
+            Remove {count(u.ended.length, 'ended line')}
+          </MenuItem>
         </>
       )}
     </>
   )
 }
 
-function Confirm({ what, u, back, close }: { what: 'end' | 'clear'; u: GroupUse; back: () => void; close: () => void }) {
-  const list = what === 'end' ? u.live : u.ended
-  const notes =
-    what === 'end'
-      ? [u.busy && `${u.busy === 1 ? 'One is' : `${u.busy} are`} working now.`, u.pausable.length && 'Agents can resume their conversation later.', u.terminals && 'What runs in a terminal stops for good.']
-      : ['Their chats are kept, under Search history.']
+/** Asks before lines end, in the same menu: what they're doing, and what can be picked up later. */
+export function ConfirmEnd({ u, remove = false, back, close }: { u: GroupUse; remove?: boolean; back: () => void; close: () => void }) {
+  const list = u.live
+  const notes = [u.busy && `${u.busy === 1 ? 'One is' : `${u.busy} are`} working now.`, u.pausable.length && 'Agents can resume their conversation later.', u.terminals && 'What runs in a terminal stops for good.']
   const run = (): void => {
-    for (const s of list) what === 'end' ? hub.kill(s.id) : hub.remove(s.id)
-    toast(what === 'end' ? `Ended ${count(list.length)}` : `Removed ${count(list.length, 'ended line')}. Their chats are kept.`)
+    if (remove) removeLines([...u.live, ...u.paused, ...u.ended])
+    else endLines(list)
     close()
   }
   return (
     <div className="p-2" onClick={(e) => e.stopPropagation()}>
-      <p className="text-[13px] font-medium text-chalk">{what === 'end' ? `End ${count(list.length)}?` : `Remove ${count(list.length, 'ended line')} from the list?`}</p>
+      <p className="text-[13px] font-medium text-chalk">End {count(list.length)}{remove && ' and remove from the list'}?</p>
       <p className="mt-1 text-[12px] leading-relaxed text-fog">{notes.filter(Boolean).join(' ')}</p>
       <div className="mt-3 flex justify-end gap-1.5">
         <button role="menuitem" className="btn btn-ghost !h-8" onClick={back}>
           Cancel
         </button>
-        <button role="menuitem" autoFocus className={`btn !h-8 ${what === 'end' ? 'btn-danger' : 'btn-primary'}`} onClick={run}>
-          {what === 'end' ? 'End' : 'Remove'}
+        <button role="menuitem" autoFocus className="btn btn-danger !h-8" onClick={run}>
+          {remove ? 'End and remove' : 'End'}
         </button>
       </div>
     </div>

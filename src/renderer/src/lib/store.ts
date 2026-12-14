@@ -55,6 +55,8 @@ interface State {
   /** null = automatic (smaller on phones). */
   fontSize: number | null
   windowFocused: boolean
+  /** Nobody can see the window: it's minimised, or wholly behind another one. */
+  windowHidden: boolean
   toasts: Toast[]
   /** History search: open with this query. */
   history: string | null
@@ -64,6 +66,11 @@ interface State {
   branchPicker: string | null
   /** The line whose opened lines are listed. */
   childrenOf: string | null
+  /** The window with lines that left the list. */
+  removedOpen: boolean
+  /** Lines picked in the sidebar to act on together, and the one a range starts from. */
+  picked: string[]
+  pickFrom: string | null
   /** Activity timeline: null while closed. */
   activity: ActivityEntry[] | null
   /** Screenshot viewer: a line's gallery, opened on one shot. */
@@ -243,11 +250,15 @@ export const useStore = create<State>(() => ({
   startIn: loadStart(),
   fontSize: Number(localStorage.getItem(FONT)) || null,
   windowFocused: document.hasFocus(),
+  windowHidden: document.hidden,
   toasts: [],
   history: null,
   historyTab: (typeof localStorage !== 'undefined' && localStorage.getItem('sb.historyTab') === 'output' ? 'output' : 'chats') as 'chats' | 'output',
   branchPicker: null,
   childrenOf: null,
+  removedOpen: false,
+  picked: [],
+  pickFrom: null,
   activity: null,
   shots: null,
   preview: null,
@@ -370,7 +381,8 @@ export function dropSession(id: string): void {
   const l = { ...levels }
   delete s[id]
   delete l[id]
-  set({ sessions: s, levels: l, panes: panes.map((p) => (p === id ? null : p)) })
+  const picked = get().picked
+  set({ sessions: s, levels: l, panes: panes.map((p) => (p === id ? null : p)), ...(picked.includes(id) && { picked: picked.filter((p) => p !== id) }) })
   persistPanes()
 }
 

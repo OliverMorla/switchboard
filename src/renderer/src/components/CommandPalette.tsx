@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Command } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
+import { Command, defaultFilter } from 'cmdk'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -18,9 +18,12 @@ import { useSshHosts } from '@/lib/ssh'
 import { toggleLines, toggleRail } from './PanelControls'
 import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
+import { openRemoved } from './Removed'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
+
+const HISTORY = 'this text in the history: '
 
 export function CommandPalette() {
   const mode = useStore((s) => s.palette)
@@ -100,6 +103,8 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   return (
     <Command
       label={onlyProjects ? 'Open a project' : 'Command palette'}
+      // Searching the history is there for any text, but after what the text names: Enter runs that.
+      filter={(v, q, words) => (v.startsWith(HISTORY) ? 1e-6 : defaultFilter(v, q, words))}
       loop
       value={value}
       onValueChange={setValue}
@@ -148,7 +153,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                       {s.title}
                       {s.project && s.project.name !== s.title && <span className="text-smoke"> · {s.project.name}</span>}
                     </span>
-                    <span className={`text-[11.5px] ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{STATE_TEXT[s.state]}</span>
+                    <span className={`text-[11.5px] ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{s.paused ? 'Paused' : STATE_TEXT[s.state]}</span>
                     {i < 9 && <Kbd s={{ a: 'goto', n: i + 1 }} />}
                   </Command.Item>
                 ))}
@@ -318,18 +323,6 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
               </Command.Group>
             )}
 
-            {search.trim().length > 1 && (
-              <Command.Group heading="History">
-                <Command.Item forceMount value={`history search ${search}`} onSelect={run(() => useStore.setState({ history: search.trim() }))}>
-                  <HistoryIcon size={15} />
-                  <span className="min-w-0 flex-1 truncate">
-                    Search history for <span className="text-chalk">“{search.trim()}”</span>
-                  </span>
-                  <Kbd s={{ a: 'history' }} />
-                </Command.Item>
-              </Command.Group>
-            )}
-
             <Command.Group heading="Switchboard">
               {host && !host.local && host.desktop && me?.admin && (
                 <Command.Item value="screen remote view control computer desktop" onSelect={run(() => hub.screenStart(deviceInfo()))}>
@@ -352,6 +345,12 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                     </span>
                   </Command.Item>
                 ))}
+              {(host?.api ?? 1) >= 7 && (
+                <Command.Item value="pause idle lines now free memory ram optimize" onSelect={run(() => void hub.pauseIdle().then((r) => r?.message && toast(r.message)))}>
+                  <Pause size={15} />
+                  <span className="flex-1">Pause idle lines</span>
+                </Command.Item>
+              )}
               {(host?.api ?? 1) >= 5 && (
                 <Command.Item value="system specs computer hardware performance" onSelect={run(() => useStore.setState({ settings: 'performance' }))}>
                   <Gauge size={15} />
@@ -362,6 +361,12 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <MessagesSquare size={15} className="text-smoke" />
                 <span className="flex-1">Open a past chat</span>
               </Command.Item>
+              {(host?.api ?? 1) >= 7 && (
+                <Command.Item value="put back removed lines bring back reopen restore last worked undo" onSelect={run(openRemoved)}>
+                  <Undo2 size={15} />
+                  <span className="flex-1">Put back removed lines</span>
+                </Command.Item>
+              )}
               <Command.Item value="history search past output" onSelect={run(() => useStore.setState({ history: '', historyTab: 'output' }))}>
                 <HistoryIcon size={15} />
                 <span className="flex-1">Search history</span>
@@ -425,6 +430,18 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <Kbd s={{ a: 'settings' }} />
               </Command.Item>
             </Command.Group>
+
+            {search.trim().length > 1 && (
+              <Command.Group heading="History">
+                <Command.Item value={`${HISTORY}${search}`} onSelect={run(() => useStore.setState({ history: search.trim() }))}>
+                  <HistoryIcon size={15} />
+                  <span className="min-w-0 flex-1 truncate">
+                    Search history for <span className="text-chalk">“{search.trim()}”</span>
+                  </span>
+                  <Kbd s={{ a: 'history' }} />
+                </Command.Item>
+              </Command.Group>
+            )}
           </>
         )}
       </Command.List>
@@ -612,7 +629,7 @@ function Mention({ search, setSearch, close }: { search: string; setSearch: (v: 
                   </span>
                 )}
                 <span className="flex-1">{l.name}</span>
-                <span className="text-[11.5px] text-smoke">{t.session ? STATE_TEXT[t.session.state] : l.hint}</span>
+                <span className="text-[11.5px] text-smoke">{t.session ? (t.session.paused ? 'Paused' : STATE_TEXT[t.session.state]) : l.hint}</span>
               </Command.Item>
             )
           })}

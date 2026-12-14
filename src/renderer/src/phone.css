@@ -217,7 +217,8 @@ html[data-kb] {
   inset: 4px;
   border-radius: inherit;
   box-shadow: 0 0 0 1.5px currentColor;
-  animation: mark-ring 2.2s var(--ease-out-quint) infinite;
+  opacity: 0;
+  animation: mark-ring 2.2s var(--ease-out-quint) 3;
 }
 @keyframes mark-ring {
   from {

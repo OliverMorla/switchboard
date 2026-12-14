@@ -5,7 +5,8 @@ import { hub } from '@/lib/client'
 import { memText } from '@/lib/groupMemory'
 import { changeMode, loadModes, MODE_NAME, pickMode, useHasModes, useModes } from '@/lib/modes'
 import { toast, useStore } from '@/lib/store'
-import { Section, Switch } from './ui'
+import { PauseIdleRow } from './SettingsMore'
+import { Row, Section, Switch } from './ui'
 
 const ICON = { normal: Gauge, work: Hammer, game: Gamepad2 }
 const ALL: PerfMode[] = ['normal', 'work', 'game']
@@ -229,14 +230,48 @@ function Specs() {
   )
 }
 
+/** Memory that lines hold, and the two things that give some back. */
+function Room() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Section title="Memory and disk" hint="An agent keeps its memory while it waits for you, often half a gigabyte or more. Pausing gives it back and keeps the conversation.">
+      <div className="space-y-5">
+        <PauseIdleRow />
+        <Row label="Pause idle lines now" hint="Every line with nothing running, except the one you’re looking at.">
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              void hub.pauseIdle().then((r) => {
+                setBusy(false)
+                if (r?.message) toast(r.message)
+              })
+            }}
+          >
+            {busy ? 'Pausing…' : 'Pause now'}
+          </button>
+        </Row>
+        <Row label="Clear caches" hint="Frees disk space, not memory. See what agents keep here, and what’s safe to delete.">
+          <button className="btn" onClick={() => useStore.setState({ settings: 'privacy' })}>
+            Open Privacy
+          </button>
+        </Row>
+      </div>
+    </Section>
+  )
+}
+
 /** Settings → Performance. */
 export function PerformanceTab() {
   const modes = useHasModes()
   const can = useStore((s) => (s.hub?.api ?? 1) >= 5)
+  const room = useStore((s) => (s.hub?.api ?? 1) >= 7)
   if (!can) return <Section title="Performance" hint="Update Switchboard on that computer to see its specs and use modes."><span /></Section>
   return (
     <>
       {modes && <Modes />}
+      {room && <Room />}
       <Specs />
     </>
   )

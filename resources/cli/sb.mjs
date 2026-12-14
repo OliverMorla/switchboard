@@ -1956,7 +1956,7 @@ TOOLS.push(
   {
     name: 'switchboard_children',
     description:
-      'The lines a line opened (its helper lines, sub-lines or Switchboard subagents), including ones that were closed and left the sidebar: call sign, agent, title, state, when it was opened and closed, and its chat id for switchboard_read_chat. Use it when asked which sub-agents or lines you (or another line) started, or which were closed. With no line: yours. It works for a closed parent too.',
+      'The lines a line opened (its helper lines, sub-lines or Switchboard subagents), including ones that were closed and left the sidebar: call sign, agent, title, state, when it was opened and closed, and its chat id for switchboard_read_chat. Use it when asked which sub-agents or lines you (or another line) started, or which were closed. With no line: yours. It works for a closed parent too. Look here before starting a helper on something an earlier one worked on: reading its chat, or reopening it with switchboard_open_chat, costs far less than starting over.',
     inputSchema: { type: 'object', properties: { line: { type: 'string', description: 'Call sign or id of the parent line (default: your own line).' }, project: inProject, all: { type: 'boolean', description: 'Every line’s, grouped by the line that opened them.' } } },
     run: (a) => ops.children({ line: a.all ? undefined : a.line ? String(a.line) : inLine ? session : undefined, in: a.project ? String(a.project) : undefined })
   },

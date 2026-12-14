@@ -6,7 +6,7 @@ import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
 import { hostInstall, hostState, hostUninstall } from './host'
-import { toggleDictation, stopInput } from './input'
+import { dictateAnywhere, toggleDictation, stopInput } from './input'
 import { setHelperDir } from './winhelper'
 import { setSystemMic } from './mic'
 import { DesktopLink } from './link'
@@ -46,11 +46,16 @@ interface Prefs {
   theme?: 'system' | 'light' | 'dark'
   /** The system-wide key that brings Switchboard forward, or 'off'. */
   summonKey?: string
+  /** The system-wide key that starts and stops voice typing (Windows), or 'off'. */
+  dictateKey?: string
 }
 
 /** The keys you can pick for bringing Switchboard forward from any app (Electron accelerators). */
 const SUMMON_KEYS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+`']
 const DEFAULT_SUMMON = 'Control+Alt+Space'
+/** Keys for voice typing in any app: ones that other programs leave alone. */
+const DICTATE_KEYS = ['Control+Alt+Shift+Space', 'Scrolllock', 'F9']
+const DEFAULT_DICTATE = 'Control+Alt+Shift+Space'
 const prefs = (): Prefs => {
   try {
     return JSON.parse(fs.readFileSync(prefsFile, 'utf8'))
@@ -205,19 +210,25 @@ function summon(): void {
   w.focus()
 }
 
-/** Registers the summon key; says why not when another app already holds it. */
-function applySummonKey(key = prefs().summonKey ?? DEFAULT_SUMMON): { key: string; error?: string } {
-  globalShortcut.unregisterAll()
+interface KeyState {
+  key: string
+  error?: string
+}
+
+/** Registers a system-wide key in place of the one before; says why not when another app already holds it. */
+function applyKey(was: KeyState | undefined, key: string, run: () => void): KeyState {
+  if (was && was.key !== 'off' && !was.error) globalShortcut.unregister(was.key)
   if (key === 'off') return { key }
   let ok = false
   try {
-    ok = globalShortcut.register(key, summon)
+    ok = globalShortcut.register(key, run)
   } catch {
     ok = false
   }
   return ok ? { key } : { key, error: 'Another app already uses this key. Pick a different one.' }
 }
-let summonState: { key: string; error?: string } = { key: DEFAULT_SUMMON }
+let summonState: KeyState | undefined
+let dictateState: KeyState | undefined
 
 function refreshTray(): void {
   if (!tray) return
@@ -386,9 +397,16 @@ function registerIpc(): void {
   ipcMain.handle('sb:summon-key', (_e, key?: unknown) => {
     if (typeof key === 'string' && (key === 'off' || SUMMON_KEYS.includes(key))) {
       savePrefs({ summonKey: key })
-      summonState = applySummonKey(key)
+      summonState = applyKey(summonState, key, summon)
     }
     return summonState
+  })
+  ipcMain.handle('sb:dictate-key', (_e, key?: unknown) => {
+    if (isWin && typeof key === 'string' && (key === 'off' || DICTATE_KEYS.includes(key))) {
+      savePrefs({ dictateKey: key })
+      dictateState = applyKey(dictateState, key, dictateAnywhere)
+    }
+    return dictateState ?? null
   })
   ipcMain.handle('sb:screen-devices', (_e, forget?: unknown) => {
     if (typeof forget === 'string') share.forget(forget)
@@ -432,7 +450,8 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()
-  summonState = applySummonKey()
+  summonState = applyKey(undefined, prefs().summonKey ?? DEFAULT_SUMMON, summon)
+  if (isWin) dictateState = applyKey(undefined, prefs().dictateKey ?? DEFAULT_DICTATE, dictateAnywhere)
 
   // A hub left over from an older version restarts when nothing is running on it.
   const old = await health(userData)

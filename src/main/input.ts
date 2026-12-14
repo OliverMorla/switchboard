@@ -27,6 +27,15 @@ public static class SbInput {
   public static void Key(ushort vk, bool up, bool ext) {
     var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { wVk = vk, dwFlags = (up ? 2u : 0u) | (ext ? 1u : 0u) }; Send(i);
   }
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  static bool Held() { foreach (int vk in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }) if ((GetAsyncKeyState(vk) & 0x8000) != 0) return true; return false; }
+  // Win+H, once the keys that asked for it are let go: with Ctrl or Alt still down it would be another
+  // shortcut. 0xE8 is a key that does nothing; with it, letting go of Alt doesn't open a menu.
+  public static void Voice() {
+    if (Held()) { Key(0xE8, false, false); Key(0xE8, true, false); }
+    for (int i = 0; i < 100 && Held(); i++) System.Threading.Thread.Sleep(15);
+    Key(0x5B, false, true); Key(0x48, false, false); Key(0x48, true, false); Key(0x5B, true, true);
+  }
   public static void Text(string s) {
     foreach (char c in s) {
       if (c == '\n') { Key(13, false, false); Key(13, true, false); continue; }
@@ -50,6 +59,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mouse' { [SbInput]::Mouse([int]$p[1], [int]$p[2], [uint32]$p[3], [int]$p[4]) }
       'pos' { [void][SbInput]::SetCursorPos([int]$p[1], [int]$p[2]) }
       'key' { [SbInput]::Key([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
+      'voice' { [SbInput]::Voice() }
       'sc' { [SbInput]::Scan([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
       'text' { [SbInput]::Text([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1]))) }
     }
@@ -138,6 +148,7 @@ public static class Program {
           case "mouse": SbInput.Mouse(int.Parse(p[1], inv), int.Parse(p[2], inv), uint.Parse(p[3], inv), int.Parse(p[4], inv)); break;
           case "pos": SbInput.SetCursorPos(int.Parse(p[1], inv), int.Parse(p[2], inv)); break;
           case "key": SbInput.Key(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
+          case "voice": SbInput.Voice(); break;
           case "sc": SbInput.Scan(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
           case "text": SbInput.Text(System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String(p[1]))); break;
         }
@@ -182,6 +193,11 @@ export function toggleDictation(): boolean {
   if (!inputSupported) return false
   sendInput({ k: 'key', key: 'h', mods: ['win'] })
   return true
+}
+
+/** The same from a key pressed in any app: Windows types what you say wherever you are. */
+export function dictateAnywhere(): void {
+  helper()?.stdin.write('voice\n')
 }
 
 export function stopInput(): void {

@@ -38,6 +38,8 @@ export class Inbox {
   private timer?: NodeJS.Timeout
   private watcher?: fs.FSWatcher
   private busy = new Set<string>()
+  /** Handled but still on disk: something (antivirus, a backup) held the file when it was to go. */
+  private stuck = new Set<string>()
 
   constructor(
     readonly dir: string,
@@ -71,10 +73,26 @@ export class Inbox {
   }
 
   private sweep(): void {
-    for (const n of this.names()) {
-      if (this.busy.has(n)) continue
+    const names = this.names()
+    for (const n of this.stuck) if (!names.includes(n) || this.drop(path.join(this.dir, n))) this.stuck.delete(n)
+    for (const n of names) {
+      if (this.busy.has(n) || this.stuck.has(n)) continue
       this.busy.add(n)
-      void this.take(n).finally(() => this.busy.delete(n))
+      void this.take(n)
+        .catch(() => {
+          /* the reply couldn't be written: `sb` says nobody answered */
+        })
+        .finally(() => this.busy.delete(n))
+    }
+  }
+
+  /** Remove a request. False when the file is held; it must never be run twice for that. */
+  private drop(file: string): boolean {
+    try {
+      fs.rmSync(file, { force: true })
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -88,17 +106,17 @@ export class Inbox {
       const req = parseRequest(fs.readFileSync(file, 'utf8'))
       // Reports nobody waits for (the status line's usage): handled, never answered.
       quiet = !!req && NO_REPLY.has(req.cmd)
-      if (quiet) fs.rmSync(file, { force: true })
+      if (!this.drop(file)) this.stuck.add(name)
       reply = req ? await this.handle(req) : { ok: false, message: "Switchboard couldn't read that request." }
     } catch (err) {
+      if (!this.drop(file)) this.stuck.add(name)
       reply = { ok: false, message: (err as Error).message }
     }
     if (quiet) return
-    fs.rmSync(file, { force: true })
     const out = file.replace(/\.json$/, '.reply.json')
     fs.writeFileSync(`${out}.tmp`, JSON.stringify(reply))
     fs.renameSync(`${out}.tmp`, out)
     // Nobody picked it up within a minute: clean up.
-    setTimeout(() => fs.rmSync(out, { force: true }), 60_000).unref()
+    setTimeout(() => this.drop(out), 60_000).unref()
   }
 }

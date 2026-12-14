@@ -766,13 +766,14 @@ export class ResourceMonitor<W extends object = object> {
 
   constructor(
     private around: () => Promise<Around> | Around,
-    private o: { every?: number; linger?: number; source?: Source } = {}
+    private o: { every?: number | (() => number); linger?: number; source?: Source } = {}
   ) {
     this.source = o.source ?? sourceFor(process.platform)
   }
 
   private get every(): number {
-    return this.o.every ?? 3000
+    const e = this.o.every ?? 3000
+    return typeof e === 'function' ? e() : e
   }
 
   private take(asked: boolean): Promise<ResourceInfo> {

@@ -4,6 +4,7 @@ import type { SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
+import { PauseIdleRow } from './SettingsMore'
 import { Row, Section, Switch } from './ui'
 import { FindProjects } from './FindProjects'
 import { openGuide } from './SetupGuide'
@@ -135,6 +136,7 @@ export function SetupTab() {
               <Row label="Pick lines up after a crash or reboot" hint="Lines that were running when this computer restarted or Switchboard stopped unexpectedly start again, with their conversation. Lines you ended stay ended.">
                 <Switch on={o?.autoResume ?? true} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
               </Row>
+              <PauseIdleRow />
               <Row label="Most lines running at once" hint={o?.maxLive ? `${o.maxLive} lines; new ones wait until you end one.` : 'No limit.'}>
                 <select
                   className="field !h-8 !w-32"

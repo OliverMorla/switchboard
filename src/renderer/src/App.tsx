@@ -26,6 +26,7 @@ import { PeoplePicker } from './components/People'
 import { RemoteScreen } from './components/RemoteScreen'
 import { SigninHint } from './components/ScreenExtras'
 import { ChildrenDialog } from './components/Children'
+import { RemovedDialog } from './components/Removed'
 import { Shots } from './components/Shots'
 import { Preview } from './components/Files'
 import { Listening, usePushToTalk } from './components/Voice'
@@ -55,6 +56,7 @@ export function App() {
           <KeyHelp />
           {isNarrow && <BranchSheet />}
           {!isNarrow && <ChildrenDialog />}
+          <RemovedDialog />
           <Shots />
           <Preview />
           <RemoteScreen />
@@ -245,10 +247,11 @@ function useFocusReporting(): void {
   // With the keyboard in the browser panel's page you're still looking at the lines beside it.
   const inPanel = useBrowser((s) => !!s.page?.focused)
   const windowFocused = useStore((s) => s.windowFocused) || inPanel
+  const hidden = useStore((s) => s.windowHidden)
   const conn = useStore((s) => s.conn)
 
   useEffect(() => {
-    const update = (): void => useStore.setState({ windowFocused: document.hasFocus() && !document.hidden })
+    const update = (): void => useStore.setState({ windowFocused: document.hasFocus() && !document.hidden, windowHidden: document.hidden })
     const wake = (): void => {
       update()
       if (!document.hidden) hub.wake()
@@ -266,8 +269,8 @@ function useFocusReporting(): void {
   }, [])
 
   useEffect(() => {
-    if (conn === 'open') hub.focus(focusedId, windowFocused)
-  }, [focusedId, windowFocused, conn])
+    if (conn === 'open') hub.focus(focusedId, windowFocused, hidden)
+  }, [focusedId, windowFocused, hidden, conn])
 }
 
 function Toasts() {

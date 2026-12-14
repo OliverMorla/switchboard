@@ -2,7 +2,7 @@ import { kindMeta } from '@shared/kinds'
 import type { Profile, Project, SessionInfo } from '@shared/protocol'
 import { hub } from './client'
 import { ago } from './platform'
-import { showSession, toast, useStore } from './store'
+import { setRailView, showSession, toast, useStore } from './store'
 import { STATE_TEXT } from '@/components/Lamp'
 
 const NONE: Project[] = []
@@ -143,23 +143,46 @@ export function lineSubtitle(s: SessionInfo, inGroup = false): string {
 /** A plain terminal (PowerShell, Ubuntu, zsh) rather than an agent. */
 export const isShell = (x: { kind: string }): boolean => x.kind === 'shell' || x.kind === 'wsl'
 
-/** Take a line out of the list. Its chat stays with the agent, so this can be undone. */
-export function removeFromList(s: SessionInfo): void {
-  hub.remove(s.id)
-  const chat = s.chatId
-  if (!chat) return toast(`Removed @${s.name} from your lines`)
-  toast(`Removed @${s.name} from your lines. Its chat is kept.`, 'info', { label: 'Undo', run: () => void reopen(s, chat) })
+/** The hub keeps removed lines, and can put them back. */
+const keepsRemoved = (): boolean => (useStore.getState().hub?.api ?? 1) >= 7
+export const useKeepsRemoved = (): boolean => useStore((s) => (s.hub?.api ?? 1) >= 7)
+
+/** "@codex", or "3 lines". */
+export const linesText = (list: { name: string }[]): string => (list.length === 1 ? `@${list[0]!.name}` : `${list.length} lines`)
+
+/** Take lines off the list, ending the ones that run. Undo puts them back as they were. */
+export function removeLines(list: SessionInfo[]): void {
+  if (!list.length) return
+  const ran = list.filter((s) => s.state !== 'exited' && s.resumable).map((s) => s.id)
+  for (const s of list) hub.remove(s.id)
+  toast(
+    `Removed ${linesText(list)} from the list`,
+    'info',
+    keepsRemoved()
+      ? {
+          label: 'Undo',
+          run: () =>
+            void hub.bringBack(list.map((s) => s.id)).then((r) => {
+              for (const id of r?.ids ?? []) if (ran.includes(id)) hub.resume(id)
+              if (r?.ids.length === 1) showSession(r.ids[0]!)
+            })
+        }
+      : undefined
+  )
 }
 
-async function reopen(s: SessionInfo, chat: string): Promise<void> {
-  // The computer opens chats from the list it last read, so have it read that again.
-  const where = s.side ?? 'local'
-  const found = (await hub.chats())?.chats.find((c) => c.id === chat && c.agent === s.kind)
-  if (!found) return toast('Nothing was said in that chat yet, so there’s nothing to reopen.')
-  const id = await hub.chatResume({ agent: found.agent, where: found.where ?? where, id: chat })
-  if (!id) return
-  // As it was: its call sign, and its name if you gave it one.
-  hub.setName(id, s.name)
-  if (s.titled) hub.rename(id, s.title)
-  showSession(id)
+export function endLines(list: SessionInfo[]): void {
+  for (const s of list) hub.kill(s.id)
+  toast(`Ended ${linesText(list)}`)
+}
+
+/** Put removed lines back in the list, without starting them. Resolves to whether any came back. */
+export async function bringBack(ids: string[]): Promise<boolean> {
+  const r = await hub.bringBack(ids)
+  if (!r) return false
+  // They come back ended, so they have to be visible.
+  if (r.ids.length && !useStore.getState().railView.ended) setRailView({ ended: true })
+  const gone = r.missed ? ` ${r.missed === 1 ? 'One couldn’t come back: its conversation is' : `${r.missed} couldn’t come back: their conversations are`} gone.` : ''
+  toast(r.ids.length ? `${r.ids.length === 1 ? 'One line is' : `${r.ids.length} lines are`} back in the list. Resume the ones you need.${gone}` : gone.trim(), r.ids.length ? 'info' : 'error')
+  return r.ids.length > 0
 }

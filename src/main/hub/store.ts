@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSafe, writeSafe } from './safefile'
 import type { LineRecord } from './session'
 
 const ID_RE = /^[a-z0-9]{4,40}$/i
@@ -15,18 +16,13 @@ export class LineStore {
   }
 
   load(): LineRecord[] {
-    try {
-      const v = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      return Array.isArray(v) ? v.filter((r) => r && typeof r.id === 'string' && ID_RE.test(r.id) && r.base?.command) : []
-    } catch {
-      return []
-    }
+    const v = readSafe<LineRecord[]>(this.file, Array.isArray) ?? []
+    return v.filter((r) => r && typeof r.id === 'string' && ID_RE.test(r.id) && r.base?.command)
   }
 
   save(records: LineRecord[]): void {
-    const tmp = `${this.file}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(records), { mode: 0o600 })
-    fs.renameSync(tmp, this.file)
+    // Saved often while agents work: the copy beside it is renewed every few minutes.
+    writeSafe(this.file, JSON.stringify(records), 5 * 60_000)
   }
 
   saveScreen(id: string, data: string): void {

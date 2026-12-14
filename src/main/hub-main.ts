@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { Hub } from './hub/hub'
+import { AlreadyRunning, Hub } from './hub/hub'
 import { setHelperDir } from './winhelper'
 
 const dataDir = process.env.SB_DATA_DIR
@@ -82,6 +82,8 @@ process.on('uncaughtException', (e) => log('uncaught', e))
 process.on('unhandledRejection', (e) => log('unhandled', e))
 
 main().catch((e) => {
+  // Two were started at the same moment: the first one serves.
+  if (e instanceof AlreadyRunning) process.exit(0)
   log('failed to start', e)
   process.exit(1)
 })

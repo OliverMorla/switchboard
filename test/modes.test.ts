@@ -21,6 +21,7 @@ const SVC = (n: string): string => `HKLM\\SYSTEM\\CurrentControlSet\\Services\\$
 /** A pretend Windows PC: its registry, power plans, services, open programs, and what was run on it. */
 class Pc implements Sys {
   platform: NodeJS.Platform = 'win32'
+  memGb = 32
   reg = new Map<string, number>([[GAMEBAR, 0], [CAPTURE, 1]])
   plan = BAL
   running = new Set(['WSearch', 'SysMain', 'DiagTrack'])
@@ -31,7 +32,7 @@ class Pc implements Sys {
   ran: string[] = []
   launched: string[] = []
   constructor() {
-    for (const [n, start, delayed] of [['WSearch', 2, 1], ['SysMain', 2, 0], ['DiagTrack', 2, 0], ['MapsBroker', 3, 0]] as const) {
+    for (const [n, start, delayed] of [['WSearch', 2, 1], ['SysMain', 2, 0], ['DiagTrack', 2, 0], ['MapsBroker', 3, 0], ['InventorySvc', 2, 0]] as const) {
       this.reg.set(`${SVC(n)}|Start`, start)
       if (delayed) this.reg.set(`${SVC(n)}|DelayedAutostart`, 1)
     }
@@ -122,7 +123,7 @@ describe('gaming mode on Windows', () => {
     expect(lines.paused).toEqual(['a', 'b'])
     const st = await m.state()
     expect(st.game.filter((i) => i.on).every((i) => i.active)).toBe(true)
-    expect(st.game.find((i) => i.id === 'lines')!.note).toBe('Paused 2. 1 still working; it pauses when done.')
+    expect(st.game.find((i) => i.id === 'lines')!.note).toBe('Paused 2. 1 still busy; it pauses when done.')
 
     // The busy one finishes: it's paused then, and comes back with the others.
     lines.busy = []
@@ -183,6 +184,18 @@ describe('gaming mode on Windows', () => {
     await m.set({ mode: 'normal' })
     expect((await m.state()).left).toEqual([])
     expect(pc.reg.get(`${SVC('WSearch')}|Start`)).toBe(2)
+  })
+
+  it('leaves SysMain on when memory is short, and never names a service outside its list', async () => {
+    const small = new Pc()
+    small.memGb = 8
+    const { m } = make(tmp(), small)
+    await m.set({ mode: 'game' })
+    expect(small.prompts[0]).not.toContain('SysMain')
+    expect([...small.prompts[0]!.matchAll(/sc\.exe config (\w+)/g)].map((x) => x[1])).toEqual(['WSearch', 'DiagTrack', 'MapsBroker', 'InventorySvc'])
+    await m.set({ mode: 'normal' })
+    expect(small.reg.get(`${SVC('InventorySvc')}|Start`)).toBe(2)
+    expect(small.running.has('SysMain')).toBe(true)
   })
 
   it('remembers a change whose prompt was answered late', async () => {
@@ -288,5 +301,28 @@ describe('programs to offer', () => {
       '102400 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n 204800 /Applications/Google Chrome.app/Contents/Frameworks/Helper\n 1 /usr/bin/x'
     )
     expect(out).toEqual([{ id: 'com.google.Chrome', name: 'Chrome', path: '/Applications/Google Chrome.app', mb: 300, pids: [9] }])
+  })
+})
+
+describe('lines in gaming mode', () => {
+  it('still pauses busy lines as they finish after the hub restarts, and says what came free', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-later-')), 'modes.json')
+    const pc = new Pc()
+    pc.wait = () => new Promise((r) => setTimeout(r, 50))
+    const lines = Object.assign(new FakeLines(), { weigh: async () => ({ a: 1500, b: 1000, c: 600 }) })
+    const { m } = make(file, pc, lines)
+    await m.set({ mode: 'game' })
+    const note = async (x: Modes): Promise<string | undefined> => (await x.state()).game.find((i) => i.id === 'lines')!.note
+    expect(await note(m)).toBe('Paused 2, about 2.4 GB freed. 1 still busy; it pauses when done.')
+    m.tick()
+    expect(lines.paused).toEqual(['a', 'b'])
+    // The finished one counts too, with what it held.
+    const again = make(file, pc, lines).m
+    lines.idle = lines.busy.splice(0)
+    again.tick()
+    expect(lines.paused).toEqual(['a', 'b', 'c'])
+    expect(await note(again)).toBe('Paused 3, about 2.4 GB freed.')
+    await again.set({ mode: 'normal' })
+    expect(lines.resumed).toEqual(['a', 'b', 'c'])
   })
 })

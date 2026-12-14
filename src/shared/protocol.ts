@@ -96,6 +96,8 @@ export interface HubOptionsInfo {
   maxLive: number
   /** Lines that were running when the hub went down (a crash, a reboot) start again on the next start. */
   autoResume: boolean
+  /** Pause a line nobody has used, with nothing running in it, for this many hours (0 = never). It picks up again on Enter or a message. */
+  pauseIdleHours: number
   /** Agents may take screenshots and use the mouse and keyboard (switchboard_desktop_* tools). */
   desktopControl: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
@@ -780,6 +782,22 @@ export interface LineProof {
   key: string
 }
 
+/** A line that left the list and can be put back there. */
+export interface RemovedLine {
+  id: string
+  name: string
+  kind: AgentKind
+  title: string
+  /** Its project's name, or the folder it ran in. */
+  place: string
+  side?: 'local' | 'wsl'
+  /** When it was last used, and when it was removed. */
+  at: number
+  removedAt: number
+  /** The line that opened it. */
+  parent?: { id: string; name?: string }
+}
+
 export interface SessionInfo {
   id: string
   /** Call sign, unique in its project: `claude`, `codex-2`, `atlas`. */
@@ -883,7 +901,7 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back. */
   api?: number
   /** Work or gaming mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1074,13 +1092,16 @@ export type ClientMsg =
   | { t: 'kill'; id: string }
   /** End it to free its memory, keeping it marked as paused; `resume` brings its conversation back. */
   | { t: 'pause'; id: string }
+  /** Pause every line of yours that has nothing running and no question open. Answered with `done`, saying what it freed. */
+  | { t: 'pauseIdle'; rid: number }
   | { t: 'restart'; id: string }
   /** Start an ended line again, picking its conversation back up. */
   | { t: 'resume'; id: string }
   | { t: 'remove'; id: string }
   | { t: 'rename'; id: string; title: string }
   | { t: 'setName'; id: string; name: string; rid?: number }
-  | { t: 'focus'; id: string | null; visible: boolean }
+  /** What this window has in front: `visible` when it also has the keyboard, `hidden` when nobody can see it (minimised, behind a game). */
+  | { t: 'focus'; id: string | null; visible: boolean; hidden?: boolean }
   /** Hand a line's work to another agent in the same project. */
   | { t: 'continue'; id: string; to: string }
   /** `@name message`: send text to another line in the project, starting it if needed. */
@@ -1125,6 +1146,12 @@ export type ClientMsg =
   | { t: 'switchSide'; rid: number; id: string; fresh?: boolean }
   /** The lines this line opened, also ones no longer in the sidebar. Without an id: every line's. */
   | { t: 'children'; rid: number; id?: string }
+  /** Lines that were taken off the list, newest first. */
+  | { t: 'removed'; rid: number }
+  /** Put these back in the list, ended: nothing starts until you resume one. */
+  | { t: 'bringBack'; rid: number; ids: string[] }
+  /** Forget every removed line. Their conversations stay with the agents. */
+  | { t: 'forgetRemoved'; rid: number }
   /** Open PowerShell as administrator in a window of its own on the computer (Windows asks first). */
   | { t: 'adminShell'; rid: number; id?: string }
   | { t: 'runInChrome'; rid: number; id: string }
@@ -1309,6 +1336,9 @@ export type HubMsg =
    */
   | { t: 'chatFeed'; id: string; status: 'ok' | 'empty' | 'unsupported'; reset: boolean; items: ChatItem[]; more: boolean }
   | { t: 'children'; rid: number; children: ChildLine[] }
+  | { t: 'removed'; rid: number; lines: RemovedLine[] }
+  /** `missed`: how many couldn't come back, because their conversation is gone. */
+  | { t: 'broughtBack'; rid: number; ids: string[]; missed: number }
   | { t: 'folder'; rid: number; path: string }
   | { t: 'specs'; rid: number; specs: SystemSpecs }
   | { t: 'perf'; rid: number; state: PerfState; message?: string }

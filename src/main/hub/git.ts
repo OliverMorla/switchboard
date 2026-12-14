@@ -9,6 +9,12 @@ export interface GitResult {
   err: string
 }
 
+/**
+ * `git status` for looking only. Without the flag it also refreshes the index, taking its lock, and
+ * an agent committing at that moment fails with "index.lock exists".
+ */
+export const STATUS = ['--no-optional-locks', 'status', '--porcelain=v1', '-b']
+
 /** Run git in `dir`, on this machine or inside WSL. Arguments never pass through a shell. */
 export function runGit(where: 'local' | 'wsl', dir: string, args: string[], o: { distro?: string; timeout?: number } = {}): Promise<GitResult> {
   const local = which('git')

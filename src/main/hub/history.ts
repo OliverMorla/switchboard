@@ -53,8 +53,19 @@ export function snippet(text: string, marks: [number, number][], width = 160): {
   }
 }
 
+/** Keep the newest half of a log, from a whole line on: what a line did last is what people look for. */
+function halve(file: string): void {
+  const buf = fs.readFileSync(file)
+  const at = buf.indexOf(10, buf.length >> 1)
+  fs.writeFileSync(`${file}.tmp`, at < 0 ? Buffer.alloc(0) : buf.subarray(at + 1), { mode: 0o600 })
+  fs.renameSync(`${file}.tmp`, file)
+}
+
 export class History {
-  constructor(private root: string) {}
+  constructor(
+    private root: string,
+    private maxFile = MAX_FILE
+  ) {}
 
   private dir(personId: string): string {
     if (!ID_RE.test(personId)) throw new Error('Bad profile id.')
@@ -89,7 +100,8 @@ export class History {
     } catch {
       /* new */
     }
-    if (size < MAX_FILE) fs.appendFileSync(f.log, lines.map((l) => l.replace(/[\r\n]+/g, ' ')).join('\n') + '\n')
+    if (size >= this.maxFile) halve(f.log)
+    fs.appendFileSync(f.log, lines.map((l) => l.replace(/[\r\n]+/g, ' ')).join('\n') + '\n')
     this.writeMeta(meta)
   }
 

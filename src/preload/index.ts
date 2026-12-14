@@ -58,6 +58,8 @@ const api = {
   loginItem: (on?: boolean): Promise<boolean> => ipcRenderer.invoke('sb:login-item', on),
   /** The system-wide key that brings Switchboard forward ('off' for none); `error` when another app holds it. */
   summonKey: (key?: string): Promise<{ key: string; error?: string }> => ipcRenderer.invoke('sb:summon-key', key),
+  /** The system-wide key for voice typing in any app; null where there's none (not Windows). */
+  dictateKey: (key?: string): Promise<{ key: string; error?: string } | null> => ipcRenderer.invoke('sb:dictate-key', key),
   /** Sign-in screen access (Switchboard Host, Windows). Install and uninstall show a UAC prompt. */
   host: {
     state: (): Promise<HostState> => ipcRenderer.invoke('sb:host-state'),

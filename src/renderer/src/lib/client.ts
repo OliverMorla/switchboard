@@ -6,6 +6,7 @@ import {
   type HistoryHit,
   type ChatInfo,
   type ChildLine,
+  type RemovedLine,
   type MemoryInfo,
   type PerfMode,
   type PerfState,
@@ -130,6 +131,7 @@ class HubClient {
         return this.scheduleRetry()
       }
     }
+    this.dropWaiting()
     const ws = new WebSocket(`${t.url}?t=${encodeURIComponent(t.token)}`)
     ws.binaryType = 'blob'
     this.ws = ws
@@ -148,9 +150,19 @@ class HubClient {
     }
     ws.onclose = (e) => {
       if (ws !== this.ws) return
+      this.dropWaiting()
       if (e.code === CLOSE_UNAUTHORIZED) return useStore.setState({ conn: 'unpaired' })
       this.scheduleRetry()
     }
+  }
+
+  /** The connection is gone and its answers with it: whoever waits for one hears so, instead of never. */
+  private dropWaiting(): void {
+    if (!this.waiters.size) return
+    const waiting = [...this.waiters.values()]
+    this.waiters.clear()
+    this.progress.clear()
+    for (const w of waiting) w.resolve(null)
   }
 
   private scheduleRetry(): void {
@@ -295,6 +307,10 @@ class HubClient {
         return this.settle(m.rid, { chats: m.chats, partial: !!m.partial })
       case 'children':
         return this.settle(m.rid, m.children)
+      case 'removed':
+        return this.settle(m.rid, m.lines)
+      case 'broughtBack':
+        return this.settle(m.rid, { ids: m.ids, missed: m.missed })
       case 'sshHosts':
         return this.settle(m.rid, m.hosts)
       case 'storage':
@@ -503,6 +519,18 @@ class HubClient {
     return this.request((rid) => ({ t: 'children', rid, id }))
   }
 
+  /** Lines that were taken off the list, newest first. */
+  removed(): Promise<RemovedLine[] | null> {
+    return this.request((rid) => ({ t: 'removed', rid }))
+  }
+  /** Put removed lines back in the list, ended. */
+  bringBack(ids: string[]): Promise<{ ids: string[]; missed: number } | null> {
+    return this.request((rid) => ({ t: 'bringBack', rid, ids }))
+  }
+  forgetRemoved(): Promise<RemovedLine[] | null> {
+    return this.request((rid) => ({ t: 'forgetRemoved', rid }))
+  }
+
   /** PowerShell as administrator, in its own window on the computer. Windows asks there first. */
   async adminShell(id?: string): Promise<void> {
     toast(this.isLocal ? 'Windows will ask for permission.' : 'Windows asks on the computer’s screen. To approve it from here, open that screen with Sign-in screen access on.')
@@ -512,6 +540,9 @@ class HubClient {
   kill = (id: string): void => this.send({ t: 'kill', id })
   /** End a line to free its memory, keeping it to resume later. */
   pause = (id: string): void => this.send({ t: 'pause', id })
+  pauseIdle(): Promise<Done | null> {
+    return this.request((rid) => ({ t: 'pauseIdle', rid }))
+  }
   restart = (id: string): void => this.send({ t: 'restart', id })
   resume = (id: string): void => this.send({ t: 'resume', id })
   remove = (id: string): void => this.send({ t: 'remove', id })
@@ -688,11 +719,12 @@ class HubClient {
     return this.request((rid) => ({ t: 'historyRead', rid, sessionId, line }))
   }
 
-  focus(id: string | null, visible: boolean): void {
-    const key = `${id}|${visible}`
+  /** `visible`: this window has the keyboard. `hidden`: nobody can see it (minimised, behind a game). */
+  focus(id: string | null, visible: boolean, hidden = false): void {
+    const key = `${id}|${visible}|${hidden}`
     if (key === this.lastFocus) return
     this.lastFocus = key
-    this.send({ t: 'focus', id, visible })
+    this.send({ t: 'focus', id, visible, ...(hidden && { hidden }) })
   }
 
   // ── Remote screen ──────────────────────────────────────────────────────────

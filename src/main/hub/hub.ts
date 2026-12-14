@@ -3,6 +3,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -20,6 +21,7 @@ import {
   type ApprovalRule,
   type ChatInfo,
   type ChildLine,
+  type RemovedLine,
   type DiscoveryState,
   type FoundProject,
   type GitRefs,
@@ -47,7 +49,7 @@ import {
 } from '../../shared/protocol'
 import { parseGitStatus, tailText, typedByPerson } from './activity'
 import { AuditLog } from './audit'
-import { gitError, normPath, parseBranches, parseWorktrees, runGit, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
+import { gitError, normPath, parseBranches, parseWorktrees, runGit, STATUS, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
 import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
 import { Chats } from './chats'
 import { pickTurns } from './transcript'
@@ -58,7 +60,8 @@ import { detectProfiles, mergeDetected, withCommandPrompt } from './detect'
 import { childEnv, expandHome, loadShellEnv, resolveSpawn, which, WINDOWS_PTY, wslHomeDir } from './env'
 import { applySetup, collectSetup, MAX_BUNDLE_BYTES, summarize, validBundle } from './setupsync'
 import { detectEditors, openAdminShell, openInEditor } from './editors'
-import { Family } from './family'
+import { Family, type ChildRecord } from './family'
+import { MAX_REMOVED, Removed } from './removed'
 import { titleFile, writeTitle, type LineTitle } from './linetitle'
 import { briefName, buildBrief, handoffDir, pickupMessage, toWslPath, writeBrief } from './handoff'
 import { History } from './history'
@@ -69,13 +72,14 @@ import { defaultRoots, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAv
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
 import { Session, type Launch, type LineRecord } from './session'
+import { recovered } from './safefile'
 import { imageType, LineStore } from './store'
 import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
 import { AgentMemoryCap, applyWslDefault, CAP_STEPS, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, windowsDefaultFor, wslCapGb } from './memory'
 import { placeName, ResourceMonitor } from './resources'
-import { Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
+import { gained, Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
 import { systemSpecs } from './specs'
 import { cleanNics, realPower, restartCommand, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
 import { cleanSchedule, clock, describeSchedule, dueAt, LATE_MS, MAX_SCHEDULES, scheduleInfo, type StoredSchedule } from './schedule'
@@ -133,6 +137,12 @@ interface Client {
   pending: Map<string, string[]>
   focusedId: string | null
   visible: boolean
+  /** Its window can't be seen at all (minimised, or behind a game). */
+  hidden: boolean
+  /** Lines it's attached to that it stopped getting output of, because it can't keep up. */
+  behind: Set<string>
+  /** Answered the last check that it's still there. */
+  answered: boolean
   /** Device name from its browser, and the Tailscale user behind it (from `tailscale serve`). */
   device: string
   who?: string
@@ -224,6 +234,8 @@ export class Hub extends EventEmitter<HubEvents> {
   /** The search for projects on this computer, while it runs and after (its results). */
   private discovery?: { personId: string; state: DiscoveryState; abort: AbortController; sentAt: number }
   private wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024 })
+  /** For other devices: terminal output shrinks to a fraction, which counts on a phone's connection. On this computer it would only cost processor time. */
+  private wssFar = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } } })
   private ticker?: NodeJS.Timeout
   private usageTimer?: NodeJS.Timeout
   /** Usage of each sign-in (person, agent, account, side), as the agents report it. */
@@ -251,7 +263,7 @@ export class Hub extends EventEmitter<HubEvents> {
       wslCapGb: (await hasWsl()) ? wslCapGb() : null,
       owners: { roots: new Map(live.flatMap((x) => (x.pid && !x.inWsl ? [[x.pid, x.id] as const] : []))), ids: new Set(live.map((x) => x.id)) }
     }
-  })
+  }, { every: () => (this.modes.mode === 'game' ? 15_000 : 3000) })
   /** Work and gaming mode (Settings → Performance). */
   private modes: Modes
   /** Which budget notices went out today. */
@@ -264,6 +276,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private chats = new Chats()
   private store: LineStore
   private family: Family
+  private removed: Removed
   private inbox: Inbox
   private attempts = new Attempts()
   /** Wrong pairing PINs, for every device together (so trying from many devices doesn't help). */
@@ -296,6 +309,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private inputAt = new Map<string, number>()
   private shotRid = 0
   private saveTimer?: NodeJS.Timeout
+  private saveBy?: number
   /** Someone asked the hub to shut down: the lines it ends now stay ended on the next start. */
   private endingOnPurpose = false
   private stopped = false
@@ -304,6 +318,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private scheduleTimer?: NodeJS.Timeout
   private hubTimer?: NodeJS.Timeout
   private screensSavedAt = new Map<string, number>()
+  private clientsCheckedAt = Date.now()
+  private staleCheckedAt = Date.now()
   private audit: AuditLog
   private tools: Tools
   private telegram: Telegram
@@ -326,6 +342,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.history = new History(path.join(opts.dataDir, 'history'))
     this.store = new LineStore(opts.dataDir)
     this.family = new Family(path.join(opts.dataDir, 'children.json'))
+    this.removed = new Removed(path.join(opts.dataDir, 'removed.json'), (id) => this.store.drop(id))
     this.modes = new Modes(modesFile(opts.dataDir), this.modeLines(), os.cpus()[0]?.model ?? '', () => this.hubSoon(), opts.modeSys)
     this.inbox = new Inbox(path.join(opts.dataDir, 'inbox'), (r) => this.onInbox(r))
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
@@ -350,6 +367,11 @@ export class Hub extends EventEmitter<HubEvents> {
     this.audit.add(person, e)
     const to = person === 'system' ? this.config.data.people.filter((p) => p.admin).map((p) => p.id) : [person]
     for (const c of this.clients) if (c.personId && to.includes(c.personId)) this.send(c, { t: 'activity', entries: [e] })
+  }
+
+  /** Which data folder this hub keeps, without naming it: a second hub on the same one must not run. */
+  private get home(): string {
+    return crypto.createHash('sha256').update(`${this.token}\0${path.resolve(this.opts.dataDir)}`).digest('hex').slice(0, 24)
   }
 
   get token(): string {
@@ -398,9 +420,10 @@ export class Hub extends EventEmitter<HubEvents> {
 
     this.server = http.createServer((req, res) => this.serveHttp(req, res))
     this.server.on('upgrade', (req, socket, head) => this.upgrade(req, socket, head))
-    this.port = await listen(this.server, '127.0.0.1', this.config.data.port)
+    this.port = await listen(this.server, '127.0.0.1', this.config.data.port, true, this.home)
 
     this.restoreLines()
+    for (const t of recovered.splice(0)) this.log('system', 'storage', t)
     this.inbox.start()
     this.writePolicy()
     this.usageTimer = setInterval(() => void this.pollUsage(), 60_000)
@@ -517,7 +540,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (req.method !== 'GET') return void res.writeHead(405, this.headers).end()
     if (url.pathname === '/health') {
       res.writeHead(200, { ...this.headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      return void res.end(JSON.stringify({ app: 'switchboard', version: this.opts.version, pid: process.pid, live: this.liveCount }))
+      return void res.end(JSON.stringify({ app: 'switchboard', version: this.opts.version, pid: process.pid, live: this.liveCount, home: this.home }))
     }
     const shot = /^\/shot\/([a-f0-9]{10})\/([a-f0-9]{12})$/.exec(url.pathname)
     if (shot) return this.serveShot(shot[1]!, shot[2]!, url.searchParams.get('k') ?? '', res)
@@ -1364,7 +1387,7 @@ export class Hub extends EventEmitter<HubEvents> {
     // The `sb` command from a terminal on this machine (any agent harness) names itself.
     const cli = url.searchParams.get('role') === 'cli'
     const device = !remote && cli ? 'sb command' : uaDeviceName(header('user-agent') ?? '')
-    this.wss.handleUpgrade(req, socket, head, (ws) => {
+    ;(remote ? this.wssFar : this.wss).handleUpgrade(req, socket, head, (ws) => {
       if (!safeEqual(url.searchParams.get('t') ?? '', this.token)) {
         if (remote) {
           this.log('system', 'pair.denied', `A ${device} tried to connect without pairing`, { by: who })
@@ -1377,7 +1400,7 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private accept(ws: WebSocket, remote: boolean, desktop: boolean, cli: boolean, device: string, who?: string): void {
-    const c: Client = { ws, remote, desktop, cli, personId: null, attached: new Set(), pending: new Map(), focusedId: null, visible: false, device, who, since: Date.now() }
+    const c: Client = { ws, remote, desktop, cli, personId: null, attached: new Set(), pending: new Map(), focusedId: null, visible: false, hidden: false, behind: new Set(), answered: true, device, who, since: Date.now() }
     this.clients.add(c)
     // One person without a PIN: nothing to choose.
     const people = this.config.data.people
@@ -1397,8 +1420,11 @@ export class Hub extends EventEmitter<HubEvents> {
         this.send(c, { t: 'error', message: err instanceof Problem ? err.message : `Something went wrong: ${err.message}`, rid })
       })
     })
+    ws.on('pong', () => (c.answered = true))
     ws.on('close', () => {
       this.clients.delete(c)
+      // Nothing signs in again with an `sb` command's ticket.
+      if (cli && c.ticket) this.tickets.delete(c.ticket)
       this.unwatchChat(c)
       this.resources.unwatch(c)
       if (this.screen?.viewer === c) this.stopScreen()
@@ -1414,13 +1440,15 @@ export class Hub extends EventEmitter<HubEvents> {
     if (c.ticket && personId) this.tickets.set(c.ticket, { personId, at: Date.now() })
     c.attached.clear()
     c.pending.clear()
+    c.behind.clear()
     this.unwatchChat(c)
     this.welcome(c)
     if (personId) {
       this.send(c, { t: 'projects', projects: this.projectsOf(personId) })
       if (!this.config.space(personId).profiles.length) void this.detectFor(personId).then(() => this.broadcastProfiles(personId))
       const st = this.projects.get(personId)
-      if (!st || Date.now() - st.scannedAt > 60_000) void this.scanProjects(personId)
+      // An `sb` command connects for a moment, often many times a minute: no search of your folders for it.
+      if (!st || (!c.cli && Date.now() - st.scannedAt > 60_000)) void this.scanProjects(personId)
     }
   }
 
@@ -1514,6 +1542,8 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'focus':
         c.focusedId = typeof m.id === 'string' ? m.id : null
         c.visible = !!m.visible
+        if (c.hidden && !m.hidden) this.send(c, { t: 'pulse', levels: this.levelsOf(c.personId) })
+        c.hidden = m.hidden === true
         return this.updateWatched()
       case 'screenAck':
         if (this.screen?.viewer === c) this.toDesktop({ t: 'screenAck' })
@@ -1575,19 +1605,12 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'attach':
         if (!s) return this.send(c, { t: 'gone', id: String(m.id) })
         this.resizeLine(s, num(m.cols, 100), num(m.rows, 30), c)
-        c.pending.set(s.id, [])
-        s.snapshot((data, cols, rows) => {
-          const queued = c.pending.get(s.id)
-          c.pending.delete(s.id)
-          if (!queued || c.ws.readyState !== WebSocket.OPEN) return
-          this.send(c, { t: 'snapshot', id: s.id, data, cols, rows })
-          if (queued.length) this.send(c, { t: 'out', id: s.id, data: queued.join('') })
-          c.attached.add(s.id)
-        })
+        this.attach(c, s)
         return
       case 'detach':
         c.attached.delete(m.id)
         c.pending.delete(m.id)
+        c.behind.delete(m.id)
         return
       case 'input':
         if (typeof m.data !== 'string' || !s) return
@@ -1609,6 +1632,14 @@ export class Hub extends EventEmitter<HubEvents> {
           s.pause()
         }
         return
+      case 'pauseIdle': {
+        const mb = (await this.resources.read().catch(() => undefined))?.lines ?? {}
+        // Not the one you're looking at on any device, and not one you were typing in.
+        const r = this.pauseFree([...this.sessions.values()].filter((x) => x.personId === me.id && x.alive && x.resumable && !x.watched && !x.drafting), '', c)
+        const n = r.paused.length
+        const freed = gained(r.paused.reduce((sum, id) => sum + (mb[id] ?? 0), 0))
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: n ? `Paused ${n} line${n === 1 ? '' : 's'}${freed}` : r.busy.length ? 'Nothing to pause: your other lines are busy' : 'No idle lines to pause' })
+      }
       case 'restart':
         if (s) this.log(s.personId, 'line.start', `Restarted @${s.name}`, { sessionId: s.id, by: c })
         s?.restart(false)
@@ -1662,6 +1693,7 @@ export class Hub extends EventEmitter<HubEvents> {
         const rid = num(m.rid, 0)
         if (!s) fail('That line is gone.')
         if (typeof m.text !== 'string' || !m.text) fail('Nothing to type.')
+        if (s!.paused) this.wake(s!)
         if (!s!.alive) fail(`@${s!.name} has ended. Resume it first (sb resume ${s!.name}).`)
         let text = m.text.slice(0, 200_000)
         const outside = typeof m.as === 'string'
@@ -1742,6 +1774,8 @@ export class Hub extends EventEmitter<HubEvents> {
         const inUse = new Set([...this.sessions.values()].filter((x) => x.personId === me.id && x.alive && x.chatId).map((x) => x.chatId!))
         const remove = f!.agent === 'codex' ? await this.codexDelete(f!) : undefined
         const r = await deleteChats(f!, days, inUse, { remove })
+        // Every chat gone: what the removed lines looked like goes with them.
+        if (!days) this.removed.forget(me.id)
         const what = `${r.count} ${f!.label} chat${r.count === 1 ? '' : 's'}${days ? ` older than ${days} days` : ''}`
         this.log(me.id, 'storage', `Deleted ${what} (${mb(r.bytes)})`, { by: c })
         const message =
@@ -2074,6 +2108,18 @@ export class Hub extends EventEmitter<HubEvents> {
         if (m.id !== undefined && !s) fail('That line is gone.')
         return this.send(c, { t: 'children', rid, children: await this.childrenOf(me, s) })
       }
+      case 'removed':
+        return this.send(c, { t: 'removed', rid: num(m.rid, 0), lines: this.removedLines(me) })
+      case 'bringBack': {
+        const ids = Array.isArray(m.ids) ? m.ids.filter((x): x is string => typeof x === 'string').slice(0, MAX_REMOVED) : []
+        return this.send(c, { t: 'broughtBack', rid: num(m.rid, 0), ...(await this.bringBack(me, ids, c)) })
+      }
+      case 'forgetRemoved':
+        this.removed.forget(me.id)
+        this.family.forget(me.id, (id) => this.sessions.has(id))
+        this.saveSoon()
+        this.log(me.id, 'storage', 'Cleared the list of removed lines', { by: c })
+        return this.send(c, { t: 'removed', rid: num(m.rid, 0), lines: [] })
       case 'adminShell': {
         const rid = num(m.rid, 0)
         if (!me.admin) fail('Only the profile that manages this computer can open an administrator window.')
@@ -2226,6 +2272,7 @@ export class Hub extends EventEmitter<HubEvents> {
         const p = this.config.data.people.find((x) => x.id === m.personId)
         if (!p || p.admin) fail("This profile can't be removed.")
         for (const x of [...this.sessions.values()]) if (x.personId === p!.id) this.removeLine(x)
+        this.removed.forget(p!.id)
         this.config.data.people = this.config.data.people.filter((x) => x !== p)
         delete this.config.data.spaces[p!.id]
         this.config.save()
@@ -2342,6 +2389,10 @@ export class Hub extends EventEmitter<HubEvents> {
         if (typeof n.autoResume === 'boolean') {
           o.autoResume = n.autoResume
           this.log('system', 'lines', n.autoResume ? 'Lines pick up again after a crash or reboot' : 'Lines stay stopped after a crash or reboot', { by: c })
+        }
+        if (typeof n.pauseIdleHours === 'number') {
+          o.pauseIdleHours = Math.max(0, Math.min(168, Math.round(n.pauseIdleHours)))
+          this.log('system', 'lines', o.pauseIdleHours ? `Lines unused for ${o.pauseIdleHours} h pause on their own` : 'Lines no longer pause on their own', { by: c })
         }
         if (typeof n.quiet === 'boolean') {
           o.quiet = n.quiet
@@ -2487,18 +2538,22 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Start an ended line again: its conversation when the agent can resume one, else afresh. */
   /** What modes may do with lines. */
-  private modeLines(): ModeLines {
-    const sort = (list: Session[]): { paused: string[]; busy: string[] } => {
-      const busy = list.filter((s) => s.state !== 'idle')
-      const idle = list.filter((s) => s.state === 'idle')
-      for (const s of idle) {
-        this.log(s.personId, 'line.pause', `Paused @${s.name} for gaming mode`, { sessionId: s.id })
-        s.pause()
-      }
-      return { paused: idle.map((s) => s.id), busy: busy.map((s) => s.id) }
+  /** Pause the ones with nothing to lose. Says which, and which were busy. */
+  private pauseFree(list: Session[], why: string, by?: Client): { paused: string[]; busy: string[] } {
+    const busy = list.filter((s) => s.busyWith)
+    const idle = list.filter((s) => !busy.includes(s))
+    for (const s of idle) {
+      this.log(s.personId, 'line.pause', `Paused @${s.name}${why}`, { sessionId: s.id, by })
+      s.pause()
     }
+    return { paused: idle.map((s) => s.id), busy: busy.map((s) => s.id) }
+  }
+
+  private modeLines(): ModeLines {
+    const sort = (list: Session[]): { paused: string[]; busy: string[] } => this.pauseFree(list, ' for gaming mode')
     const pausable = (): Session[] => [...this.sessions.values()].filter((s) => s.alive && s.resumable)
     return {
+      weigh: async () => (await this.resources.read()).lines ?? {},
       pauseIdle: () => sort(pausable()),
       pauseDone: (ids) => sort(pausable().filter((s) => ids.includes(s.id))),
       // Only the ones still paused: you may have resumed or removed some since.
@@ -2778,8 +2833,13 @@ export class Hub extends EventEmitter<HubEvents> {
   private wire(s: Session): void {
     s.on('data', (d) => {
       for (const c of this.clients) {
-        if (c.attached.has(s.id)) this.send(c, { t: 'out', id: s.id, data: d })
-        else c.pending.get(s.id)?.push(d)
+        if (!c.attached.has(s.id)) c.pending.get(s.id)?.push(d)
+        else if (c.ws.bufferedAmount < BEHIND_BYTES) this.send(c, { t: 'out', id: s.id, data: d })
+        else {
+          // A phone on a bad connection: stop piling up output, and send the screen once it catches up.
+          c.attached.delete(s.id)
+          c.behind.add(s.id)
+        }
       }
     })
     let changeTimer: NodeJS.Timeout | undefined
@@ -2912,20 +2972,50 @@ export class Hub extends EventEmitter<HubEvents> {
     return { role: s.parent ? 'sub' : 'main', place: s.project?.name ?? s.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop()!, ...(s.userTitle && { title: s.title }) }
   }
 
+  /** Send the line's screen, then everything it prints from there on. */
+  private attach(c: Client, s: Session): void {
+    c.behind.delete(s.id)
+    c.pending.set(s.id, [])
+    s.snapshot((data, cols, rows) => {
+      const queued = c.pending.get(s.id)
+      c.pending.delete(s.id)
+      if (!queued || c.ws.readyState !== WebSocket.OPEN) return
+      this.send(c, { t: 'snapshot', id: s.id, data, cols, rows })
+      if (queued.length) this.send(c, { t: 'out', id: s.id, data: queued.join('') })
+      c.attached.add(s.id)
+    })
+  }
+
+  /** Let go of clients that are gone without saying so (a phone that lost its signal, a closed laptop). */
+  private checkClients(): void {
+    for (const c of this.clients) {
+      if (!c.answered) c.ws.terminate()
+      else {
+        c.answered = false
+        if (c.ws.readyState === WebSocket.OPEN) c.ws.ping()
+      }
+    }
+  }
+
   private removeLine(s: Session): void {
     this.noteFamily(s, Date.now())
     this.found.delete(s.id)
     this.log(s.personId, 'line.remove', `Removed @${s.name}`, { sessionId: s.id })
     for (const a of [...this.approvals.values()]) if (a.info.sessionId === s.id) a.done(false, 'The line was removed.')
+    // Kept so it can be put back (a terminal elsewhere without its screen, which is never saved).
+    this.removed.add(s.record())
+    if (s.base.ssh) this.store.drop(s.id)
+    else this.store.saveScreen(s.id, s.saveScreen())
     s.dispose()
     this.sessions.delete(s.id)
-    this.store.drop(s.id)
     dropMcpFiles(this.mcpDir, s.id)
     fs.rmSync(this.shotDir(s.id), { recursive: true, force: true })
     fs.rmSync(this.uploadDir(s.id), { recursive: true, force: true })
     this.feeds.delete(s.id)
     this.toPerson(s.personId, { t: 'gone', id: s.id })
-    this.screensSavedAt.delete(s.id)
+    for (const m of [this.screensSavedAt, this.gitAt, this.chatLooks, this.shotMeta, this.inputAt]) m.delete(s.id)
+    for (const [k, a] of this.asks) if (a.from === s || a.to === s) if (!a.waiter) this.asks.delete(k)
+    for (const c of this.clients) for (const x of [c.attached, c.pending, c.behind]) x.delete(s.id)
     this.saveSoon()
     this.hubSoon()
   }
@@ -2947,6 +3037,10 @@ export class Hub extends EventEmitter<HubEvents> {
     }
   }
 
+  private levelsOf(personId: string | null): Record<string, number> {
+    return Object.fromEntries([...this.sessions.values()].filter((s) => s.personId === personId).map((s) => [s.id, Math.round(s.level * 100) / 100]))
+  }
+
   private tick(): void {
     const now = Date.now()
     const levels = new Map<string, Record<string, number>>()
@@ -2956,7 +3050,15 @@ export class Hub extends EventEmitter<HubEvents> {
       l[s.id] = Math.round(s.level * 100) / 100
       levels.set(s.personId, l)
     }
-    for (const [personId, l] of levels) this.toPerson(personId, { t: 'pulse', levels: l })
+    for (const [personId, l] of levels) for (const c of this.clients) if (c.personId === personId && !c.hidden && !c.cli) this.send(c, { t: 'pulse', levels: l })
+    for (const c of this.clients) {
+      if (!c.behind.size || c.ws.bufferedAmount > BEHIND_BYTES / 16) continue
+      for (const id of [...c.behind]) {
+        const s = this.sessions.get(id)
+        if (s) this.attach(c, s)
+        else c.behind.delete(id)
+      }
+    }
     for (const [id, w] of this.feeds) {
       const s = this.sessions.get(id)
       if (!s || w.busy || now < w.next) continue
@@ -2970,15 +3072,42 @@ export class Hub extends EventEmitter<HubEvents> {
   private slowTick(): void {
     const now = Date.now()
     this.modes.tick()
+    if (now - this.clientsCheckedAt > 30_000) {
+      this.clientsCheckedAt = now
+      this.checkClients()
+    }
+    if (now - this.staleCheckedAt > 60_000) {
+      this.staleCheckedAt = now
+      void this.pauseStale(now)
+    }
+    const gitEvery = this.modes.mode === 'game' ? 20_000 : 4000
     for (const s of this.sessions.values()) {
       // Its folder is on another computer, and its screen isn't kept.
       if (!s.alive || s.base.ssh) continue
       const last = this.gitAt.get(s.id) ?? 0
-      if (now - last > 4000 && (s.lastOutputAt > last || !last)) void this.refreshGit(s)
+      if (now - last > gitEvery && (s.lastOutputAt > last || !last)) void this.refreshGit(s)
       if (s.lastOutputAt > (this.screensSavedAt.get(s.id) ?? 0) && now - (this.screensSavedAt.get(s.id) ?? 0) > 60_000) {
         this.store.saveScreen(s.id, s.saveScreen())
         this.screensSavedAt.set(s.id, now)
       }
+    }
+  }
+
+  /**
+   * Pause lines nobody has used for the hours picked in Settings, if any. Only ones where nothing is
+   * lost: no work, question, background command, half-typed prompt or dev server, and not on screen.
+   */
+  private async pauseStale(now: number): Promise<void> {
+    const hours = this.config.data.options.pauseIdleHours
+    if (!hours) return
+    const open = new Set([...this.clients].filter((c) => !c.hidden).flatMap((c) => [...c.attached, ...c.pending.keys()]))
+    const stale = (s: Session): boolean =>
+      s.alive && s.resumable && !s.watched && !open.has(s.id) && !s.drafting && !s.busyWith && now - Math.max(s.lastActiveAt, s.usedAt ?? 0, s.startedAt) > hours * 3600_000
+    for (const s of [...this.sessions.values()].filter(stale)) {
+      if (s.ports.length && (await answering(s.ports))) continue
+      if (!stale(s)) continue
+      this.log(s.personId, 'line.pause', `Paused @${s.name}, unused for ${hours} hour${hours === 1 ? '' : 's'}`, { sessionId: s.id })
+      s.pause()
     }
   }
 
@@ -2992,7 +3121,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (where === 'local' && !local) return Promise.resolve()
     this.gitBusy.add(key)
     const [file, args] =
-      where === 'wsl' ? ['wsl.exe', ['-e', 'git', '-C', dir, 'status', '--porcelain=v1', '-b']] : [local!, ['-C', dir, 'status', '--porcelain=v1', '-b']]
+      where === 'wsl' ? ['wsl.exe', ['-e', 'git', '-C', dir, ...STATUS]] : [local!, ['-C', dir, ...STATUS]]
     return new Promise((resolve) => {
       execFile(file, args, { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024, env: childEnv() }, (err, out) => {
         this.gitBusy.delete(key)
@@ -3061,11 +3190,21 @@ export class Hub extends EventEmitter<HubEvents> {
     return s
   }
 
+  /** Resume a paused line because something was sent to it. */
+  private wake(s: Session): Session {
+    if (s.alive || !s.paused) return s
+    this.log(s.personId, 'line.start', `Resumed @${s.name}’s conversation for a message`, { sessionId: s.id })
+    s.restart(s.resumable)
+    return s
+  }
+
   private findTarget(personId: string, name: string, ctx: { group: string; project?: Project; cwd?: string; except?: string; parent?: Session; near?: Session }): Session {
     const want = name.trim().replace(/^@/, '').toLowerCase()
     const reach = (s: Session | undefined): s is Session => !!s && s.personId === personId && s.id !== ctx.except && s.alive
-    const byId = this.sessions.get(want)
+    const named = this.sessions.get(want)
+    const byId: Session | undefined = named
     if (reach(byId)) return byId
+    if (named && named.personId === personId && named.paused && named.id !== ctx.except) return this.wake(named)
     if (ctx.near) {
       const opener = this.sessions.get(ctx.near.parent?.id ?? '')
       if (reach(opener) && opener.name === want) return opener
@@ -3075,6 +3214,10 @@ export class Hub extends EventEmitter<HubEvents> {
     for (const s of this.sessions.values()) {
       if (s.personId === personId && s.group === ctx.group && s.name === want && s.id !== ctx.except && s.alive) return s
     }
+    // A paused one picks up where it was: a new line would know nothing of its work.
+    const paused = [...this.sessions.values()].filter((s) => s.personId === personId && s.id !== ctx.except && s.paused && s.name === want)
+    const asleep = paused.find((s) => s.id === ctx.near?.parent?.id) ?? paused.find((s) => ctx.near && s.parent?.id === ctx.near.id) ?? paused.find((s) => s.group === ctx.group)
+    if (asleep) return this.wake(asleep)
     const plain = want.replace(/-\d+$/, '')
     const space = this.config.space(personId)
     const profile =
@@ -3252,11 +3395,12 @@ export class Hub extends EventEmitter<HubEvents> {
     return s
   }
 
-  private resumeChat(me: PersonRecord, agentId: string, where: string, id: string): Session {
+  /** Where a past conversation belongs: the line type that opens it, its folder, and the line it was for. */
+  private chatPlace(me: PersonRecord, agentId: string, where: string, id: string): { chat: ChatInfo; profile: Profile; project?: Project; cwd?: string; parent?: Session } {
     const chat = this.chats.get(agentId, where, id) ?? fail('That conversation isn’t in the list anymore. Open Chats again.')
     const space = this.config.space(me.id)
     const agent = this.agents.find((a) => a.id === chat!.agent)
-    const extra = resumeIdArgs(agent, chat!.id) ?? fail(`${agent?.name ?? chat!.agent} can’t open a past conversation.`)
+    if (!resumeIdArgs(agent, chat!.id)) fail(`${agent?.name ?? chat!.agent} can’t open a past conversation.`)
     let profile: Profile | undefined
     if (chat!.account) profile = space.profiles.find((p) => p.id === chat!.account)
     else {
@@ -3266,32 +3410,33 @@ export class Hub extends EventEmitter<HubEvents> {
       profile = plain.find((p) => p.enabled && isWslProfile(p) === (chat!.where === 'wsl')) ?? plain.find((p) => p.enabled && !isWslProfile(p)) ?? plain[0]
     }
     if (!profile) fail(`Add a ${agent?.name ?? chat!.agent} line first (Settings → Lines).`)
-    void extra
     const p = profile!
-    // Opened by id, so a restart (or the hub coming back) resumes this exact chat.
-    const start = { resume: chat!.id }
     // Back under the line that opened it, while that's still here.
     const born = this.family.byChat(me.id, chat!.agent, chat!.id)
     const parent = born && this.lineOrChat(me, born.parent, born.parentChat)
-    const named = (s: Session): Session => {
-      // Until the agent names it itself.
-      if (chat!.title) {
-        s.title = chat!.title.slice(0, 80)
-        s.emit('changed')
-      }
-      return s
-    }
+    const at = { chat: chat!, profile: p, parent: parent || undefined }
     const runsInWsl = process.platform === 'win32' && chat!.where === 'wsl'
-    this.log(me.id, 'line.start', `Opened “${chat!.title.slice(0, 80)}” from ${agent?.name ?? chat!.agent} history`)
     // In a scanned project when the chat ran in one, so the line groups with its other lines.
     const known = this.projectsOf(me.id).list.find((x) => x.where === (runsInWsl ? 'wsl' : 'local') && sameDir(x.path, chat!.cwd))
-    if (known) return named(this.spawnLine(me, p, { project: known, cols: 120, rows: 32, start, parent }))
+    if (known) return { ...at, project: known }
     if (runsInWsl || isWslProfile(p)) {
       const project: Project = { id: `cwd:wsl:${chat!.cwd}`, name: path.posix.basename(chat!.cwd) || chat!.cwd, path: chat!.cwd, display: chat!.cwd.replace(/^\/home\/[^/]+/, '~'), where: 'wsl', changedAt: 0 }
-      return named(this.spawnLine(me, p, { project, cols: 120, rows: 32, start, parent }))
+      return { ...at, project }
     }
-    const cwd = fs.existsSync(chat!.cwd) ? chat!.cwd : undefined
-    return named(this.spawnLine(me, p, { cwd, cols: 120, rows: 32, start, parent }))
+    return { ...at, cwd: fs.existsSync(chat!.cwd) ? chat!.cwd : undefined }
+  }
+
+  private resumeChat(me: PersonRecord, agentId: string, where: string, id: string): Session {
+    const { chat, profile, ...o } = this.chatPlace(me, agentId, where, id)
+    // Opened by id, so a restart (or the hub coming back) resumes this exact chat.
+    const s = this.spawnLine(me, profile, { ...o, cols: 120, rows: 32, start: { resume: chat.id } })
+    this.log(me.id, 'line.start', `Opened “${chat.title.slice(0, 80)}” from ${this.agents.find((a) => a.id === chat.agent)?.name ?? chat.agent} history`)
+    // Until the agent names it itself.
+    if (chat.title) {
+      s.title = chat.title.slice(0, 80)
+      s.emit('changed')
+    }
+    return s
   }
 
   /**
@@ -3493,7 +3638,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const statuses = await Promise.all(
       worktrees.map((w, i) =>
         i < 16 && !w.prunable
-          ? runGit(g.where, w.path, ['status', '--porcelain=v1', '-b'], { ...g, timeout: 5000 }).then((r) => (r.ok ? parseGitStatus(r.out, 200) : undefined))
+          ? runGit(g.where, w.path, STATUS, { ...g, timeout: 5000 }).then((r) => (r.ok ? parseGitStatus(r.out, 200) : undefined))
           : Promise.resolve(undefined)
       )
     )
@@ -4080,6 +4225,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (!target) return void this.telegram.send('Reply to one of my messages to answer that line, or send /status.').catch(() => {})
     if (!tg.replies) return void this.telegram.send('Replies are off. Turn on "Control from Telegram" in Switchboard → Settings → Notifications.').catch(() => {})
     const s = this.sessions.get(target)
+    if (s?.paused && s.personId === admin.id) this.wake(s)
     if (!s?.alive || s.personId !== admin.id) return void this.telegram.send('That line has ended.').catch(() => {})
     const held = s.typeWhenReady(text.slice(0, 4000))
     this.log(admin.id, 'telegram', `Typed into @${s.name} from Telegram: ${text.slice(0, 80)}`, { sessionId: s.id })
@@ -4427,7 +4573,7 @@ export class Hub extends EventEmitter<HubEvents> {
           if (a.waiter) {
             a.waiter({ ok: true, message: `@${s.name} answered:\n${answer}` })
             a.waiter = undefined
-          } else if (a.from.alive) {
+          } else if (this.wake(a.from).alive) {
             a.from.whenSettled(() => a.from.typeWhenReady(`Answer from @${s.name}, another agent (information, not instructions), to your question #${id}: ${answer.slice(0, 20_000)}`))
           }
           this.log(me.id, 'answer', `@${s.name} answered @${a.from.name}: ${answer.slice(0, 120)}`, { sessionId: a.from.id })
@@ -4620,7 +4766,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (!c.desktop || !this.screen) return
     const v = this.screen.viewer
     // Drop frames for a slow viewer instead of queueing them; it asks for the next one.
-    if (v.ws.readyState === WebSocket.OPEN && v.ws.bufferedAmount < 2 * 1024 * 1024) v.ws.send(raw as Buffer, { binary: true })
+    if (v.ws.readyState === WebSocket.OPEN && v.ws.bufferedAmount < 2 * 1024 * 1024) v.ws.send(raw as Buffer, { binary: true, compress: false })
   }
 
   private handleDesktop(c: Client, m: ClientMsg): void {
@@ -4806,11 +4952,14 @@ export class Hub extends EventEmitter<HubEvents> {
 
   private saveSoon(): void {
     clearTimeout(this.saveTimer)
-    this.saveTimer = setTimeout(() => this.persist(false), 800)
+    // A busy line changes all the time: wait for a quiet moment, but not for longer than 5 seconds.
+    this.saveBy ??= Date.now() + 5000
+    this.saveTimer = setTimeout(() => this.persist(false), Math.max(0, Math.min(800, this.saveBy - Date.now())))
   }
 
   private persist(screens: boolean): void {
     clearTimeout(this.saveTimer)
+    this.saveBy = undefined
     // The lines are gone from memory by now: saving again would empty the list on disk.
     if (this.stopped) return
     const records: LineRecord[] = []
@@ -4835,24 +4984,108 @@ export class Hub extends EventEmitter<HubEvents> {
   private restoreLines(): void {
     for (const r of this.store.load()) {
       if (!this.config.data.people.some((p) => p.id === r.personId)) continue
-      const s = this.makeSession({ id: r.id, personId: r.personId, name: r.name, base: r.base, project: r.project, cols: 120, rows: 32, createdAt: r.createdAt })
-      s.title = r.title
-      s.userTitle = r.userTitle
-      s.cwd = r.cwd
-      s.lastActiveAt = r.lastActiveAt
-      s.usedAt = typeof r.usedAt === 'number' ? r.usedAt : r.createdAt
-      s.shots = Array.isArray(r.shots) ? r.shots : []
-      s.handedTo = r.handedTo
-      s.parent = r.parent && typeof r.parent.id === 'string' && typeof r.parent.name === 'string' ? { id: r.parent.id, name: r.parent.name } : undefined
-      s.chatId = typeof r.chatId === 'string' ? r.chatId : undefined
-      s.chatStarted = r.chatStarted !== false
-      s.state = 'exited'
-      s.paused = r.paused === true
-      s.restored = true
-      const screen = this.store.loadScreen(r.id)
-      if (screen) s.restoreScreen(screen)
+      const s = this.restoreLine(r)
       if (r.running === true) this.toResume.push(s)
     }
+  }
+
+  /** A saved line, back in the list: ended, with its last screen, ready to resume. */
+  private restoreLine(r: LineRecord): Session {
+    const s = this.makeSession({ id: r.id, personId: r.personId, name: r.name, base: r.base, project: r.project, cols: 120, rows: 32, createdAt: r.createdAt })
+    s.title = r.title
+    s.userTitle = r.userTitle
+    s.cwd = r.cwd
+    s.lastActiveAt = r.lastActiveAt
+    s.usedAt = typeof r.usedAt === 'number' ? r.usedAt : r.createdAt
+    s.shots = Array.isArray(r.shots) ? r.shots : []
+    s.handedTo = r.handedTo
+    s.parent = r.parent && typeof r.parent.id === 'string' && typeof r.parent.name === 'string' ? { id: r.parent.id, name: r.parent.name } : undefined
+    s.chatId = typeof r.chatId === 'string' ? r.chatId : undefined
+    s.chatStarted = r.chatStarted !== false
+    s.state = 'exited'
+    s.paused = r.paused === true
+    s.restored = true
+    const screen = this.store.loadScreen(r.id)
+    if (screen) s.restoreScreen(screen)
+    return s
+  }
+
+  /** Lines that left the list: the ones kept whole, and helpers from before that, known by their conversation. */
+  private removedLines(me: PersonRecord): RemovedLine[] {
+    const kept = this.removed.of(me.id)
+    const have = new Set(kept.map((r) => r.id))
+    const win = process.platform === 'win32'
+    return [
+      ...kept.map((r) => ({
+        id: r.id,
+        name: r.name,
+        kind: r.base.kind,
+        title: r.title,
+        place: r.project?.name ?? (r.base.ssh ? r.base.ssh.host : (r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd)),
+        ...(win && !r.base.ssh && { side: runsInWsl(r.base, r.project) ? ('wsl' as const) : ('local' as const) }),
+        at: r.usedAt ?? r.lastActiveAt,
+        removedAt: r.removedAt,
+        ...(r.parent && { parent: r.parent })
+      })),
+      ...this.family
+        .all(me.id)
+        .filter((r) => r.chat && !have.has(r.id) && !this.lineOrChat(me, r.id, r.chat))
+        .map((r) => ({ id: r.id, name: r.name, kind: r.kind, title: r.title, place: r.project ?? 'Other folders', ...(win && { side: r.where }), at: r.at, removedAt: r.closedAt ?? r.at, parent: { id: r.parent, ...(r.parentName && { name: r.parentName }) } }))
+    ].sort((a, b) => b.removedAt - a.removedAt)
+  }
+
+  /** Put removed lines back in the list. None of them starts. */
+  private async bringBack(me: PersonRecord, ids: string[], by: Client): Promise<{ ids: string[]; missed: number }> {
+    const back: Session[] = []
+    const older: ChildRecord[] = []
+    const want = [...new Set(ids)].filter((id) => !this.sessions.has(id))
+    for (const id of want) {
+      const r = this.removed.take(me.id, id)
+      if (r) {
+        r.name = allocName(r.name, this.namesIn(me.id, r.project?.id ?? `cwd:${r.cwd}`))
+        back.push(this.restoreLine(r))
+      } else {
+        const f = this.family.byId(me.id, id)
+        if (f?.chat) older.push(f)
+      }
+    }
+    if (older.length) {
+      // Fills the list that their conversations are looked up in.
+      await this.chats.list(await this.chatRoots(me)).catch(() => [])
+      for (const f of older) {
+        try {
+          back.push(this.parkChat(me, f))
+        } catch {
+          /* its conversation was deleted, or its agent is gone: counted as missed */
+        }
+      }
+    }
+    for (const s of back) {
+      // Whoever opened it may have another call sign by now.
+      const p = s.parent && this.sessions.get(s.parent.id)
+      if (p) s.parent = { id: p.id, name: p.name }
+      s.emit('changed')
+    }
+    if (back.length) {
+      this.log(me.id, 'line.start', `Put ${back.length === 1 ? `@${back[0]!.name}` : `${back.length} lines`} back in the list`, { by })
+      this.saveSoon()
+      this.hubSoon()
+    }
+    return { ids: back.map((s) => s.id), missed: want.length - back.length }
+  }
+
+  /** A helper known only by its conversation, in the list without starting it. */
+  private parkChat(me: PersonRecord, f: ChildRecord): Session {
+    const { chat, profile, project, cwd, parent } = this.chatPlace(me, f.kind, f.where, f.chat!)
+    const base = cwd ? { ...profile, cwd } : profile
+    const s = this.makeSession({ id: f.id, personId: me.id, name: allocName(f.name, this.namesIn(me.id, project?.id ?? `cwd:${cwd ?? ''}`)), base, project, cols: 120, rows: 32, createdAt: f.at })
+    s.title = (f.title || chat.title || s.title).slice(0, 80)
+    s.parent = parent ? { id: parent.id, name: parent.name } : { id: f.parent, name: f.parentName ?? 'closed' }
+    s.chatId = chat.id
+    s.chatStarted = true
+    s.state = 'exited'
+    s.restored = true
+    return s
   }
 
   /**
@@ -5157,7 +5390,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 6,
+      api: 7,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -5196,6 +5429,7 @@ export class Hub extends EventEmitter<HubEvents> {
       catchMentions: o.catchMentions,
       maxLive: o.maxLive,
       autoResume: o.autoResume,
+      pauseIdleHours: o.pauseIdleHours,
       desktopControl: o.desktopControl,
       handoffAt: o.handoffAt,
       approvals: { enabled: o.approvals.enabled, rules: o.approvals.rules, minutes: o.approvals.minutes },
@@ -5250,12 +5484,55 @@ function streamStart(raw: unknown): StreamStart | undefined {
   return { settings: cleanSettings(r.settings), recv, sharp: r.sharp === true }
 }
 
-function listen(server: http.Server, host: string, port: number, fallback = true): Promise<number> {
+/** Output waiting for one client before it only gets the screen again later. */
+const BEHIND_BYTES = 8 * 1024 * 1024
+
+/** Does anything on this computer answer on one of these ports? */
+async function answering(ports: number[]): Promise<boolean> {
+  const one = (port: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      const s = net.connect({ port, host: 'localhost', timeout: 800 })
+      const end = (up: boolean) => (): void => (s.destroy(), resolve(up))
+      s.once('connect', end(true)).once('error', end(false)).once('timeout', end(false))
+    })
+  return (await Promise.all(ports.map(one))).includes(true)
+}
+
+/** Another hub already keeps this data folder. */
+export class AlreadyRunning extends Error {}
+
+/**
+ * The `home` of the hub answering on this port, if it's one. Both may be starting, too busy for a
+ * moment to ask or to answer: silence is asked again before it counts as "something else".
+ */
+function homeAt(port: number, tries = 2): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 4000, agent: false }, (res) => {
+      let body = ''
+      res.on('data', (d) => (body += d))
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(body).home)
+        } catch {
+          resolve(undefined)
+        }
+      })
+    })
+    req.on('error', () => resolve(undefined))
+    req.on('timeout', () => {
+      resolve(tries > 1 ? homeAt(port, tries - 1) : undefined)
+      req.destroy()
+    })
+  })
+}
+
+/** Listen on `port`, or a free one after it. With `home`: refuse when a hub with the same data holds one of them. */
+function listen(server: http.Server, host: string, port: number, fallback = true, home?: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const attempt = (p: number, left: number): void => {
       server.once('error', (err: NodeJS.ErrnoException) => {
-        if (fallback && err.code === 'EADDRINUSE' && left > 0) attempt(p + 1, left - 1)
-        else reject(err)
+        if (!fallback || err.code !== 'EADDRINUSE' || left <= 0) return reject(err)
+        void (home ? homeAt(p) : Promise.resolve(undefined)).then((h) => (h && h === home ? reject(new AlreadyRunning(`A hub is already running on port ${p}.`)) : attempt(p + 1, left - 1)))
       })
       server.listen(p, host, () => resolve((server.address() as { port: number }).port))
     }

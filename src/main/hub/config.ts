@@ -6,6 +6,7 @@ import type { ApprovalRule, NotifyEvents, Profile, ProjectRoot, RemoteMode } fro
 import { defaultRules } from './approvals'
 import { defaultResearch, type ResearchStored } from './research'
 import { defaultSpeech, type SpeechStored } from './speech'
+import { readSafe, writeSafe } from './safefile'
 import type { PersonRecord } from './people'
 import type { KnownMachine } from './power'
 import type { StoredSchedule } from './schedule'
@@ -50,6 +51,8 @@ export interface HubOptionsStored {
   maxLive: number
   /** Lines running when the hub went down unexpectedly pick up again on the next start. */
   autoResume: boolean
+  /** Pause a line nobody has used, and that has nothing running, for this many hours (0 = never). */
+  pauseIdleHours: number
   desktopControl: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
@@ -87,6 +90,7 @@ export const defaultOptions = (): HubOptionsStored => ({
   catchMentions: true,
   maxLive: 0,
   autoResume: true,
+  pauseIdleHours: 0,
   desktopControl: false,
   handoffAt: 90,
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
@@ -181,11 +185,7 @@ export class ConfigStore {
   }
 
   private read(): Record<string, unknown> | null {
-    try {
-      return JSON.parse(fs.readFileSync(this.file, 'utf8'))
-    } catch {
-      return null
-    }
+    return readSafe<Record<string, unknown>>(this.file, (v) => !!v && typeof v === 'object' && !Array.isArray(v)) ?? null
   }
 
   space(personId: string): Space {
@@ -197,8 +197,6 @@ export class ConfigStore {
   }
 
   save(): void {
-    const tmp = `${this.file}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 })
-    fs.renameSync(tmp, this.file)
+    writeSafe(this.file, JSON.stringify(this.data, null, 2))
   }
 }

@@ -14,7 +14,7 @@ import { setTheme, useThemePref, type ThemePref } from '@/lib/theme'
 import { Lamp } from './Lamp'
 import { MicPicker } from './MicPicker'
 import { WindowsCapRow } from './SettingsLimits'
-import { VoiceRow } from './SettingsMore'
+import { DictateRow, PauseIdleRow, VoiceRow } from './SettingsMore'
 import { Row, Switch } from './ui'
 
 const ease = [0.23, 1, 0.32, 1] as const
@@ -363,8 +363,9 @@ function Talk() {
   return (
     <>
       <MicPicker />
-      <div className="mt-7">
+      <div className="mt-7 space-y-4">
         <VoiceRow />
+        <DictateRow />
       </div>
     </>
   )
@@ -385,6 +386,7 @@ function Computer() {
       <Row label="Pick lines up after a restart" hint="Running lines start again with their conversation. Paused and ended ones don’t.">
         <Switch label="Pick lines up after a restart" on={o?.autoResume ?? true} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
       </Row>
+      <PauseIdleRow />
       <Row label="Most lines at once" hint="New ones wait until you end or pause one.">
         <select aria-label="Most lines at once" className="field !h-9 !w-[170px]" value={o?.maxLive ?? 0} disabled={!admin} onChange={(e) => hub.setOptions({ maxLive: Number(e.target.value) })}>
           {[0, 4, 6, 8, 12, 16].map((n) => (

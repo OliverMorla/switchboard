@@ -246,9 +246,11 @@ textarea {
 .lamp[data-state='starting'] {
   animation: lamp-strike 900ms steps(1) both;
 }
+/* It calls three times, then stays lit. Breathing for as long as it waits would redraw the window on
+   every frame, for hours, behind whatever else you're doing. */
 .lamp[data-state='waiting'] {
   --i: 0.85;
-  animation: lamp-breathe 2.4s ease-in-out infinite;
+  animation: lamp-breathe 2.4s ease-in-out 3;
 }
 .lamp[data-state='waiting']::after {
   content: '';
@@ -256,7 +258,8 @@ textarea {
   inset: -1px;
   border-radius: inherit;
   border: 1.5px solid var(--lamp);
-  animation: lamp-ring 2.4s var(--ease-out-quint) infinite;
+  opacity: 0;
+  animation: lamp-ring 2.4s var(--ease-out-quint) 3;
 }
 @keyframes lamp-breathe {
   50% {
@@ -351,6 +354,12 @@ textarea {
 }
 .line-row[data-active='true'] {
   background: var(--color-raise-2);
+}
+/* Picked with Ctrl, ⌘ or Shift + click. The inset edge keeps it apart from the open line without colour. */
+.line-row[data-picked],
+.line-row-wrap:hover > .line-row[data-picked]:not([data-active='true']) {
+  background: color-mix(in oklab, var(--color-flame) 13%, var(--color-raise));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-flame) 45%, transparent);
 }
 .line-row[data-active='true']::before {
   content: '';

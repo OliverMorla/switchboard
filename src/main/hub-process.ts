@@ -62,8 +62,14 @@ export function spawnHub(p: HubPaths): void {
   child.unref()
 }
 
-/** Make sure a hub is running and answering. */
-export async function ensureHub(p: HubPaths, timeout = 15000): Promise<HubHealth> {
+let starting: Promise<HubHealth> | undefined
+
+/** Make sure a hub is running and answering. Asked twice at once (the window and the link both miss it), it starts one. */
+export function ensureHub(p: HubPaths, timeout = 15000): Promise<HubHealth> {
+  return (starting ??= bringUp(p, timeout).finally(() => (starting = undefined)))
+}
+
+async function bringUp(p: HubPaths, timeout: number): Promise<HubHealth> {
   const now = await health(p.dataDir)
   if (now) return now
   spawnHub(p)

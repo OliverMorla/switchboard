@@ -453,28 +453,60 @@ const SUMMON: { id: string; label: string }[] = [
   { id: 'off', label: 'Off' }
 ]
 
-/** The system-wide key that brings Switchboard forward from any app (desktop app only). */
-export function SummonRow() {
+const DICTATE: { id: string; label: string }[] = [
+  { id: 'Control+Alt+Shift+Space', label: 'Ctrl+Alt+Shift+Space' },
+  { id: 'Scrolllock', label: 'Scroll Lock' },
+  { id: 'F9', label: 'F9' },
+  { id: 'off', label: 'Off' }
+]
+
+/** A key that works in every app, held by the desktop app. Nothing shows where there's none to hold. */
+function SystemKeyRow({ label, hint, name, options, ask }: { label: string; hint: string; name: string; options: { id: string; label: string }[]; ask?: (key?: string) => Promise<{ key: string; error?: string } | null> }) {
   const [state, setState] = useState<{ key: string; error?: string } | null>(null)
-  useEffect(() => {
-    void desktop?.summonKey().then(setState)
-  }, [])
-  if (!desktop || !state) return null
+  useEffect(() => void ask?.().then(setState), [ask])
+  if (!ask || !state) return null
   return (
-    <Row label="Bring Switchboard forward" hint={state.error ?? 'Works from any app. Press it again to go back to where you were.'} hintTone={state.error ? 'danger' : undefined}>
-      <div className="flex h-8 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label="Key that brings Switchboard forward">
-        {SUMMON.map((k) => (
+    <Row label={label} hint={state.error ?? hint} hintTone={state.error ? 'danger' : undefined}>
+      <div className="flex h-8 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label={name}>
+        {options.map((k) => (
           <button
             key={k.id}
             role="radio"
             aria-checked={state.key === k.id}
             className={`rounded-[7px] px-2.5 text-[12px] whitespace-nowrap transition-colors ${state.key === k.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
-            onClick={() => void desktop!.summonKey(k.id).then(setState)}
+            onClick={() => void ask(k.id).then(setState)}
           >
             {k.label}
           </button>
         ))}
       </div>
+    </Row>
+  )
+}
+
+/** The system-wide key that brings Switchboard forward from any app (desktop app only). */
+export const SummonRow = () => <SystemKeyRow label="Bring Switchboard forward" hint="Works from any app. Press it again to go back to where you were." name="Key that brings Switchboard forward" options={SUMMON} ask={desktop?.summonKey} />
+
+/** Voice typing in whatever app you're in (Windows, desktop app only). */
+export const DictateRow = () => <SystemKeyRow label="Dictate in any app" hint="Press it, talk, press it again. Windows types what you say, also outside Switchboard." name="Key for dictating in any app" options={DICTATE} ask={desktop?.dictateKey} />
+
+const IDLE_HOURS = [0, 1, 2, 4, 8, 24]
+
+/** Pause lines nobody has used for a while. */
+export function PauseIdleRow() {
+  const v = useStore((s) => s.hub?.options.pauseIdleHours)
+  const admin = useStore((s) => !!s.me?.admin)
+  // An older hub doesn't know it.
+  if (v === undefined) return null
+  return (
+    <Row label="Pause unused lines" hint="Frees the memory an agent holds while it waits for you. Open the line and press Enter, or send it a message, and it carries on. Lines with a question or something still running stay on.">
+      <select aria-label="Pause unused lines" className="field !h-9 !w-[170px]" value={v} disabled={!admin} onChange={(e) => hub.setOptions({ pauseIdleHours: Number(e.target.value) })}>
+        {(IDLE_HOURS.includes(v) ? IDLE_HOURS : [...IDLE_HOURS, v]).map((n) => (
+          <option key={n} value={n}>
+            {n ? `After ${n} hour${n === 1 ? '' : 's'}` : 'Never'}
+          </option>
+        ))}
+      </select>
     </Row>
   )
 }

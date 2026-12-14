@@ -7,7 +7,7 @@ import * as pty from 'node-pty'
 import { Terminal, type IMarker } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import type { GitStatusInfo, Profile, Project, ScreenMenu, SessionInfo, SessionState, Shot } from '../../shared/protocol'
-import { detectStep } from './activity'
+import { backgroundWork, detectStep } from './activity'
 import { matchLimit } from './catalog'
 import { screenMenu } from './menu'
 import { dropStaleWraps } from './screen'
@@ -196,6 +196,7 @@ export class Session extends EventEmitter<SessionEvents> {
   private flushTimer?: NodeJS.Timeout
   private tickBytes = 0
   private lastInputAt = 0
+  private draft = false
   private lastWorkAt = 0
   private workStartedAt = 0
   private launch: SessionOptions['launch']
@@ -278,6 +279,7 @@ export class Session extends EventEmitter<SessionEvents> {
     const l = this.launch(resume)
     this.profile = l.profile
     this.exitCode = null
+    this.draft = false
     this.note = undefined
     this.limit = undefined
     this.restored = false
@@ -389,11 +391,31 @@ export class Session extends EventEmitter<SessionEvents> {
     return this.canResume
   }
 
+  /**
+   * What pausing it now would cut off, if anything. A line that finished while nobody watched is
+   * `waiting` (its lamp asks you to look), which by itself is nothing to lose.
+   */
+  get busyWith(): 'work' | 'question' | 'background' | undefined {
+    if (this.state === 'working' || this.state === 'starting') return 'work'
+    if (this.state === 'waiting' && !this.gates?.length) return 'question' // its questions can't be read off the screen
+    const lines = this.screenLines()
+    if (this.gate || screenMenu(lines)) return 'question'
+    return backgroundWork(lines) ? 'background' : undefined
+  }
+
+  /** Text typed at its prompt and not sent yet: it goes when the process does. */
+  get drafting(): boolean {
+    return this.draft
+  }
+
   write(data: string): void {
     if (!this.proc) return
     this.lastInputAt = Date.now()
     this.lastActiveAt = this.lastInputAt
     if (this.state === 'waiting') this.setState('idle')
+    // Enter sends it, Ctrl+C and Ctrl+U clear it; arrows, mouse and focus reports type nothing.
+    if (/[\r\x03\x15]$/.test(data)) this.draft = false
+    else if (!data.startsWith('\x1b') || data.startsWith('\x1b[200~')) this.draft ||= /[^\x00-\x1f\x7f]/.test(data)
     if ((this.limit || this.declined) && /[\r\n]/.test(data)) this.dismissLimit()
     // Enter outside a first-run question sends the agent something: its chat exists from here.
     if (!this.gate && /\r/.test(data)) this.chatStarted = true

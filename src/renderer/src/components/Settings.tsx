@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, Check, Copy, ExternalLink, FolderOpen, Plus, RefreshCw, Send, Star, Trash2, X } from 'lucide-react'
 import { BASE_KINDS, kindMeta, LAMP_SWATCHES } from '@shared/kinds'
 import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere, SharedPort, TailscaleFix } from '@shared/protocol'
-import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, ScreenDevices, SummonRow, VoiceRow } from './SettingsMore'
+import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, ScreenDevices, DictateRow, SummonRow, VoiceRow } from './SettingsMore'
 import { SigninAccess } from './SigninAccess'
 import { Field, Row, Section, Switch, ThemePicker } from './ui'
 import { SetupTab } from './Setup'
@@ -790,6 +790,7 @@ function TerminalTab() {
           <span className="text-flame">●</span> Reading src/main/hub/session.ts
         </div>
         <VoiceRow />
+        <DictateRow />
         <SummonRow />
         <div>
           <div className="mb-3 text-[12.5px] font-medium text-fog">Shortcuts</div>

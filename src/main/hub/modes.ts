@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { PerfApp, PerfItem, PerfMode, PerfState } from '../../shared/protocol'
 import { spawnWinHelper, type WinHelper } from '../winhelper'
@@ -18,6 +19,8 @@ import { runningDistro } from './memory'
 
 export interface Sys {
   platform: NodeJS.Platform
+  /** This computer's memory, GB. */
+  memGb: number
   run(cmd: string, args: string[], ms?: number): Promise<{ ok: boolean; out: string; late?: boolean }>
   /** Run a script as administrator, after the system's own prompt. `late`: nobody answered it in three minutes. */
   elevate(script: string): Promise<'yes' | 'no' | 'late'>
@@ -28,6 +31,8 @@ export interface Sys {
 
 /** What modes do with lines; the hub does it. */
 export interface Lines {
+  /** Memory each line holds now, MB (with everything it started). Left out where it can't be read. */
+  weigh?(): Promise<Record<string, number>>
   /** Pause every line that can be picked up again and isn't busy. Says which, and which were busy. */
   pauseIdle(): { paused: string[]; busy: string[] }
   /** Pause these as they become idle: the ones paused, and the ones still busy. */
@@ -95,14 +100,23 @@ export function parseDword(out: string, name: string): number | null {
   return m ? parseInt(m[1]!, 16) : null
 }
 
-/** Services that are safe without: Windows works the same, only these do less. */
+/**
+ * Services that are safe without: Windows works the same, only these do less. Nothing else belongs
+ * here however often tweak lists name it: updates and downloads (wuauserv, DoSvc, which the Store and
+ * Game Pass use), Xbox and Gaming Services, Program Compatibility Assistant (older games), Office,
+ * diagnostics the network repair uses (DPS), printing, security.
+ */
 const SERVICES = [
-  // Search indexing, preloading programs into memory, diagnostics, offline maps.
+  // Search indexing, preloading programs into memory, usage reporting, offline maps.
   'WSearch',
   'SysMain',
   'DiagTrack',
-  'MapsBroker'
+  'MapsBroker',
+  // Scans your programs and drivers in the background and reports them to Microsoft.
+  'InventorySvc'
 ] as const
+/** SysMain also runs memory compression, which a game needs when memory is short. */
+const SYSMAIN_MIN_GB = 15
 interface Service {
   name: string
   start: number
@@ -251,6 +265,7 @@ export const realSys = (): Sys => {
     new Promise((resolve) => execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, out, err) => resolve({ ok: !e, ...(e?.killed ? { late: true } : {}), out: e ? `${out ?? ''}${err ?? ''}` : String(out ?? '') })))
   return {
     platform: process.platform,
+    memGb: os.totalmem() / 1024 ** 3,
     run,
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
     elevate: async (what) => {
@@ -404,11 +419,11 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
     {
       id: 'services',
       label: 'Stop background services',
-      hint: 'File indexing (Windows Search), SysMain, diagnostics tracking and offline maps stay off, also after a restart, until you leave gaming mode. Mostly fewer stutters. Searching for files is slower meanwhile.',
+      hint: 'Only Microsoft ones that are safe to do without: file indexing, preloading programs (with 16 GB or more), usage reporting, compatibility scans and offline maps. They stay off until you leave gaming mode, also after a restart. Mostly fewer stutters; searching for files is slower meanwhile.',
       platforms: ['win32'],
       modes: { game: true },
       plan: async () => {
-        const list = (await services()).filter((s) => s.start === 2 || s.start === 3)
+        const list = (await services()).filter((s) => (s.start === 2 || s.start === 3) && (s.name !== 'SysMain' || sys.memGb >= SYSMAIN_MIN_GB))
         return list.length ? { saved: list } : { note: 'Already off.' }
       },
       admin: {
@@ -498,9 +513,15 @@ interface Stored {
   /** Programs a mode closed, to open again. */
   closed: { name: string; path: string }[]
   notes: Record<string, { text: string; failed?: boolean }>
+  /** Busy lines to pause once they're done, and what the paused ones held (MB). */
+  later?: string[]
+  freed?: number
 }
 const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {} }, apps: [], saved: {}, closed: [], notes: {} })
 const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode' }
+
+/** ", 4.1 GB freed", once it's enough to mention. */
+export const gained = (mb = 0): string => (mb >= 100 ? `, about ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb / 10) * 10} MB`} freed` : '')
 
 function load(file: string): Stored {
   const e = EMPTY()
@@ -515,7 +536,9 @@ function load(file: string): Stored {
       apps: Array.isArray(v.apps) ? v.apps.filter((x): x is string => typeof x === 'string') : [],
       saved: obj(v.saved, {}),
       closed: Array.isArray(v.closed) ? v.closed.filter((x) => typeof x?.path === 'string' && typeof x.name === 'string') : [],
-      notes: obj(v.notes, {})
+      notes: obj(v.notes, {}),
+      ...(Array.isArray(v.later) ? { later: v.later.filter((x): x is string => typeof x === 'string') } : {}),
+      ...(typeof v.freed === 'number' ? { freed: v.freed } : {})
     }
   } catch {
     return e
@@ -533,8 +556,8 @@ export class Modes {
   private s: Stored
   private all: Step[]
   private turn: Promise<unknown> = Promise.resolve()
-  /** Busy lines to pause once they're done. */
-  private later: string[] = []
+  /** What each line held when gaming started, MB, for the ones that pause later. */
+  private held: Record<string, number> = {}
   private awake: Awake
 
   constructor(
@@ -563,12 +586,14 @@ export class Modes {
 
   /** Every few seconds: pause lines that have finished, and stay awake only while lines run. */
   tick(): void {
-    if (this.later.length && 'lines' in this.s.saved) {
-      const r = this.lines.pauseDone(this.later)
-      this.later = r.busy
-      if (r.paused.length) {
-        this.s.saved.lines = [...(this.s.saved.lines as string[]), ...r.paused]
+    if (this.s.later?.length && 'lines' in this.s.saved) {
+      const before = this.s.later.length
+      const r = this.lines.pauseDone(this.s.later)
+      this.s.later = r.busy
+      if (r.paused.length || r.busy.length !== before) {
+        this.notePaused(r.paused)
         this.save()
+        this.changed()
       }
     }
     this.awake.want('awake' in this.s.saved && this.lines.live() > 0)
@@ -576,6 +601,17 @@ export class Modes {
 
   stop(): void {
     this.awake.want(false)
+  }
+
+  /** Remember these as paused by gaming mode, and say what that came to. */
+  private notePaused(ids: string[]): void {
+    const all = [...new Set([...(this.s.saved.lines as string[]), ...ids])]
+    this.s.saved.lines = all
+    this.s.freed = (this.s.freed ?? 0) + ids.reduce((n, id) => n + (this.held[id] ?? 0), 0)
+    const n = this.s.later?.length ?? 0
+    this.s.notes.lines = {
+      text: `${all.length ? `Paused ${all.length}${gained(this.s.freed)}.` : 'None were idle.'}${n ? ` ${n} still busy; ${n === 1 ? 'it pauses' : 'they pause'} when done.` : ''}`
+    }
   }
 
   private save(): void {
@@ -646,7 +682,7 @@ export class Modes {
         else prompt.push({ step, on: false, text: step.admin.off(saved) })
       } else
         try {
-          if (step.id === 'lines') this.later = []
+          if (step.id === 'lines') this.s.later = this.s.freed = undefined
           await step.undo?.(saved)
           delete this.s.saved[step.id]
           delete this.s.notes[step.id]
@@ -678,12 +714,13 @@ export class Modes {
           throw e
         }
         if (step.id === 'lines') {
+          // Weighed before they go; a slow reading doesn't hold up the game.
+          this.held = (await Promise.race([this.lines.weigh?.().catch(() => undefined), this.sys.wait(4000)])) || {}
           const r = this.lines.pauseIdle()
-          this.s.saved.lines = r.paused
-          this.later = r.busy
-          if (r.paused.length) done.push(`paused ${r.paused.length} line${r.paused.length === 1 ? '' : 's'}`)
-          const n = r.busy.length
-          this.s.notes.lines = { text: `${r.paused.length ? `Paused ${r.paused.length}.` : 'None were idle.'}${n ? ` ${n} still working; ${n === 1 ? 'it pauses' : 'they pause'} when done.` : ''}` }
+          this.s.later = r.busy
+          this.s.freed = 0
+          this.notePaused(r.paused)
+          if (r.paused.length) done.push(`paused ${r.paused.length} line${r.paused.length === 1 ? '' : 's'}${gained(this.s.freed)}`)
         }
       } catch (e) {
         this.s.notes[step.id] = { text: (e as Error).message, failed: true }

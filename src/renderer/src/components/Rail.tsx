@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Plus, Radio, Settings as Cog, UserRound } from 'lucide-react'
+import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { Machines } from './Machines'
 import { activeHubId, savedHubs, setActiveHubId, resolveTarget } from '@/lib/hubs'
-import { isDesktop } from '@/lib/platform'
+import { useHalfMinute } from '@/lib/clock'
+import { isDesktop, isMac } from '@/lib/platform'
 import { keys } from '@/lib/shortcuts'
-import { lineSubtitle, openGeneral, openLine } from '@/lib/lines'
+import { lineSubtitle, openGeneral, openLine, useKeepsRemoved } from '@/lib/lines'
+import { clearPick, pick } from '@/lib/pick'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
 import { kidsKey, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
 import { GroupMemory } from './GroupMemory'
@@ -16,6 +18,8 @@ import { LineContextMenu } from './LineMenu'
 import { SessionLamp } from './Lamp'
 import { Menu, MenuDivider, MenuHeading, MenuItem } from './Menu'
 import { Avatar } from './People'
+import { PickBar, PickMenu } from './PickMenu'
+import { LastWorked, openRemoved } from './Removed'
 import { ThemeToggle } from './ui'
 import { openActivity } from './Activity'
 import { ResourceHud } from './Resources'
@@ -110,17 +114,26 @@ function Lines() {
   // Ctrl+Alt+1–9 count the rows you can see, top to bottom.
   const numbers = new Map(railOrder(sections, view.collapsed, true).map((s, i) => [s.id, i + 1]))
   const grouped = view.group !== 'none'
+  const picking = useStore((s) => s.picked.length > 0)
+  const keeps = useKeepsRemoved()
+  const online = useStore((s) => s.conn === 'open')
 
   return (
-    <>
-      <div className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
-        <h2 className="label">Lines</h2>
-        <div className="group/h flex items-center">
-          {!grouped && total > 0 && <GroupMemory label="All lines" items={sections[0]?.items ?? []} />}
-          {total > 0 && <ViewMenu view={view} />}
+    // Escape lets go of the picked lines; the rows hold the keyboard while you pick.
+    <div onKeyDown={(e) => e.key === 'Escape' && clearPick()}>
+      {picking ? (
+        <PickBar />
+      ) : (
+        <div className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
+          <h2 className="label">Lines</h2>
+          <div className="group/h flex items-center">
+            {!grouped && total > 0 && <GroupMemory label="All lines" items={sections[0]?.items ?? []} />}
+            {total > 0 && <ViewMenu view={view} />}
+          </div>
         </div>
-      </div>
+      )}
       {total === 0 && <p className="px-3 pt-2 text-[12.5px] leading-relaxed text-smoke">No lines yet. Open one to see it here.</p>}
+      {total === 0 && keeps && online && <LastWorked />}
       {sections.map((g) =>
         grouped ? (
           <Section key={g.key} g={g} open={!shut.has(g.key)} numbers={numbers} inGroup={view.group === 'project'} />
@@ -137,12 +150,13 @@ function Lines() {
           <Eye size={13} aria-hidden /> Show {hidden} ended line{hidden === 1 ? '' : 's'}
         </button>
       )}
-    </>
+    </div>
   )
 }
 
 function ViewMenu({ view }: { view: RailView }) {
   const [open, setOpen] = useState(false)
+  const keeps = useKeepsRemoved()
   return (
     <div className="relative">
       <button
@@ -175,6 +189,11 @@ function ViewMenu({ view }: { view: RailView }) {
         <MenuItem kind="checkbox" checked={view.ended} icon={<Tick on={view.ended} />} onClick={() => setRailView({ ended: !view.ended })}>
           Show ended lines
         </MenuItem>
+        {keeps && (
+          <MenuItem icon={<Undo2 size={14} />} onClick={openRemoved}>
+            Put back removed lines…
+          </MenuItem>
+        )}
         {view.collapsed.length > 0 && (
           <MenuItem icon={<ChevronsUpDown size={14} />} onClick={() => setRailView({ collapsed: [] })}>
             Unfold all groups
@@ -259,7 +278,7 @@ function Rows({ g, numbers, inGroup }: { g: RailSection; numbers: Map<string, nu
         const through: number[] = []
         for (let l = 1; l < level; l++) if (more(l)) through.push(l)
         return (
-          <LineRow key={s.id} s={s} n={numbers.get(s.id) ?? 99} inGroup={inGroup} depth={depth} last={level > 0 && !more(level)} through={through} nested={!!under} kids={g.kids[s.id] ?? 0} groupSide={g.side} />
+          <LineRow key={s.id} s={s} n={numbers.get(s.id) ?? 99} inGroup={inGroup} depth={depth} last={level > 0 && !more(level)} through={through.join()} nested={!!under} kids={g.kids[s.id] ?? 0} groupSide={g.side} />
         )
       })}
     </>
@@ -281,7 +300,8 @@ function SideTag({ side }: { side: Side }) {
 const STEP = 16
 const MAX_DEPTH = 3
 
-function LineRow({
+/** Drawn again only when its own line changes: agents report several times a second, each about one line. */
+const LineRow = memo(function LineRow({
   s,
   n,
   inGroup,
@@ -289,7 +309,7 @@ function LineRow({
   last = false,
   nested = false,
   kids = 0,
-  through = [],
+  through = '',
   groupSide
 }: {
   s: SessionInfo
@@ -299,8 +319,8 @@ function LineRow({
   last?: boolean
   nested?: boolean
   kids?: number
-  /** Shallower levels whose guide runs on past this row. */
-  through?: number[]
+  /** Shallower levels whose guide runs on past this row ("1,2"; text, so an equal one counts as the same). */
+  through?: string
   /** Where the group's lines run, when its header already says so. */
   groupSide?: Side
 }) {
@@ -308,15 +328,14 @@ function LineRow({
   const folded = useStore((st) => st.railView.collapsed.includes(kidsKey(s.id)))
   const active = useStore((st) => st.panes[st.focused] === s.id)
   const visible = useStore((st) => st.panes.includes(s.id))
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 30000)
-    return () => clearInterval(t)
-  }, [])
+  const picked = useStore((st) => st.picked.includes(s.id))
+  useHalfMinute()
 
   const meta = lineSubtitle(s, inGroup)
   // Right-click (or the context-menu key) opens the line's menu at the pointer.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  // The menu reads a lot about its line: it's made the first time it's asked for, not for every row.
+  const [asked, setAsked] = useState<'one' | 'many' | null>(null)
   // Rename and Change call sign from that menu edit right here in the row.
   const [editing, setEditing] = useState<'title' | 'name' | null>(null)
   const commit = (v: string): void => {
@@ -339,11 +358,24 @@ function LineRow({
     <div
       className="line-row"
       data-active={active}
+      data-picked={picked || undefined}
       style={{ '--lamp': s.color, paddingLeft: 12 + level * STEP } as React.CSSProperties}
       data-depth={level || undefined}
-      onClick={() => !editing && showSession(s.id)}
+      // Shift + click would also select the text in between.
+      onMouseDown={(e) => e.shiftKey && !editing && e.preventDefault()}
+      onClick={(e) => {
+        if (editing) return
+        if (isMac ? e.metaKey : e.ctrlKey) return pick(s.id, 'one')
+        if (e.shiftKey) return pick(s.id, 'range')
+        clearPick()
+        showSession(s.id)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
+        // On a picked line the menu is for all of them; anywhere else the picking is over.
+        const many = picked && useStore.getState().picked.length > 1
+        if (!many) clearPick()
+        setAsked(many ? 'many' : 'one')
         // From the keyboard there's no pointer: open it under the row instead.
         const r = e.currentTarget.getBoundingClientRect()
         setMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 12, y: r.bottom })
@@ -352,11 +384,19 @@ function LineRow({
       tabIndex={0}
       aria-haspopup="menu"
       aria-expanded={!!menu}
-      onKeyDown={(e) => e.key === 'Enter' && !editing && showSession(s.id)}
+      aria-pressed={picked || undefined}
+      onKeyDown={(e) => {
+        if (editing || (e.key !== 'Enter' && e.key !== ' ')) return
+        e.preventDefault()
+        if (e.ctrlKey || e.metaKey) return pick(s.id, 'one')
+        if (e.shiftKey) return pick(s.id, 'range')
+        clearPick()
+        showSession(s.id)
+      }}
     >
       {level > 0 && (
         <>
-          {through.map((l) => (
+          {through.split(',').filter(Boolean).map(Number).map((l) => (
             <span key={l} aria-hidden className="tree-line top-0 bottom-0 w-px" style={{ left: 18 + (l - 1) * STEP }} />
           ))}
           {/* Down from the parent's lamp, then across to this one. */}
@@ -402,7 +442,8 @@ function LineRow({
         {n <= 9 && !editing && <Kbd s={{ a: 'goto', n }} className="hint" />}
         {kids > 0 && !editing && <span aria-hidden className="w-[34px]" />}
       </span>
-      <LineContextMenu s={s} at={menu} onClose={() => setMenu(null)} onEdit={setEditing} />
+      {asked === 'one' && <LineContextMenu s={s} at={menu} onClose={() => setMenu(null)} onEdit={setEditing} />}
+      {asked === 'many' && <PickMenu at={menu} onClose={() => setMenu(null)} />}
     </div>
         {kids > 0 && !editing && (
           <button
@@ -418,7 +459,7 @@ function LineRow({
         )}
     </motion.div>
   )
-}
+})
 
 function HubHeader() {
   const hubName = useStore((s) => s.hubName)

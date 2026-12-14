@@ -75,6 +75,15 @@ export function detectStep(screen: string[]): string | undefined {
   return undefined
 }
 
+/**
+ * Something the agent started still runs behind its prompt: "1 shell", "2 background tasks",
+ * "1 shell still running", "1 monitor". Only the last lines count; further up it's history.
+ */
+export function backgroundWork(screen: string[]): boolean {
+  const foot = screen.filter((l) => l.trim()).slice(-8)
+  return foot.some((l) => /(^|[^\w.])[1-9]\d*\s+(?:(?:background|local|running|remote|active)\s+){0,2}(?:shells?|bash(?:es)?|tasks?|agents?|monitors?|terminals?|processes|commands?)(?=$|\s*(?:still running|running|in the background|in background)|\s*[·•,│|)]|\s{2,})/iu.test(l))
+}
+
 const CONFLICT = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
 
 /** Which group a porcelain `XY` code belongs to (a file can be both staged and unstaged). */

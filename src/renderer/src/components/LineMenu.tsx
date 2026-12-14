@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListX } from 'lucide-react'
+import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListChecks, ListX } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
@@ -8,7 +8,8 @@ import { openFolder, opensHere } from '@/lib/open'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { useRepo } from '@/lib/repo'
 import { memText } from '@/lib/groupMemory'
-import { isShell, removeFromList } from '@/lib/lines'
+import { isShell, removeLines } from '@/lib/lines'
+import { pickFamily } from '@/lib/pick'
 import { useCanPause } from '@/lib/resources'
 import { setAgents, useCanSsh } from '@/lib/ssh'
 import { showSession, splitPane, toast, useStore } from '@/lib/store'
@@ -16,8 +17,8 @@ import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem } from './Menu'
 
 const WIDTH = 280
-/** About how tall the menu is with every item (17 rows, 4 dividers, padding). */
-const TALL = 632
+/** About how tall the menu is with every item (18 rows, 4 dividers, padding). */
+const TALL = 664
 
 /**
  * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
@@ -46,6 +47,7 @@ export function LineContextMenu({
   const repo = useRepo(s.id, !!at)
   const mb = useStore((st) => st.resources?.lines?.[s.id])
   const canSsh = useCanSsh()
+  const hasKids = useStore((st) => Object.values(st.sessions).some((x) => x.parent?.id === s.id))
 
   const copy = (text: string, what: string): void => {
     void navigator.clipboard
@@ -123,6 +125,11 @@ export function LineContextMenu({
             Lines it opened
           </MenuItem>
         )}
+        {hasKids && (
+          <MenuItem icon={<ListChecks size={14} />} onClick={() => pickFamily(s.id)}>
+            Select it with those lines
+          </MenuItem>
+        )}
         {hasEditor() && !s.ssh && (
           <MenuItem
             icon={<FilePenLine size={14} />}
@@ -168,7 +175,7 @@ export function LineContextMenu({
         <MenuItem
           icon={<ListX size={14} />}
           hint={s.chatId && 'keeps the chat'}
-          onClick={() => removeFromList(s)}
+          onClick={() => removeLines([s])}
         >
           {ended ? 'Remove from list' : 'End and remove from list'}
         </MenuItem>

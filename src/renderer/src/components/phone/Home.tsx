@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, Eye, History as HistoryIcon, ListFilter, Plus, Search, Menu as MenuIcon } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
+import { useHalfMinute } from '@/lib/clock'
 import { kindLabel, limitLabel } from '@/lib/lines'
 import { ago } from '@/lib/platform'
 import { kidsKey, needsYou, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort } from '@/lib/railGroups'
@@ -29,7 +30,8 @@ export function Home({ open = null }: { open?: string | null }) {
   // Only what can be answered or decided gets a card; a line that merely finished keeps its ringing dot.
   const asking = all.filter((s) => s.state !== 'exited' && (s.menu || s.gate || (s.limit && !s.limit.warn)))
   const hidden = view.ended ? 0 : all.filter((s) => s.state === 'exited' && !s.paused).length
-  useMinute()
+  // "2m" under a line goes stale.
+  useHalfMinute()
 
   return (
     <div className="h-full">
@@ -74,15 +76,6 @@ export function Home({ open = null }: { open?: string | null }) {
       <LineActions id={acting} onClose={() => setActing(null)} />
     </div>
   )
-}
-
-/** "2m" under a line would go stale: look at the clock again now and then. */
-function useMinute(): void {
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 30_000)
-    return () => clearInterval(t)
-  }, [])
 }
 
 function Header({ all, onView, onMenu }: { all: SessionInfo[]; onView: () => void; onMenu: () => void }) {

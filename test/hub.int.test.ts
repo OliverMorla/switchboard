@@ -529,6 +529,55 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(fs.realpathSync((await c.wait('folder', (m) => m.rid === 640)).path)).toBe(fs.realpathSync(s.project?.path ?? s.cwd))
   }, 90000)
 
+  it('puts removed lines back where they were, without starting them', async () => {
+    const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
+    for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
+    const open = (name: string, as?: { id: string; key: string; name: string }): Promise<string> =>
+      new Promise((r) =>
+        execFile(process.execPath, [path.join(root, 'resources/cli/sb.mjs'), 'open', 'codex', '--name', name, '--json'], { env: { ...env, ...(as && { SWITCHBOARD_INBOX: path.join(data, 'inbox'), SWITCHBOARD_SESSION: as.id, SWITCHBOARD_KEY: as.key, SWITCHBOARD_NAME: as.name }) }, cwd: dir, timeout: 60000 }, (_e, out) => r(JSON.parse(out).data.id))
+      )
+    const lead = await open('lead')
+    const help = await open('help', hub.sessions.get(lead)!)
+    const was = hub.sessions.get(lead)!
+    await until(() => was.state === 'idle')
+    c.send({ t: 'rename', id: lead, title: 'Fix the login' })
+    await until(() => was.title === 'Fix the login')
+    const screen = path.join(data, 'screens', `${lead}.ans`)
+    for (const id of [lead, help]) c.send({ t: 'remove', id })
+    await until(() => !hub.sessions.has(lead) && !hub.sessions.has(help))
+    expect(fs.readFileSync(screen, 'utf8').length).toBeGreaterThan(0)
+
+    c.send({ t: 'removed', rid: 660 })
+    const { lines } = await c.wait('removed', (m) => m.rid === 660)
+    expect(lines.find((l) => l.id === lead)).toMatchObject({ name: 'lead', title: 'Fix the login' })
+    expect(lines.find((l) => l.id === help)).toMatchObject({ name: 'help', parent: { id: lead, name: 'lead' } })
+
+    // Someone took the name meanwhile. An id that isn't known is counted, not an error.
+    const other = await open('lead')
+    const live = [...hub.sessions.values()].filter((s) => s.alive).length
+    c.send({ t: 'bringBack', rid: 661, ids: [help, lead, 'nope000000', lead] })
+    const back = await c.wait('broughtBack', (m) => m.rid === 661)
+    expect(back.ids.sort()).toEqual([help, lead].sort())
+    expect(back.missed).toBe(1)
+    const s = hub.sessions.get(lead)!
+    expect(s.info()).toMatchObject({ name: 'lead-2', title: 'Fix the login', titled: true, state: 'exited', createdAt: was.createdAt })
+    expect(hub.sessions.get(help)!.parent).toEqual({ id: lead, name: 'lead-2' })
+    expect([...hub.sessions.values()].filter((x) => x.alive).length).toBe(live)
+    // Back in the list means gone from the other one, and it's the same line: it can be resumed.
+    c.send({ t: 'removed', rid: 662 })
+    expect((await c.wait('removed', (m) => m.rid === 662)).lines.filter((l) => [lead, help].includes(l.id))).toEqual([])
+    c.send({ t: 'resume', id: lead })
+    await until(() => hub.sessions.get(lead)!.alive)
+
+    for (const id of [lead, help, other]) c.send({ t: 'remove', id })
+    await until(() => ![lead, help, other].some((id) => hub.sessions.has(id)))
+    c.send({ t: 'forgetRemoved', rid: 663 })
+    await c.wait('removed', (m) => m.rid === 663)
+    expect(fs.existsSync(screen)).toBe(false)
+    c.send({ t: 'bringBack', rid: 664, ids: [lead] })
+    expect(await c.wait('broughtBack', (m) => m.rid === 664)).toMatchObject({ ids: [], missed: 1 })
+  }, 60000)
+
   it('pauses idle lines for gaming mode, and only those come back', async () => {
     const env: NodeJS.ProcessEnv = { ...process.env, SWITCHBOARD_URL: `ws://127.0.0.1:${hub.port}`, SWITCHBOARD_TOKEN: 'tok' }
     for (const k of ['SWITCHBOARD_SESSION', 'SWITCHBOARD_KEY', 'SWITCHBOARD_INBOX', 'SWITCHBOARD_NAME', 'SWITCHBOARD_AS']) delete env[k]
@@ -1490,4 +1539,115 @@ describe.skipIf(!pty)('hub end to end', () => {
     helper.parent = undefined
     expect((await deliver('boss', helper)).id).toBe(decoy.id)
   }, 20000)
+
+  it('pauses what has nothing to lose, and a message wakes it with its conversation', async () => {
+    // In a folder of its own: names are looked up per project.
+    const cwd = path.join(dir, 'nap')
+    fs.mkdirSync(cwd, { recursive: true })
+    const open = async (rid: number): Promise<import('../src/main/hub/session').Session> => {
+      c.send({ t: 'create', rid, cwd, cols: 100, rows: 30 })
+      return hub.sessions.get((await c.wait('created', (m) => m.rid === rid)).id)!
+    }
+    c.send({ t: 'focus', id: null, visible: false })
+    const [done, draft, shell, lead] = [await open(300), await open(301), await open(302), await open(303)]
+    for (const s of [done, draft, shell, lead]) await until(() => s.state === 'idle' && s.recentLines(40).some((l) => l.includes('ARGS')))
+    await sleep(2500) // what they print as they start counts as work for a moment
+    done.name = 'napper'
+    lead.name = 'lead'
+    // It finished while nobody watched: its lamp calls, but there's nothing to cut off.
+    ;(done as unknown as { ring(): void }).ring()
+    expect(done.state).toBe('waiting')
+    expect(done.busyWith).toBeUndefined()
+    draft.write('half a prom')
+    expect(draft.drafting).toBe(true)
+    ;(shell as unknown as { emitOut(d: string): void }).emitOut('\r\n  1 shell still running\r\n')
+    await until(() => shell.busyWith === 'background')
+    c.send({ t: 'focus', id: lead.id, visible: true })
+    await until(() => lead.watched)
+
+    c.send({ t: 'pauseIdle', rid: 310 })
+    expect((await c.wait('done', (m) => m.rid === 310)).message).toMatch(/^Paused \d+ lines?/)
+    await until(() => !done.alive)
+    expect(done.info().paused).toBe(true)
+    expect([draft.alive, shell.alive, lead.alive]).toEqual([true, true, true])
+
+    // Asked for by name: the same line, not a new one that knows nothing.
+    const before = hub.sessions.size
+    type Inside = { deliver(me: unknown, o: { to: string; text: string; from: unknown; attach: boolean; byAgent: boolean }): Promise<{ id: string }>; config: { data: { people: unknown[]; options: { pauseIdleHours: number } } }; pauseStale(now: number): Promise<void> }
+    const inside = hub as unknown as Inside
+    expect((await inside.deliver(inside.config.data.people[0], { to: '@napper', text: 'carry on', from: lead, attach: false, byAgent: true })).id).toBe(done.id)
+    expect(hub.sessions.size).toBe(before)
+    expect(done.alive).toBe(true)
+    await until(() => done.recentLines(40).some((l) => l.includes('GOT: Message from @lead')), 25000)
+    // Its opener is found by name too, paused and in another folder.
+    lead.parent = { id: done.id, name: 'napper' }
+    await until(() => !done.busyWith, 15000)
+    done.pause()
+    await until(() => !done.alive)
+    const far = path.join(dir, 'elsewhere')
+    fs.mkdirSync(far, { recursive: true })
+    const wasCwd = lead.cwd
+    lead.cwd = far
+    expect((await inside.deliver(inside.config.data.people[0], { to: '@napper', text: 'all done', from: lead, attach: false, byAgent: true })).id).toBe(done.id)
+    lead.cwd = wasCwd
+    expect(hub.sessions.size).toBe(before)
+
+    // On its own, after the hours picked; never when that's off.
+    await until(() => !done.busyWith, 15000)
+    const later = Date.now() + 3 * 3600_000
+    await inside.pauseStale(later)
+    expect(done.alive).toBe(true)
+    c.send({ t: 'setOptions', options: { pauseIdleHours: 2 } })
+    await until(() => inside.config.data.options.pauseIdleHours === 2)
+    await inside.pauseStale(Date.now() + 3600_000)
+    expect(done.alive).toBe(true)
+    await inside.pauseStale(later)
+    await until(() => !done.alive)
+    expect([draft.alive, shell.alive, lead.alive]).toEqual([true, true, true])
+    c.send({ t: 'setOptions', options: { pauseIdleHours: 0 } })
+    for (const s of [done, draft, shell, lead]) c.send({ t: 'remove', id: s.id })
+    await until(() => !hub.sessions.has(lead.id))
+  }, 90000)
+
+  it('refuses a second hub on the same data folder', async () => {
+    const two = new Hub({ dataDir: data, staticDir: stat, resourcesDir: path.join(root, 'resources'), version: 'two' })
+    await expect(two.start()).rejects.toThrow(/already running/)
+  }, 30000)
+
+  it('lets go of clients that vanished, and sends a slow one the screen instead of a backlog', async () => {
+    type Inner = { ws: { bufferedAmount: number }; answered: boolean; attached: Set<string>; behind: Set<string> }
+    const inside = hub as unknown as { clients: Set<Inner>; checkClients(): void }
+    const known = new Set(inside.clients)
+    const x = new Client(hub.port, 'tok')
+    await x.open()
+    await x.wait('welcome')
+    x.send({ t: 'signIn', personId: adminId })
+    await x.wait('welcome', (m) => m.me?.id === adminId)
+    const it = [...inside.clients].find((k) => !known.has(k))!
+    c.send({ t: 'create', rid: 320, cols: 100, rows: 30 })
+    const id = (await c.wait('created', (m) => m.rid === 320)).id
+    const s = hub.sessions.get(id)!
+    x.send({ t: 'attach', id, cols: 100, rows: 30 })
+    await until(() => it.attached.has(id))
+    let queued = 9 * 1024 * 1024
+    Object.defineProperty(it.ws, 'bufferedAmount', { configurable: true, get: () => queued })
+    ;(s as unknown as { emit(e: string, d: string): void }).emit('data', 'lost in the backlog')
+    expect(it.behind.has(id)).toBe(true)
+    const shots = x.msgs.filter((m) => m.t === 'snapshot').length
+    queued = 0
+    await until(() => it.attached.has(id) && x.msgs.filter((m) => m.t === 'snapshot').length > shots)
+    expect(x.msgs.some((m) => m.t === 'out' && m.data.includes('lost in the backlog'))).toBe(false)
+
+    // Answering clients stay; one that stopped answering goes at the next check.
+    inside.checkClients()
+    await until(() => it.answered)
+    ;(x.ws as unknown as { _socket: { pause(): void } })._socket.pause()
+    inside.checkClients()
+    await sleep(200)
+    expect(it.answered).toBe(false)
+    inside.checkClients()
+    await until(() => !inside.clients.has(it))
+    expect(c.ws.readyState).toBe(WebSocket.OPEN)
+    c.send({ t: 'remove', id })
+  }, 30000)
 })
