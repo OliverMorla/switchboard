@@ -2,8 +2,11 @@
 // Started by the desktop app with ELECTRON_RUN_AS_NODE, so it needs no separate Node install.
 import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
+import { diag, errorText, watchSelf } from './hub/diag'
 import { AlreadyRunning, Hub } from './hub/hub'
+import { LAST_WORDS } from './hub-process'
 import { setHelperDir } from './winhelper'
 
 const dataDir = process.env.SB_DATA_DIR
@@ -16,16 +19,7 @@ if (!dataDir || !staticDir || !resourcesDir) {
 }
 
 const lockFile = path.join(dataDir, 'hub.json')
-const logFile = path.join(dataDir, 'hub.log')
-
-function log(...parts: unknown[]): void {
-  try {
-    if (fs.existsSync(logFile) && fs.statSync(logFile).size > 2 * 1024 * 1024) fs.renameSync(logFile, `${logFile}.1`)
-    fs.appendFileSync(logFile, `${new Date().toISOString()} ${parts.map((p) => (p instanceof Error ? p.stack : String(p))).join(' ')}\n`)
-  } catch {
-    /* nowhere left to report it */
-  }
-}
+diag.open(path.join(dataDir, 'logs', 'hub.log'))
 
 /** Is a hub already answering on the port it wrote down? */
 function running(): Promise<boolean> {
@@ -46,21 +40,41 @@ function running(): Promise<boolean> {
   })
 }
 
+/** A hub that stopped on purpose leaves nothing behind. One that didn't: say so, with whatever its engine said last. */
+function howItEnded(): void {
+  try {
+    const { pid, version: was } = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
+    if (pid !== process.pid) diag.warn('hub', 'the last one ended without stopping: a crash, a restart of the computer, or something ended it', { pid, version: was })
+  } catch {
+    /* stopped on purpose, or never ran */
+  }
+  const file = path.join(dataDir!, 'logs', LAST_WORDS)
+  try {
+    const text = fs.readFileSync(file, 'utf8').trim()
+    if (text) diag.error('hub', `the last one's engine said: ${text.slice(-4000)}`)
+    fs.truncateSync(file)
+  } catch {
+    /* nothing said */
+  }
+}
+
 async function main(): Promise<void> {
   if (await running()) return process.exit(0)
   // The memory cap's helper is built here once, like the desktop app's (winhelper.ts).
   setHelperDir(dataDir!)
+  howItEnded()
   const hub = new Hub({ dataDir: dataDir!, staticDir: staticDir!, resourcesDir: resourcesDir!, version })
   await hub.start()
   fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, port: hub.port, version }))
-  log(`hub ${version} listening on 127.0.0.1:${hub.port}`)
+  diag.info('hub', `${version} listening on 127.0.0.1:${hub.port}`, { pid: process.pid, os: `${process.platform} ${os.release()}`, arch: process.arch, node: process.versions.node, electron: process.versions.electron, memGb: Math.round(os.totalmem() / 1024 ** 3), cpus: os.cpus().length, tookMs: Math.round(performance.now()) })
+  watchSelf('hub', () => hub.vitals())
 
   let stopping = false
   const stop = async (why: string): Promise<void> => {
     if (stopping) return
     stopping = true
-    log(`stopping: ${why}`)
-    await hub.stop().catch((e) => log(e))
+    diag.info('hub', `stopping: ${why}`)
+    await hub.stop().catch((e) => diag.error('hub', e))
     try {
       if (JSON.parse(fs.readFileSync(lockFile, 'utf8')).pid === process.pid) fs.rmSync(lockFile, { force: true })
     } catch {
@@ -78,12 +92,13 @@ async function main(): Promise<void> {
 }
 
 // One bad message must not end everyone's lines; log it and keep serving.
-process.on('uncaughtException', (e) => log('uncaught', e))
-process.on('unhandledRejection', (e) => log('unhandled', e))
+process.on('uncaughtException', (e) => diag.error('uncaught', e))
+process.on('unhandledRejection', (e) => diag.error('unhandled', e))
+process.on('warning', (w) => diag.warn('node', errorText(w)))
 
 main().catch((e) => {
   // Two were started at the same moment: the first one serves.
   if (e instanceof AlreadyRunning) process.exit(0)
-  log('failed to start', e)
+  diag.error('start', e)
   process.exit(1)
 })

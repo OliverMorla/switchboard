@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { MEMORY_STEPS, type ApprovalRule, type MemoryInfo, type ResearchKey } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { setUi, useStore } from '@/lib/store'
-import { useHasResources } from '@/lib/resources'
+import { setUi, toast, useStore } from '@/lib/store'
+import { useHasResources, useResources } from '@/lib/resources'
 import { Row, Section, Switch } from './ui'
 
 const RULES: { id: ApprovalRule; label: string; what: string }[] = [
@@ -158,6 +158,42 @@ function leftover(m: MemoryInfo): string {
     : `Agents can use up to ${gb(Math.min(most, m.totalGb))} together, which is all of this computer’s ${gb(m.totalGb)}. Lower one of the caps to keep room for games.`
 }
 
+/** Windows gives the processor's temperature only to a program with a driver for it: set that up, or take it out. */
+function CpuSensorRow() {
+  const i = useResources()
+  const admin = useStore((s) => !!s.me?.admin)
+  const host = useStore((s) => (s.hub?.local ? 'this computer' : (s.hub?.hostname ?? 'the computer')))
+  const [busy, setBusy] = useState(false)
+  if (!i?.cpuSensor || !admin) return null
+  const on = i.cpuSensor === 'on'
+  const set = async (): Promise<void> => {
+    setBusy(true)
+    const r = await hub.ask((rid) => ({ t: 'cpuSensor', rid, on: !on }))
+    setBusy(false)
+    if (!r) return
+    toast(r.message ?? 'Done')
+    if (!on) setUi({ resourceTemps: true })
+  }
+  return (
+    <Row
+      label="Processor temperature"
+      hint={
+        busy
+          ? `Windows asks for permission on ${host}. Then it takes about a minute.`
+          : on
+            ? i.cpuTemp !== undefined
+              ? `${i.cpuTemp} °C now.`
+              : 'Set up, but there’s no reading right now.'
+            : 'Windows needs a driver for this one. Installs PawnIO and Libre Hardware Monitor’s sensor reader, with no window of its own. A few games with strict anti-cheat object to sensor drivers; you can remove it here.'
+      }
+    >
+      <button className="btn" disabled={busy} onClick={() => void set()}>
+        {busy ? 'Waiting…' : on ? 'Remove' : 'Set up'}
+      </button>
+    </Row>
+  )
+}
+
 /** The small meters at the foot of the sidebar, on this device. Phones have no sidebar. */
 function ReadingsSection() {
   const on = useStore((s) => s.ui.resourceHud)
@@ -170,9 +206,10 @@ function ReadingsSection() {
           <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk, with details on click. Applies to this device only.">
             <Switch label="Show computer readings in the sidebar" on={on} onChange={(v) => setUi({ resourceHud: v })} />
           </Row>
-          <Row label="Show temperatures" hint="Next to the percentages. On Windows the processor’s needs Libre Hardware Monitor running, with its web server turned on.">
+          <Row label="Show temperatures" hint="Next to the percentages.">
             <Switch label="Show temperatures" on={temps} disabled={!on} onChange={(v) => setUi({ resourceTemps: v })} />
           </Row>
+          <CpuSensorRow />
         </div>
       </Section>
     </div>

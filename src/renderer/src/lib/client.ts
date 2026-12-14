@@ -328,6 +328,8 @@ class HubClient {
         return this.settle(m.rid, m.path)
       case 'specs':
         return this.settle(m.rid, m.specs)
+      case 'logs':
+        return this.settle(m.rid, m.lines)
       case 'perf':
         return this.settle(m.rid, { state: m.state, message: m.message })
       case 'files':
@@ -646,10 +648,18 @@ class HubClient {
   setMemory(caps: { windowsGb?: number; wslGb?: number }): Promise<MemoryInfo | null> {
     return this.request((rid) => ({ t: 'setMemory', rid, ...caps }))
   }
-  /** Get readings of how busy the computer is every few seconds (into the store); use `useResources` for that. */
   /** What the hub's computer is made of. */
   specs(): Promise<SystemSpecs | null> {
     return this.request((rid) => ({ t: 'specs', rid }))
+  }
+  /** The newest entries of Switchboard's own logs. */
+  logs(lines: number, problems = false): Promise<string[] | null> {
+    return this.request((rid) => ({ t: 'logs', rid, lines, problems }))
+  }
+  /** Put something that went wrong in this window into the hub's log, when it's there to hear it. */
+  report(text: string): void {
+    const s = useStore.getState()
+    if (s.conn === 'open' && s.me && (s.hub?.api ?? 1) >= 7) this.send({ t: 'clientLog', text })
   }
   perf(): Promise<{ state: PerfState; message?: string } | null> {
     return this.request((rid) => ({ t: 'perf', rid }))

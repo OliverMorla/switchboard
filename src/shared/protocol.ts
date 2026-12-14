@@ -206,6 +206,10 @@ export interface ResourceInfo {
   envs: ResourceEnv[]
   /** Memory of each of your running lines, with everything it started, MB. Left out where it can't be read. */
   lines?: Record<string, number>
+  /** How much of the whole computer's processor each of your running lines uses, percent, for those that use any. */
+  lineCpu?: Record<string, number>
+  /** The processor's temperature can be set up here and isn't (Windows), or is. */
+  cpuSensor?: 'off' | 'on'
 }
 
 /** What the computer is made of (Settings → Performance). */
@@ -1163,6 +1167,12 @@ export type ClientMsg =
   | { t: 'openPath'; rid: number; id: string; text: string }
   /** What the computer is made of, and the modes (Settings → Performance). */
   | { t: 'specs'; rid: number }
+  /** The newest entries of Switchboard's own logs (the hub's and the desktop app's). Answered with `logs`. */
+  | { t: 'logs'; rid: number; lines?: number; problems?: boolean }
+  /** Something went wrong in a window or on a phone: into the hub's log, so there's one place to look. */
+  | { t: 'clientLog'; text: string }
+  /** Set up or remove the processor's temperature sensor (Windows). Its administrator prompt shows on that computer. */
+  | { t: 'cpuSensor'; rid: number; on: boolean }
   | { t: 'perf'; rid: number }
   /** Switch modes, or change what one does: `items` by id, `apps` the programs to close. */
   | { t: 'setPerf'; rid: number; mode?: PerfMode; which?: 'work' | 'game'; items?: Record<string, boolean>; apps?: string[] }
@@ -1259,7 +1269,7 @@ export type ClientMsg =
   /** Change a memory cap, in GB (0 = none). Answers with the new state. */
   | { t: 'setMemory'; rid: number; windowsGb?: number; wslGb?: number }
   /** How busy the computer is now (hub API 3). */
-  | { t: 'resources'; rid: number }
+  | { t: 'resources'; rid: number; busy?: boolean }
   /** Keep sending it every few seconds (`resources` without a rid), until turned off or disconnected. */
   | { t: 'watchResources'; on: boolean }
   | { t: 'telegramLink'; rid: number; token: string }
@@ -1341,6 +1351,7 @@ export type HubMsg =
   | { t: 'broughtBack'; rid: number; ids: string[]; missed: number }
   | { t: 'folder'; rid: number; path: string }
   | { t: 'specs'; rid: number; specs: SystemSpecs }
+  | { t: 'logs'; rid: number; lines: string[]; dir?: string }
   | { t: 'perf'; rid: number; state: PerfState; message?: string }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }

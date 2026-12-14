@@ -3,7 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import type { ResourceDisk, ResourceEnv, ResourceGpu, ResourceInfo, Room } from '../../shared/protocol'
 import { spawnWinHelper, type WinHelper } from '../winhelper'
-import { lineMemory, lineOwners, parseProcs, parsePs, PROC_LOOP, type Owners, type Proc, type Seen } from './line-memory'
+import { sensorInstalled, sensorTemp } from './cputemp'
+import { diag } from './diag'
+import { lineCpu, lineMemory, lineOwners, parseProcs, parsePs, PROC_LOOP, type CpuSeen, type Owners, type Proc, type Seen } from './line-memory'
 import { GiB, parseMeminfo, runningDistro, wslMemNow } from './memory'
 import { HID_TEMPS, hwmonTemp, linuxCpuTemp, MonitorApp, parseHidTemps, sane } from './temps'
 
@@ -49,6 +51,9 @@ export interface Raw {
   availGb: number
   cpu?: number
   cpuTemp?: number
+  cpuSensor?: 'off' | 'on'
+  /** Tests: processors to count with. */
+  cores?: number
   gpus: ResourceGpu[]
   disks: ResourceDisk[]
   /** WSL as seen from inside it. */
@@ -81,7 +86,34 @@ function perLine(raw: Raw, o: Owners, seen?: Seen): Record<string, number> {
   return Object.fromEntries([...sum].map(([id, kb]) => [id, Math.max(1, Math.round(kb / 1024))]))
 }
 
-export function buildInfo(raw: Raw, a: Around, at = Date.now(), seen?: Seen): ResourceInfo {
+/** A look at the processor older than this says what a line used for a while, not what it's using. */
+const LOOK_MS = 60_000
+
+/** Processor looks to compare with, one for each side. */
+export interface CpuLooks {
+  local?: CpuSeen
+  wsl?: CpuSeen
+  /** The last answer and the list it came from: some systems are asked less often than they're shown. */
+  from?: Proc[]
+  last?: Record<string, number>
+}
+
+/** Each running line's share of the computer's processor since the last look; only those that use some. */
+function perLineCpu(raw: Raw, o: Owners, looks: CpuLooks, at: number): Record<string, number> {
+  if (raw.procs && raw.procs === looks.from && looks.last) return looks.last
+  const sum = new Map<string, number>()
+  for (const [side, procs, owners] of [['local', raw.procs, o], ['wsl', raw.wslProcs, { roots: new Map(), ids: o.ids }]] as const) {
+    if (!procs) continue
+    const was = looks[side]
+    const r = lineCpu(procs, lineOwners(procs, owners), was && at - was.at < LOOK_MS ? was : undefined, at, raw.cores ?? os.cpus().length)
+    looks[side] = r.seen
+    for (const [id, n] of r.cpu) sum.set(id, (sum.get(id) ?? 0) + n)
+  }
+  looks.from = raw.procs
+  return (looks.last = Object.fromEntries([...sum].flatMap(([id, n]) => (n >= 0.5 ? [[id, pct(n)]] : []))))
+}
+
+export function buildInfo(raw: Raw, a: Around, at = Date.now(), seen?: Seen, looks?: CpuLooks): ResourceInfo {
   const envs: ResourceEnv[] = []
   {
     const left = Math.max(0, raw.availGb)
@@ -128,7 +160,8 @@ export function buildInfo(raw: Raw, a: Around, at = Date.now(), seen?: Seen): Re
     })
   }
   const lines = a.owners && (raw.procs || raw.wslProcs) ? perLine(raw, a.owners, seen) : undefined
-  return { at, ...(lines ? { lines } : {}), ...(raw.cpu !== undefined ? { cpu: pct(raw.cpu) } : {}), ...(raw.cpuTemp !== undefined ? { cpuTemp: raw.cpuTemp } : {}), gpus: raw.gpus, disks: raw.disks, envs }
+  const cpuOf = looks && a.owners && (raw.procs || raw.wslProcs) ? perLineCpu(raw, a.owners, looks, at) : undefined
+  return { at, ...(lines ? { lines } : {}), ...(cpuOf ? { lineCpu: cpuOf } : {}), ...(raw.cpuSensor ? { cpuSensor: raw.cpuSensor } : {}), ...(raw.cpu !== undefined ? { cpu: pct(raw.cpu) } : {}), ...(raw.cpuTemp !== undefined ? { cpuTemp: raw.cpuTemp } : {}), gpus: raw.gpus, disks: raw.disks, envs }
 }
 
 // ── Reading what the tools say ──────────────────────────────────────────────
@@ -147,7 +180,7 @@ export const cpuBetween = (a: CpuTimes, b: CpuTimes): number | undefined => (b.a
 
 /** The Windows helper's answer: processor, graphics cards, drives, and what WSL's machine holds. */
 export function parseWinSample(line: string): Pick<Raw, 'cpu' | 'gpus' | 'disks' | 'wslHeldGb' | 'procs'> | null {
-  let j: { procs?: [number, number, number, number][]; cpu?: number; gpus?: { name: string; pct: number; used: number; total: number; temp?: number }[]; disks?: { name: string; total: number; free: number; temp?: number }[]; wsl?: number }
+  let j: { procs?: [number, number, number, number, number?][]; cpu?: number; gpus?: { name: string; pct: number; used: number; total: number; temp?: number }[]; disks?: { name: string; total: number; free: number; temp?: number }[]; wsl?: number }
   try {
     j = JSON.parse(line)
   } catch {
@@ -169,7 +202,7 @@ export function parseWinSample(line: string): Pick<Raw, 'cpu' | 'gpus' | 'disks'
       })),
     disks: (j.disks ?? []).filter((d) => d.total > 0).map((d) => ({ name: d.name, usedGb: round1((d.total - d.free) / GiB), totalGb: round1(d.total / GiB), ...sane(d.temp) })),
     ...(typeof j.wsl === 'number' && j.wsl > 0 ? { wslHeldGb: round1(j.wsl / GiB) } : {}),
-    ...(j.procs?.length ? { procs: j.procs.map(([pid, ppid, kb, at]) => ({ pid, ppid, kb, at })) } : {})
+    ...(j.procs?.length ? { procs: j.procs.map(([pid, ppid, kb, at, ms]) => ({ pid, ppid, kb, at, ...(ms !== undefined ? { ms } : {}) })) } : {})
   }
 }
 
@@ -343,7 +376,7 @@ public static class SbRes {
 
   [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int cls, IntPtr buf, int size, out int need);
   static int room = 1 << 20;
-  // Every program in one call, as Task Manager reads them: [id, parent, own memory kB, start]. The
+  // Every program in one call, as Task Manager reads them: [id, parent, own memory kB, start, processor time ms]. The
   // offsets are SYSTEM_PROCESS_INFORMATION's on 64-bit Windows.
   static void Procs(StringBuilder o) {
     if (IntPtr.Size != 8) return;
@@ -367,7 +400,7 @@ public static class SbRes {
         long id = Marshal.ReadInt64(p, 80);
         if (id > 4) {
           // Tenths of a second are plenty to tell a reused id apart, and keep the numbers short.
-          o.Append(sep).Append('[').Append(N(id)).Append(',').Append(N(Marshal.ReadInt64(p, 88))).Append(',').Append(N(Marshal.ReadInt64(p, 8) / 1024)).Append(',').Append(N(Marshal.ReadInt64(p, 32) / 1000000)).Append(']');
+          o.Append(sep).Append('[').Append(N(id)).Append(',').Append(N(Marshal.ReadInt64(p, 88))).Append(',').Append(N(Marshal.ReadInt64(p, 8) / 1024)).Append(',').Append(N(Marshal.ReadInt64(p, 32) / 1000000)).Append(',').Append(N((Marshal.ReadInt64(p, 40) + Marshal.ReadInt64(p, 48)) / 10000)).Append(']');
           sep = ",";
         }
         int next = Marshal.ReadInt32(p, 0);
@@ -584,7 +617,7 @@ class WindowsSource implements Source {
     // The shell in WSL would keep it from ever shutting down, so it's only there while lines are.
     // Without them, what its machine holds is enough to show; someone who asks gets a single look.
     if (!wslLines) this.wsl.stop(true)
-    const [line, cpu, cpuTemp, inside] = await Promise.all([this.helper.ask(), this.cpu.read(), this.monitor.cpuTemp(), wslLines ? this.wsl.ask(8000, 'p') : asked ? wslMemNow() : undefined])
+    const [line, cpu, cpuTemp, inside] = await Promise.all([this.helper.ask(), this.cpu.read(), sensorTemp().then((t) => t ?? this.monitor.cpuTemp()), wslLines ? this.wsl.ask(8000, 'p') : asked ? wslMemNow() : undefined])
     const wsl = typeof inside === 'string' ? parseWslLine(inside) : (inside ?? undefined)
     const wslProcs = typeof inside === 'string' ? parseProcs(inside) : undefined
     const h = line ? parseWinSample(line) : null
@@ -593,6 +626,7 @@ class WindowsSource implements Source {
       availGb: os.freemem() / GiB,
       cpu: h?.cpu ?? cpu,
       ...(cpuTemp !== undefined ? { cpuTemp } : {}),
+      cpuSensor: cpuTemp !== undefined || sensorInstalled() ? 'on' : 'off',
       gpus: h?.gpus ?? [],
       disks: h?.disks?.length ? h.disks : some([await disk(`${process.env.SystemDrive ?? 'C:'}\\`, process.env.SystemDrive ?? 'C:')]),
       ...(wsl ? { wsl } : {}),
@@ -720,7 +754,7 @@ class MacSource implements Source {
   async sample(): Promise<Raw> {
     const totalGb = os.totalmem() / GiB
     if (!this.slow || Date.now() - this.slow.at > 10_000) {
-      const [vm, io, ps, hid] = await Promise.all([capture('/usr/bin/vm_stat', []), capture('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']), capture('/bin/ps', ['-axo', 'pid=,ppid=,rss=']), process.arch === 'arm64' ? capture('/usr/bin/osascript', ['-l', 'JavaScript', '-e', HID_TEMPS]) : ''])
+      const [vm, io, ps, hid] = await Promise.all([capture('/usr/bin/vm_stat', []), capture('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']), capture('/bin/ps', ['-axo', 'pid=,ppid=,rss=,time=']), process.arch === 'arm64' ? capture('/usr/bin/osascript', ['-l', 'JavaScript', '-e', HID_TEMPS]) : ''])
       this.slow = { at: Date.now(), usedGb: parseVmStat(vm), gpus: parseIoreg(io), procs: parsePs(ps), heat: parseHidTemps(hid) }
     }
     const { usedGb, gpus, procs, heat } = this.slow
@@ -759,6 +793,10 @@ export class ResourceMonitor<W extends object = object> {
   private now?: Promise<ResourceInfo>
   private looping = false
   private seen: Seen = new Map()
+  private looks: CpuLooks = {}
+  /** Readings in a row with the processor full, and when that was last put in the log. */
+  private full = 0
+  private fullSaid = 0
   private timer?: NodeJS.Timeout
   private rest?: NodeJS.Timeout
   private closed = false
@@ -780,7 +818,8 @@ export class ResourceMonitor<W extends object = object> {
     return (this.now ??= (async () => {
       try {
         const a = await this.around()
-        this.last = buildInfo(await this.source.sample({ wslLines: a.lines.wsl, asked }), a, Date.now(), this.seen)
+        this.last = buildInfo(await this.source.sample({ wslLines: a.lines.wsl, asked }), a, Date.now(), this.seen, this.looks)
+        this.noteFull(this.last)
         return this.last
       } finally {
         this.now = undefined
@@ -788,13 +827,25 @@ export class ResourceMonitor<W extends object = object> {
     })())
   }
 
+  /** For "why was it slow then?": the processor was full, and these lines kept it busy. */
+  private noteFull(i: ResourceInfo): void {
+    this.full = (i.cpu ?? 0) >= 95 ? this.full + 1 : 0
+    if (this.full < 5 || i.at - this.fullSaid < 10 * 60_000) return
+    this.fullSaid = i.at
+    diag.info('computer', `the processor is at ${i.cpu}%`, { lines: Object.fromEntries(Object.entries(i.lineCpu ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 5)), temp: i.cpuTemp })
+  }
+
   /**
    * One reading, always a new one: whoever asks may have just opened a line, and a watcher's sample
    * may not have looked inside WSL.
    */
-  async read(): Promise<ResourceInfo> {
+  async read(busy = false): Promise<ResourceInfo> {
     await this.now?.catch(() => {})
     try {
+      const i = await this.take(true)
+      // What each line uses of the processor takes two looks.
+      if (!busy || i.cpu === undefined || Object.keys(i.lineCpu ?? {}).length) return i
+      await new Promise((r) => setTimeout(r, 1000))
       return await this.take(true)
     } finally {
       this.settle()

@@ -94,6 +94,17 @@ export function readings(i: ResourceInfo | null): Reading[] {
   ]
 }
 
+/** What keeps the processor busy, in words: the line that uses most, or that it isn't your lines. Nothing while it's quiet. */
+export function busiest(i: ResourceInfo, sessions: Record<string, { name: string; projectName?: string }>): string | undefined {
+  if (!i.lineCpu || (i.cpu ?? 0) < 25) return undefined
+  const list = Object.entries(i.lineCpu).sort((a, b) => b[1] - a[1])
+  const all = list.reduce((n, [, p]) => n + p, 0)
+  const top = list.find(([id]) => sessions[id])
+  if (!top || all < i.cpu! / 4) return 'Mostly other programs, not your lines'
+  const s = sessions[top[0]]!
+  return `${top[1] >= i.cpu! / 2 ? 'Mostly' : 'Most from'} @${s.name}${s.projectName ? ` in ${s.projectName}` : ''}, ${top[1]}%`
+}
+
 /** The lines in a place, for the row under its memory. */
 export const linesIn = (e: ResourceEnv): string => (e.lines === 1 ? '1 line' : e.lines ? `${e.lines} lines` : 'No lines')
 

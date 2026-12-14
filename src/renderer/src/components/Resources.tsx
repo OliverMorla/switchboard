@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { EyeOff, SlidersHorizontal, Thermometer, TriangleAlert } from 'lucide-react'
 import { setUi, toast, useStore } from '@/lib/store'
 import { ModeSwitch } from './Performance'
-import { HIGH, isHot, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
+import type { ResourceInfo } from '@shared/protocol'
+import { busiest, HIGH, isHot, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
 
 /**
  * How busy the hub's computer is. `ResourceHud` is the desktop's: four small meters at the foot of
@@ -64,7 +65,7 @@ function Line({ name, long = name, value, pct, high, sub, large }: { name: strin
         <span className="flex-none text-fog tabular-nums">{value}</span>
       </div>
       {pct !== undefined && <Bar pct={pct} high={high} label={long} text={value} />}
-      {sub && <div className={`mt-1.5 text-fog ${large ? 'text-[14px]' : 'text-[12px]'}`}>{sub}</div>}
+      {sub && <div className={`mt-1.5 text-fog empty:hidden ${large ? 'text-[14px]' : 'text-[12px]'}`}>{sub}</div>}
     </div>
   )
 }
@@ -75,6 +76,24 @@ function Group({ title, large, children }: { title: string; large: boolean; chil
       <h3 className={`mb-2.5 font-medium text-fog ${large ? 'text-[14px]' : 'text-[12px]'}`}>{title}</h3>
       <div className="flex flex-col gap-4">{children}</div>
     </section>
+  )
+}
+
+/** Who keeps the processor busy, and the way to its temperature where Windows needs a driver for it (that setting isn't on phones). */
+function CpuSub({ i, offer }: { i: ResourceInfo; offer: boolean }) {
+  const who = useStore((s) => busiest(i, s.sessions))
+  const off = offer && i.cpuTemp === undefined && i.cpuSensor === 'off'
+  const admin = useStore((s) => !!s.me?.admin)
+  if (!who && !(off && admin)) return null
+  return (
+    <span className="flex flex-col items-start gap-1">
+      {who && <span>{who}</span>}
+      {off && admin && (
+        <button className="min-h-6 text-left text-fog underline decoration-rail-2 underline-offset-2 hover:text-chalk" onClick={() => useStore.setState({ settings: 'limits' })}>
+          Set up its temperature
+        </button>
+      )}
+    </span>
   )
 }
 
@@ -113,7 +132,7 @@ export function ResourceDetails({ large = false }: { large?: boolean }) {
       </Group>
       {(i.cpu !== undefined || i.gpus.length > 0) && (
         <Group title="Processor and graphics" large={large}>
-          {i.cpu !== undefined && <Line large={large} name="Processor" value={[`${i.cpu}%`, degrees('cpu', i.cpuTemp)].filter(Boolean).join(', ')} pct={i.cpu} high={i.cpu >= HIGH} />}
+          {i.cpu !== undefined && <Line large={large} name="Processor" value={[`${i.cpu}%`, degrees('cpu', i.cpuTemp)].filter(Boolean).join(', ')} pct={i.cpu} high={i.cpu >= HIGH} sub={<CpuSub i={i} offer={temps && !large} />} />}
           {i.gpus.map((g, n) => (
             <Line
               key={`${n}:${g.name}`}
@@ -148,6 +167,9 @@ export function ResourceHud() {
 
 function Hud() {
   const [open, setOpen] = useState(false)
+  const settings = useStore((s) => !!s.settings)
+  // Its links lead there; it would stay on top of it.
+  useEffect(() => void (settings && setOpen(false)), [settings])
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)

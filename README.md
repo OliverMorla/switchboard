@@ -219,6 +219,7 @@ Every line has a call sign (`@claude`, `@codex`, `@codex-2`; rename it from the 
 
 ```bash
 sb lines --all                                   # every line: call sign, agent, state, project, id
+sb logs [--problems] [-n 200]                    # Switchboard's own log: errors, crashes, freezes, memory over time
 sb resources                                     # memory on Windows and in WSL, CPU, GPU, disks: room for another line?
 sb projects add "C:\Users\me\Games\space-game"  # a project outside ~/projects (also /mnt/c/… or a WSL path)
 sb open codex --in space-game "Fix the build in apps/launcher" --wait 600   # start it, prompt it, wait for the answer
@@ -292,7 +293,9 @@ Settings → Limits:
 
 The foot of the sidebar shows memory, processor, graphics and disk use, for the computer the hub runs on. Click it for memory on Windows and in WSL apart, how much of its cap your lines use, each graphics card and each drive, and whether there's room for another line. The phone has the same in its menu. To hide it, use Hide in that panel, or the switch in Settings → Limits or Settings → Interface. The hub only measures while someone is looking or an agent asks.
 
-**Temperatures** stand beside the percentages: graphics cards of any brand and NVMe drives on Windows, and the chip and drive on Macs with Apple silicon. Windows doesn't let a program read the processor's temperature without a driver of its own, so Switchboard shows that one only while [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs with its web server on. The thermometer in the panel turns them off, as does the switch in Settings → Interface.
+**What's using the processor** is under its percentage: the line that keeps it busy, or that it's other programs. `sb resources` lists the busiest lines.
+
+**Temperatures** stand beside the percentages: graphics cards of any brand and NVMe drives on Windows, and the chip and drive on Macs with Apple silicon. Windows gives the processor's temperature only to a program with a driver for it, so that one is a button: Settings → Limits → Processor temperature → **Set up** installs the signed [PawnIO](https://pawnio.eu) driver and reads the sensor with [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)'s library, in a small task of its own, after Windows asks for permission. Both downloads are checked against a fixed checksum first. There's no window, tray icon or open port, it reads nothing but the processor's temperature, and **Remove** takes it all out again. A few games with strict anti-cheat object to sensor drivers. If you already run Libre Hardware Monitor with its web server on, Switchboard uses that. The thermometer in the panel turns them off, as does the switch in Settings → Interface.
 
 Agents see it too: `switchboard_resources`, or `sb resources` in any terminal, gives the numbers with a plain answer on whether another line fits. Opening a line (`switchboard_open`, `sb open`, `sb duplicate`, `sb split`) says so when memory there is nearly full, and opens it anyway.
 
@@ -411,7 +414,13 @@ The only thing Switchboard itself does on its own is the update check against th
 ## Files
 
 - Config: `%APPDATA%\switchboard\switchboard.json` (Windows), `~/Library/Application Support/switchboard/switchboard.json` (macOS). It holds the pairing token; Settings → Devices → Reset pairing rotates it.
-- Next to it: `lines.json` and `screens/` (lines to restore), `children.json` (which line opened which, kept after they close), `modes.json` (the mode you're in and the settings to put back), `history/<profile>/` (searchable output, capped at 400 MB each), `shots/`, `inbox/` (the `sb` channel), `mcp/` (per-line MCP configs, removed with the line), `tools.yaml` (shared tools), `hub.log`, and `agents.yaml` if you've added your own.
+- Next to it: `lines.json` and `screens/` (lines to restore), `children.json` (which line opened which, kept after they close), `modes.json` (the mode you're in and the settings to put back), `history/<profile>/` (searchable output, capped at 400 MB each), `shots/`, `inbox/` (the `sb` channel), `mcp/` (per-line MCP configs, removed with the line), `tools.yaml` (shared tools), `logs/` (see below), and `agents.yaml` if you've added your own.
+
+### Logs
+
+When something goes wrong, `logs/` says what and when: `hub.log` (the part that runs your lines) and `app.log` (the windows). They hold errors with their stack, crashes of any part, freezes longer than two seconds, requests that took over five, lines starting and ending, devices coming and going, and every ten minutes how much memory and processor time Switchboard itself uses, so a leak shows as a number that only goes up. Each is capped at 10 MB. Nothing you or your agents write goes in, keys and tokens are blanked, and nothing is sent anywhere.
+
+Settings → About → Logs copies the latest or opens the folder; `sb logs --problems` shows only what failed, also when the hub itself is down, so you can ask an agent to look.
 
 ## Contributing
 

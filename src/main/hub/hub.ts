@@ -73,6 +73,8 @@ import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './disco
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
 import { Session, type Launch, type LineRecord } from './session'
 import { recovered } from './safefile'
+import { installScript, removeScript, sensorInstalled, sensorSays, sensorTemp, setupResult } from './cputemp'
+import { diag } from './diag'
 import { imageType, LineStore } from './store'
 import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
@@ -423,7 +425,10 @@ export class Hub extends EventEmitter<HubEvents> {
     this.port = await listen(this.server, '127.0.0.1', this.config.data.port, true, this.home)
 
     this.restoreLines()
-    for (const t of recovered.splice(0)) this.log('system', 'storage', t)
+    for (const t of recovered.splice(0)) {
+      this.log('system', 'storage', t)
+      diag.warn('storage', t)
+    }
     this.inbox.start()
     this.writePolicy()
     this.usageTimer = setInterval(() => void this.pollUsage(), 60_000)
@@ -1407,6 +1412,10 @@ export class Hub extends EventEmitter<HubEvents> {
     if (!desktop && people.length === 1 && !people[0]!.pin) this.bind(c, people[0]!.id)
     else this.welcome(c)
     if (remote || desktop) this.broadcastHub()
+    // The `sb` command comes and goes many times a minute; that says nothing.
+    const label = desktop ? 'the desktop app' : device
+    if (!cli) diag.info('client', `${label} connected`, { remote, desktop, clients: this.clients.size })
+    ws.on('error', (e) => diag.warn('client', `${device}: ${e.message}`))
     ws.on('message', (raw, binary) => {
       if (binary) return this.onBinary(c, raw)
       let msg: ClientMsg
@@ -1415,14 +1424,23 @@ export class Hub extends EventEmitter<HubEvents> {
       } catch {
         return
       }
-      void this.handle(c, msg).catch((err: Error) => {
+      const began = performance.now()
+      const done = this.handle(c, msg).catch((err: Error) => {
         const rid = 'rid' in msg && typeof msg.rid === 'number' ? msg.rid : undefined
+        // A Problem is an answer for the person who asked; anything else is a bug.
+        if (err instanceof Problem) diag.info('request', `${msg.t}: ${err.message}`, { from: c.device })
+        else diag.error('request', err, { what: msg.t, from: c.device })
         this.send(c, { t: 'error', message: err instanceof Problem ? err.message : `Something went wrong: ${err.message}`, rid })
+      })
+      void done.then(() => {
+        const ms = performance.now() - began
+        if (ms > 5000) diag.info('request', `${msg.t} took ${(ms / 1000).toFixed(1)} s`, { from: c.device })
       })
     })
     ws.on('pong', () => (c.answered = true))
-    ws.on('close', () => {
+    ws.on('close', (code) => {
       this.clients.delete(c)
+      if (!cli) diag.info('client', `${label} left`, { code, minutes: Math.round((Date.now() - c.since) / 60_000), clients: this.clients.size })
       // Nothing signs in again with an `sb` command's ticket.
       if (cli && c.ticket) this.tickets.delete(c.ticket)
       this.unwatchChat(c)
@@ -1514,6 +1532,55 @@ export class Hub extends EventEmitter<HubEvents> {
     const p = this.person(c)
     if (!p.admin) fail(`Only ${this.config.admin.name}'s profile can change this.`)
     return p
+  }
+
+  private clientLogs = new Map<string, { since: number; n: number }>()
+  /** At most 30 reports a minute from one device: a window that fails on every frame must not fill the log. */
+  private mayLog(c: Client): boolean {
+    const now = Date.now()
+    const w = this.clientLogs.get(c.device)
+    if (!w || now - w.since > 60_000) {
+      if (this.clientLogs.size > 50) this.clientLogs.clear()
+      this.clientLogs.set(c.device, { since: now, n: 1 })
+      return true
+    }
+    return ++w.n <= 30
+  }
+
+  /** What to write with the hub's own health: the numbers that would only go up if something leaked. */
+  vitals(): object {
+    return { lines: this.sessions.size, live: this.liveCount, clients: this.clients.size, chats: this.feeds.size, tickets: this.tickets.size, asks: this.asks.size, removed: this.removed.size }
+  }
+
+  /** The processor's temperature needs a driver on Windows: put it in, or take it out again (cputemp.ts). */
+  private async setCpuSensor(on: boolean, c: Client): Promise<string> {
+    if (process.platform !== 'win32') fail('This computer gives its processor’s temperature by itself.')
+    const began = Date.now()
+    const answer = await this.modes.asAdmin(on ? installScript() : removeScript())
+    if (answer === 'no') fail('Nothing changed: permission wasn’t given.')
+    if (!on) {
+      if (sensorInstalled()) fail('Some of it couldn’t be removed. Try again after a restart.')
+      this.log('system', 'sensor', 'Removed the processor temperature sensor', { by: c })
+      return 'Removed the temperature sensor'
+    }
+    // The first reading takes a few seconds, or minutes while the processor is full. Permission given
+    // late counts too: by then the setup has written something.
+    const until = Date.now() + (setupResult(began) ? 5 * 60_000 : 0)
+    while (Date.now() < until) {
+      const r = setupResult(began)
+      if (r?.startsWith('failed')) {
+        diag.warn('sensor', r)
+        fail(`The temperature sensor couldn’t be set up: ${r.slice(8)}.`)
+      }
+      const t = await sensorTemp()
+      if (t !== undefined) {
+        this.log('system', 'sensor', 'Set up the processor temperature sensor', { by: c })
+        return `Processor: ${t} °C`
+      }
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+    diag.warn('sensor', `no reading after setup: ${setupResult() ?? 'no answer'}; ${sensorSays() ?? 'the sensor says nothing'}`)
+    return fail(!setupResult(began) ? 'Nobody answered the prompt on the computer.' : `It’s set up, but there’s no reading: ${sensorSays() ?? 'it hasn’t started'}.`)
   }
 
   private async handle(c: Client, m: ClientMsg): Promise<void> {
@@ -1737,7 +1804,7 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'memory':
         return this.send(c, { t: 'memory', rid: num(m.rid, 0), info: await memoryInfo(this.memCap) })
       case 'resources':
-        return this.send(c, { t: 'resources', rid: num(m.rid, 0), info: this.readingsFor(c, await this.resources.read()) })
+        return this.send(c, { t: 'resources', rid: num(m.rid, 0), info: this.readingsFor(c, await this.resources.read(m.busy === true)) })
       case 'watchResources':
         if (m.on === true) this.resources.watch(c, (info) => c.personId && this.send(c, { t: 'resources', info: this.readingsFor(c, info) }))
         else this.resources.unwatch(c)
@@ -2221,6 +2288,15 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'specs':
         return this.send(c, { t: 'specs', rid: num(m.rid, 0), specs: await systemSpecs() })
+      case 'logs':
+        this.requireAdmin(c)
+        return this.send(c, { t: 'logs', rid: num(m.rid, 0), lines: diag.tail(Math.max(1, Math.min(2000, num(m.lines, 200))), m.problems === true), ...(c.remote ? {} : { dir: diag.dir }) })
+      case 'clientLog':
+        if (typeof m.text === 'string' && m.text.trim() && this.mayLog(c)) diag.error('window', m.text.slice(0, 4000), { from: c.device })
+        return
+      case 'cpuSensor':
+        this.requireAdmin(c)
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.setCpuSensor(m.on === true, c) })
       case 'perf':
         // It lists the programs open on the computer.
         this.requireAdmin(c)
@@ -2839,6 +2915,7 @@ export class Hub extends EventEmitter<HubEvents> {
           // A phone on a bad connection: stop piling up output, and send the screen once it catches up.
           c.attached.delete(s.id)
           c.behind.add(s.id)
+          diag.info('client', `${c.device} can't keep up; it gets the screen again later`, { line: s.id })
         }
       }
     })
@@ -2852,6 +2929,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.noticeChat(s)
         if (s.alive !== wasAlive) {
           wasAlive = s.alive
+          if (!s.alive) diag.info('line', s.paused ? 'paused' : 'ended', { line: s.id, agent: s.base.kind, code: s.exitCode, minutes: Math.round((Date.now() - s.startedAt) / 60_000) })
           // Starts are logged where they happen (new line, restart, resume), with more detail.
           if (!s.alive && !s.paused) this.log(s.personId, 'line.end', `@${s.name} ended`, { sessionId: s.id })
           if (!s.alive && this.setupLines.delete(s.id)) void this.afterInstall(s.personId)
@@ -2865,6 +2943,7 @@ export class Hub extends EventEmitter<HubEvents> {
       if (!this.seenNow(s)) this.notify('attention', `👋 @${s.name} needs you${s.project ? ` in ${s.project.name}` : ''}${note ? `: ${note}` : ''}`, s)
     })
     s.on('spawned', (pid, wsl) => {
+      diag.info('line', 'started', { line: s.id, agent: s.base.kind, side: wsl ? 'wsl' : 'local', pid, live: this.liveCount })
       if (wsl) return
       this.memCap.add(pid)
       // What it starts later takes its place in the queue after it.
@@ -2989,7 +3068,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Let go of clients that are gone without saying so (a phone that lost its signal, a closed laptop). */
   private checkClients(): void {
     for (const c of this.clients) {
-      if (!c.answered) c.ws.terminate()
+      if (!c.answered) (diag.info('client', `${c.device} stopped answering`), c.ws.terminate())
       else {
         c.answered = false
         if (c.ws.readyState === WebSocket.OPEN) c.ws.ping()
@@ -3022,7 +3101,8 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** The computer's readings with only this person's lines in them. */
   private readingsFor(c: Client, i: ResourceInfo): ResourceInfo {
-    return i.lines ? { ...i, lines: Object.fromEntries(Object.entries(i.lines).filter(([id]) => this.sessions.get(id)?.personId === c.personId)) } : i
+    const mine = (o: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(o).filter(([id]) => this.sessions.get(id)?.personId === c.personId))
+    return { ...i, ...(i.lines ? { lines: mine(i.lines) } : {}), ...(i.lineCpu ? { lineCpu: mine(i.lineCpu) } : {}) }
   }
 
   private sessionList(personId: string): ReturnType<Session['info']>[] {
@@ -4975,8 +5055,9 @@ export class Hub extends EventEmitter<HubEvents> {
       this.store.save(records)
       this.noteFamily()
       this.family.save()
-    } catch {
-      /* next save tries again */
+    } catch (e) {
+      // The next save tries again.
+      diag.error('storage', e, { what: 'saving the lines' })
     }
   }
 

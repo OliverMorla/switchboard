@@ -1,9 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { PerfApp, PerfItem, PerfMode, PerfState } from '../../shared/protocol'
 import { spawnWinHelper, type WinHelper } from '../winhelper'
+import { diag } from './diag'
 import { encoded, psQuote } from './editors'
 import { childEnv } from './env'
 import { runningDistro } from './memory'
@@ -639,6 +641,29 @@ export class Modes {
       game: items('game'),
       apps,
       left: this.all.filter((s) => s.id in this.s.saved && !this.wants(s, this.s.mode)).map((s) => s.label)
+    }
+  }
+
+  /**
+   * Run a long PowerShell script as administrator, after Windows' own prompt. Too long for a command
+   * line, so it goes through a file; its checksum is on the command line, and what was checked is what
+   * runs: another program can't swap the file while the prompt is up.
+   */
+  async asAdmin(text: string): Promise<'yes' | 'no' | 'late'> {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'switchboard-'))
+    const file = path.join(dir, 'run.txt')
+    try {
+      await fs.promises.writeFile(file, text)
+      const sum = createHash('sha256').update(text).digest('hex')
+      const r = await this.sys.elevate(
+        `$b = [IO.File]::ReadAllBytes(${psQuote(file)})
+if (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)) -replace '-') -ne '${sum}') { exit 1 }
+& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b)))`
+      )
+      diag.info('admin', `asked to run something as administrator: ${r}`)
+      return r
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined)
     }
   }
 
