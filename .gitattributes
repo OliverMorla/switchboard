@@ -1,4 +1,6 @@
-* text=auto
+# LF everywhere, on GitHub's Windows builder too: it packs these files as they are, and WSL can't run
+# an `sb` with CRLF.
+* text=auto eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.png binary

@@ -46,6 +46,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # WSL can't run `sb` with CRLF line endings (.gitattributes keeps them out).
+      - name: Check the line endings of sb
+        shell: bash
+        run: node -e "if (require('fs').readFileSync('resources/cli/sb', 'utf8').includes('\\r')) { console.error('resources/cli/sb has CRLF line endings'); process.exit(1) }"
       - name: Build and upload to the draft
         shell: bash
         run: |
