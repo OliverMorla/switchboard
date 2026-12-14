@@ -180,6 +180,42 @@ describe.skipIf(!ready)('branches, worktrees and agents talking', () => {
     expect(await sb(y, ['reply', id, 'again'])).toMatch(/no open question/)
   }, 40000)
 
+  it('lets go of a question, and the lines in it, when one of them is removed', async () => {
+    const inside = hub as unknown as { asks: Map<string, unknown>; onInbox(r: object): Promise<{ message: string }> }
+    const open = inside.asks.size
+    const asks = (from: Awaited<ReturnType<typeof line>>, to: string): Promise<{ message: string }> =>
+      inside.onInbox({ session: from.id, key: from.key, cmd: 'ask', args: ['--wait=600', to, 'still', 'there?'] })
+    const a = await line('codex')
+    const b = await line('codex')
+    const c = await line('codex')
+    // The one asked goes: whoever waits hears so at once, not in ten minutes.
+    const first = asks(a, b.name)
+    await until(() => inside.asks.size === open + 1)
+    send({ t: 'remove', id: b.id })
+    expect((await first).message).toMatch(new RegExp(`^@${b.name} was removed before it answered`))
+    // The one asking goes.
+    const second = asks(a, c.name)
+    await until(() => inside.asks.size === open + 1)
+    send({ t: 'remove', id: a.id })
+    await second
+    expect(inside.asks.size).toBe(open)
+    send({ t: 'remove', id: c.id })
+  }, 40000)
+
+  it('forgets sign-in tickets that can’t be used anymore, but not an open window’s', () => {
+    const inside = hub as unknown as { tickets: Map<string, { personId: string; at: number }>; clients: Set<{ ticket?: string }>; dropTickets(): void }
+    const mine = [...inside.clients].find((x) => x.ticket)!.ticket!
+    const day = 24 * 3600_000
+    const at = inside.tickets.get(mine)!.at
+    inside.tickets.get(mine)!.at = Date.now() - day
+    inside.tickets.set('old', { personId: 'p', at: Date.now() - day })
+    inside.tickets.set('recent', { personId: 'p', at: Date.now() })
+    inside.dropTickets()
+    expect([inside.tickets.has(mine), inside.tickets.has('old'), inside.tickets.has('recent')]).toEqual([true, false, true])
+    inside.tickets.delete('recent')
+    inside.tickets.get(mine)!.at = at
+  })
+
   it('stops every line at once and keeps a tamper-evident record of it all', async () => {
     send({ t: 'stopAll' })
     await wait('notice', (m) => /^Stopped \d+ lines?$/.test(m.message))

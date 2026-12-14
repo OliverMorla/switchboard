@@ -207,6 +207,8 @@ const CSP =
 
 const EMPTY_PROJECTS = (): ProjectsState => ({ roots: [], list: [], scanning: false, scannedAt: 0, missing: [], editors: [] })
 const MAX_SHOTS = 40
+/** How long a device that comes back can sign in without the PIN. */
+const TICKET_MS = 12 * 3600_000
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
 const LINES_END_MS = 6000
 
@@ -1523,7 +1525,7 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'signIn': {
         const p = this.config.data.people.find((x) => x.id === m.personId) ?? fail('That profile was removed.')
         const t = typeof m.ticket === 'string' ? this.tickets.get(m.ticket) : undefined
-        if (t && t.personId === p.id && Date.now() - t.at < 12 * 3600_000) return this.bind(c, p.id, m.ticket)
+        if (t && t.personId === p.id && Date.now() - t.at < TICKET_MS) return this.bind(c, p.id, m.ticket)
         if (p.pin) {
           const wait = this.attempts.wait(p.id)
           if (wait) return this.send(c, { t: 'signInFailed', message: `Too many tries. Wait ${Math.ceil(wait / 1000)} s.`, wait })
@@ -2988,6 +2990,7 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Let go of clients that are gone without saying so (a phone that lost its signal, a closed laptop). */
   private checkClients(): void {
+    this.dropTickets()
     for (const c of this.clients) {
       if (!c.answered) c.ws.terminate()
       else {
@@ -2995,6 +2998,12 @@ export class Hub extends EventEmitter<HubEvents> {
         if (c.ws.readyState === WebSocket.OPEN) c.ws.ping()
       }
     }
+  }
+
+  /** Every connection gets a sign-in ticket. After 12 hours one can't sign in again, so it goes, unless its window is still open. */
+  private dropTickets(now = Date.now()): void {
+    const used = new Set([...this.clients].map((c) => c.ticket))
+    for (const [k, t] of this.tickets) if (now - t.at >= TICKET_MS && !used.has(k)) this.tickets.delete(k)
   }
 
   private removeLine(s: Session): void {
@@ -3014,7 +3023,12 @@ export class Hub extends EventEmitter<HubEvents> {
     this.feeds.delete(s.id)
     this.toPerson(s.personId, { t: 'gone', id: s.id })
     for (const m of [this.screensSavedAt, this.gitAt, this.chatLooks, this.shotMeta, this.inputAt]) m.delete(s.id)
-    for (const [k, a] of this.asks) if (a.from === s || a.to === s) if (!a.waiter) this.asks.delete(k)
+    // Also the ones still being waited for: an open question keeps both lines, with their whole screens, in memory.
+    for (const [k, a] of this.asks) {
+      if (a.from !== s && a.to !== s) continue
+      this.asks.delete(k)
+      a.waiter?.({ ok: true, message: a.from === s ? 'This line was removed.' : `@${a.to.name} was removed before it answered (#${k}).` })
+    }
     for (const c of this.clients) for (const x of [c.attached, c.pending, c.behind]) x.delete(s.id)
     this.saveSoon()
     this.hubSoon()
@@ -4556,12 +4570,14 @@ export class Hub extends EventEmitter<HubEvents> {
           this.log(me.id, 'ask', `@${s.name} asked @${target.name}: ${question.slice(0, 120)}`, { sessionId: target.id })
           if (!wait) return { ok: true, message: `Asked @${target.name} (#${id}). The answer will arrive here as a message.` }
           return await new Promise<InboxReply>((resolve) => {
-            entry.waiter = resolve
-            setTimeout(() => {
-              if (entry.waiter !== resolve) return
+            const late = setTimeout(() => {
               entry.waiter = undefined
               resolve({ ok: true, message: `No answer from @${target.name} yet (#${id}). It will arrive here as a message.` })
             }, wait * 1000)
+            entry.waiter = (r) => {
+              clearTimeout(late)
+              resolve(r)
+            }
           })
         }
         case 'reply': {
