@@ -8,6 +8,7 @@ import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
 import { hostInstall, hostState, hostUninstall } from './host'
 import { toggleDictation, stopInput } from './input'
 import { setHelperDir } from './winhelper'
+import { setSystemMic } from './mic'
 import { DesktopLink } from './link'
 import { agentInput, captureScreen, ScreenShare } from './screen'
 
@@ -358,7 +359,8 @@ function registerIpc(): void {
     if (isWin) win?.setTitleBarOverlay({ color: f.bg, symbolColor: f.symbol, height: 44 })
   })
   ipcMain.handle('sb:dictate', () => toggleDictation())
-  ipcMain.handle('sb:soundSettings', () => (process.platform === 'win32' ? shell.openExternal('ms-settings:sound') : undefined))
+  ipcMain.handle('sb:soundSettings', () => (isWin ? shell.openExternal('ms-settings:sound') : process.platform === 'darwin' ? shell.openExternal('x-apple.systempreferences:com.apple.Sound-Settings.extension?input') : undefined))
+  ipcMain.handle('sb:system-mic', (_e, name: unknown) => setSystemMic(name))
   ipcMain.handle('sb:login-item', (_e, on?: unknown) => {
     if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on, args: ['--background'] })
     return app.getLoginItemSettings({ args: ['--background'] }).openAtLogin

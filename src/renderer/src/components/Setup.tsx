@@ -55,7 +55,7 @@ export function SetupTab() {
       <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <div className="min-w-[220px] flex-1">
           <div className="text-[13px] font-medium text-chalk">Setup guide</div>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-fog">Five short steps: look, defaults, sidebar, alerts and this computer.</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-fog">Six short steps: look, defaults, sidebar, alerts, microphone and this computer.</p>
         </div>
         <button className="btn btn-primary" onClick={() => openGuide()}>
           Start

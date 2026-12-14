@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listMics, micId, micProblem, openMic, setMic, type Mic } from '@/lib/mic'
+import { listMics, micId, micProblem, openMic, setMic, type Mics } from '@/lib/mic'
 import { desktop } from '@/lib/platform'
 
 /** Sound this quiet for this long means the microphone isn't picking anything up. */
@@ -8,14 +8,13 @@ const SILENT_MS = 3500
 
 /** Pick the microphone and see that it hears you, before trusting it with a message. */
 export function MicPicker() {
-  const [list, setList] = useState<Mic[]>([])
+  const [{ list, system }, setMics] = useState<Mics>({ list: [] })
   const [id, setId] = useState(micId)
   const [test, setTest] = useState<{ on: boolean; heard: boolean; quiet: boolean; problem?: string }>({ on: false, heard: false, quiet: false })
   const bar = useRef<HTMLSpanElement>(null)
   const stop = useRef<() => void>(() => undefined)
-  const windows = desktop?.platform === 'win32'
 
-  const refresh = useCallback(() => void listMics().then(setList, () => setList([])), [])
+  const refresh = useCallback(() => void listMics().then(setMics, () => setMics({ list: [] })), [])
   useEffect(() => {
     refresh()
     navigator.mediaDevices?.addEventListener?.('devicechange', refresh)
@@ -90,7 +89,7 @@ export function MicPicker() {
             if (test.on || test.problem) void start(e.target.value)
           }}
         >
-          <option value="">System default</option>
+          <option value="">{system ? `System default: ${system}` : 'System default'}</option>
           {list.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -107,11 +106,37 @@ export function MicPicker() {
       <p className="min-h-[1.5em] text-[15px] leading-normal text-fog" role="status">
         {test.problem ?? (test.heard ? 'It hears you.' : test.quiet ? 'Nothing heard yet. Check that it isn’t muted, or pick another one.' : test.on ? 'Say something.' : '')}
       </p>
-      {windows && (
-        <p className="text-[14px] leading-relaxed text-smoke">
-          Claude Code’s own voice mode and Windows voice typing always use the microphone Windows is set to.{' '}
-          <button className="min-h-6 text-fog underline underline-offset-4 hover:text-chalk" onClick={() => void desktop!.soundSettings()}>
-            Change it in Windows
+      {desktop && system && <Everywhere picked={list.find((m) => m.id === id)?.name ?? system} system={system} onChanged={(name) => setMics((m) => ({ ...m, system: name }))} />}
+    </div>
+  )
+}
+
+/** Claude Code and other apps can't be told which microphone to use: they hear the system's. Say which that is, and offer to change it. */
+function Everywhere({ picked, system, onChanged }: { picked: string; system: string; onChanged: (name: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  useEffect(() => setProblem(undefined), [picked])
+  const same = picked === system
+  const use = async (): Promise<void> => {
+    setBusy(true)
+    const error = await desktop!.systemMic(picked).catch(() => 'Couldn’t change it here. Pick it in your sound settings.')
+    setBusy(false)
+    setProblem(error)
+    if (!error) onChanged(picked)
+  }
+  return (
+    <div className="flex flex-col items-start gap-3 border-t border-rail pt-4 text-[14px] leading-relaxed text-fog" role="status">
+      <p>{same ? 'Claude Code’s voice mode and your other apps listen to this one too.' : `Claude Code’s voice mode and your other apps listen to ${system}, not this one.`}</p>
+      {!same && (
+        <button className="btn !h-9 !px-4" disabled={busy} onClick={() => void use()}>
+          {busy ? 'Changing…' : 'Use this one everywhere'}
+        </button>
+      )}
+      {problem && (
+        <p className="text-danger">
+          {problem}{' '}
+          <button className="min-h-6 underline underline-offset-4" onClick={() => void desktop!.soundSettings()}>
+            Open sound settings
           </button>
         </p>
       )}

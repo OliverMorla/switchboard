@@ -12,6 +12,7 @@ import { useHasResources } from '@/lib/resources'
 import { effectiveFont, setFontSize, setRailView, setUi, useProfiles, useStore, type UiPrefs } from '@/lib/store'
 import { setTheme, useThemePref, type ThemePref } from '@/lib/theme'
 import { Lamp } from './Lamp'
+import { MicPicker } from './MicPicker'
 import { WindowsCapRow } from './SettingsLimits'
 import { VoiceRow } from './SettingsMore'
 import { Row, Switch } from './ui'
@@ -29,7 +30,7 @@ interface Step {
 }
 
 /**
- * Five short steps through the settings people change most. Each choice applies as it's made, so
+ * A few short steps through the settings people change most. Each choice applies as it's made, so
  * closing it halfway loses nothing; all of it is in Settings too.
  */
 export function SetupGuide() {
@@ -47,6 +48,7 @@ function Guide({ first }: { first: boolean }) {
     { id: 'defaults', title: 'Choose your defaults', hint: 'What opens when you press New line or Open in editor.', body: <Defaults /> },
     { id: 'sidebar', title: 'Set up the sidebar', hint: 'Show what helps you, hide the rest.', body: <Sidebar /> },
     { id: 'alerts', title: 'Decide when to be told', hint: 'A line can tell you when it needs an answer or has finished.', body: <Alerts /> },
+    { id: 'voice', title: 'Pick your microphone', hint: 'For dictating to Switchboard, and for voice mode in agents like Claude Code.', body: <Talk /> },
     // Only the hub's own computer has these.
     ...(local ? [{ id: 'computer', title: 'Share this computer', hint: 'How Switchboard behaves next to everything else you run.', body: <Computer /> }] : [])
   ]
@@ -353,9 +355,17 @@ function Alerts() {
           </div>
         </Part>
       )}
-      <Part label="Talk instead of typing">
+    </>
+  )
+}
+
+function Talk() {
+  return (
+    <>
+      <MicPicker />
+      <div className="mt-7">
         <VoiceRow />
-      </Part>
+      </div>
     </>
   )
 }

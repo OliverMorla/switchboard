@@ -25,11 +25,25 @@ export interface Mic {
   name: string
 }
 
+export interface Mics {
+  list: Mic[]
+  /** The name of the one the system uses, which is what Claude Code and other apps hear. */
+  system?: string
+}
+
 /** The microphones here. Browsers give them names only after the microphone was allowed once. */
-export async function listMics(): Promise<Mic[]> {
-  const all = (await navigator.mediaDevices?.enumerateDevices?.()) ?? []
-  // Windows lists the default one again under "default" and "communications".
-  return all.filter((d) => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId)).map((d, i) => ({ id: d.deviceId, name: d.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '') || `Microphone ${i + 1}` }))
+export async function listMics(): Promise<Mics> {
+  return readMics((await navigator.mediaDevices?.enumerateDevices?.()) ?? [])
+}
+
+/** Windows and macOS list the system's one a second time as "default" ("Default - AirPods (Bluetooth)"). */
+export function readMics(all: Pick<MediaDeviceInfo, 'kind' | 'deviceId' | 'label' | 'groupId'>[]): Mics {
+  const plain = (label: string): string => label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, '')
+  const mics = all.filter((d) => d.kind === 'audioinput' && d.deviceId)
+  const list = mics.filter((d) => !['default', 'communications'].includes(d.deviceId)).map((d, i) => ({ id: d.deviceId, name: plain(d.label) || `Microphone ${i + 1}` }))
+  // The word before the dash is translated, so find the one whose name it ends with.
+  const label = plain(mics.find((d) => d.deviceId === 'default')?.label ?? '')
+  return { list, system: list.find((m) => label === m.name || label.endsWith(` - ${m.name}`))?.name }
 }
 
 /** Why a microphone couldn't be opened, and what fixes it. */

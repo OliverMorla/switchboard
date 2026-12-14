@@ -49,8 +49,10 @@ const api = {
   unsaved: (n: number): void => ipcRenderer.send('sb:unsaved', n),
   /** Toggle the OS's own voice typing (Win+H). False where there isn't one to toggle. */
   dictate: (): Promise<boolean> => ipcRenderer.invoke('sb:dictate'),
-  /** Windows' own page for picking the microphone every app uses. */
+  /** The system's own sound settings. */
   soundSettings: (): Promise<void> => ipcRenderer.invoke('sb:soundSettings'),
+  /** Make the microphone with this name the one every app uses. Resolves to an error message, if any. */
+  systemMic: (name: string): Promise<string | undefined> => ipcRenderer.invoke('sb:system-mic', name),
   /** Match the window frame and title-bar buttons to the app's theme. */
   setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('sb:theme', pref),
   loginItem: (on?: boolean): Promise<boolean> => ipcRenderer.invoke('sb:login-item', on),
