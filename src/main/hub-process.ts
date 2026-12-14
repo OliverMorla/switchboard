@@ -44,11 +44,14 @@ export function health(dataDir: string): Promise<HubHealth | null> {
   })
 }
 
+export const LAST_WORDS = 'hub-stderr.txt'
+
 /** Start the hub in the background, detached, so it outlives this app. */
 export function spawnHub(p: HubPaths): void {
+  const last = lastWords(p.dataDir)
   const child = spawn(process.execPath, [p.script], {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', last ?? 'ignore'],
     windowsHide: true,
     env: {
       ...process.env,
@@ -60,6 +63,17 @@ export function spawnHub(p: HubPaths): void {
     }
   })
   child.unref()
+  if (last !== undefined) fs.closeSync(last)
+}
+
+/** Where the hub's engine writes when it goes down by itself (out of memory, a crash). The next hub puts it in its log. */
+function lastWords(dataDir: string): number | undefined {
+  try {
+    fs.mkdirSync(path.join(dataDir, 'logs'), { recursive: true })
+    return fs.openSync(path.join(dataDir, 'logs', LAST_WORDS), 'a')
+  } catch {
+    return undefined
+  }
 }
 
 let starting: Promise<HubHealth> | undefined
@@ -79,7 +93,7 @@ async function bringUp(p: HubPaths, timeout: number): Promise<HubHealth> {
     const h = await health(p.dataDir)
     if (h) return h
   }
-  throw new Error(`The Switchboard hub didn't start. See ${path.join(p.dataDir, 'hub.log')}.`)
+  throw new Error(`The Switchboard hub didn't start. See ${path.join(p.dataDir, 'logs', 'hub.log')}.`)
 }
 
 export async function waitGone(dataDir: string, timeout = 10000): Promise<boolean> {

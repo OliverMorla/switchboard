@@ -26,6 +26,7 @@ Works anywhere on the hub machine (Windows, WSL, macOS), inside a Switchboard li
   sb lines [--all]                          lines: call sign, agent, state, project, id
   sb resources                              memory on Windows and in WSL (used, cap, free), CPU, GPU,
                                             disks, lines running in each, and whether another fits
+  sb logs [--problems] [-n N]               Switchboard's own log: errors, crashes, freezes, memory over time
   sb agents                                 agents you can open (their ids for sb open)
   sb projects                               projects Switchboard knows
   sb projects add <folder>                  add one project folder (or a folder of projects)
@@ -695,7 +696,7 @@ async function openNoting(c, open) {
 }
 
 const pad = (v, n) => String(v).padEnd(n)
-function resourcesText(i) {
+function resourcesText(i, sessions) {
   const share = (a, b) => (b > 0 ? ` (${Math.round((a / b) * 100)}%)` : '')
   const rows = i.envs.map((e) => {
     const cap = e.capGb ? (e.id === 'wsl' ? ` · size set to ${e.capGb} GB` : ` · lines use ${e.capUsedGb} of their ${e.capGb} GB cap`) : e.id === 'local' && i.envs.length > 1 ? ' · no cap on lines' : ''
@@ -703,6 +704,8 @@ function resourcesText(i) {
     return `${pad(e.name, 9)} ${ram}${cap} · ${e.freeGb} GB free for lines · ${e.lines} line${e.lines === 1 ? '' : 's'} running`
   })
   if (i.cpu !== undefined) rows.push(`${pad('CPU', 9)} ${i.cpu}%${i.cpuTemp !== undefined ? ` · ${i.cpuTemp} °C` : ''}`)
+  const using = Object.entries(i.lineCpu ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  if (using.length) rows.push(`${pad('', 9)} by line: ${using.map(([id, p]) => `@${sessions?.get?.(id)?.name ?? id} ${p}%`).join(', ')}`)
   for (const g of i.gpus) rows.push(`${pad('GPU', 9)} ${[g.pct !== undefined && `${g.pct}%`, g.totalGb && `${g.usedGb} of ${g.totalGb} GB memory used`, g.temp !== undefined && `${g.temp} °C`, g.name].filter(Boolean).join(' · ')}`)
   for (const d of i.disks) rows.push(`${pad('Disk', 9)} ${d.name} ${Math.round((d.usedGb / d.totalGb) * 100)}% full, ${Math.round(d.totalGb - d.usedGb)} GB free${d.temp !== undefined ? ` · ${d.temp} °C` : ''}`)
   const busy = i.cpu >= 90 ? `\nThe processor is at ${i.cpu}%, so a new line would start slowly and slow the others down.` : ''
@@ -768,11 +771,28 @@ const ops = {
     })
   },
 
+  async logs(a) {
+    const n = a.lines ?? 100
+    let asked
+    const r = await withHub(async (c) => {
+      asked = true
+      if ((c.hub?.api ?? 1) < 7) throw new SbError("The Switchboard running now is older than this sb command and keeps no such log yet. Update Switchboard, then restart it.")
+      const { lines, dir } = await c.call({ t: 'logs', lines: n, problems: !!a.problems }, ['logs'], 20000)
+      return ok(`${lines.join('\n') || 'Nothing logged.'}${dir ? `\n\nThe files: ${dir}` : ''}`, { lines, dir })
+    })
+    if (asked) return r
+    // With the hub down, its log says why.
+    const file = dataDirs().map((d) => path.join(d, 'logs', 'hub.log')).find((f) => fs.existsSync(f))
+    if (!file) return r
+    const lines = safeRead(file).trimEnd().split('\n').filter((l) => !a.problems || /^\S+ (ERROR|WARN)/.test(l)).slice(-n)
+    return ok(`${lines.join('\n')}\n\nThe hub isn't answering; this is from ${file}`, { lines, hub: false })
+  },
+
   async resources() {
     return withHub(async (c) => {
       if ((c.hub?.api ?? 1) < 3) throw new SbError("The Switchboard running now is older than this sb command and can't say how busy the computer is yet. Update Switchboard, then restart it.")
-      const { info } = await c.call({ t: 'resources' }, ['resources'], 20000)
-      return ok(resourcesText(info), info)
+      const { info } = await c.call({ t: 'resources', busy: true }, ['resources'], 20000)
+      return ok(resourcesText(info, c.sessions), info)
     })
   },
 
@@ -1524,7 +1544,7 @@ async function cli(argv) {
 // ── Hub commands from the shell ─────────────────────────────────────────────
 
 const VALUE_FLAGS = new Set(['--as', '--in', '--name', '--wait', '--timeout', '-n', '--lines', '--file', '--model', '--effort', '--worktree', '--agent', '--into', '--on', '--from', '--count', '--around', '--chars', '--since', '--line'])
-const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here', '--daily', '--weekdays', '--files', '--everyone'])
+const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here', '--daily', '--weekdays', '--files', '--everyone', '--problems'])
 
 /** Split hub-command arguments into flags and words; `--` ends the flags. */
 function parseFlags(args) {
@@ -1596,6 +1616,8 @@ async function hubCli(cmd, args) {
       return out(await ops.hub())
     case 'resources':
       return out(await ops.resources())
+    case 'logs':
+      return out(await ops.logs({ lines: f.lines, problems: f.problems }))
     case 'lines':
       // Inside a line, plain `sb lines` keeps listing this project through the inbox.
       if (inLine && !f.json && !f.all && !f.in) return false

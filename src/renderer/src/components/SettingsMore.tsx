@@ -291,6 +291,8 @@ export function AboutTab() {
         )}
       </div>
 
+      {me?.admin && (info?.api ?? 1) >= 7 && <LogsRow />}
+
       {info?.canRestart && me?.admin && (
         <div className="mt-6 rounded-[12px] px-1">
           <div className="flex items-center gap-4">
@@ -317,6 +319,34 @@ export function AboutTab() {
         </div>
       )}
     </Section>
+  )
+}
+
+/** Switchboard's own logs, for finding out what went wrong. They never leave the computer by themselves. */
+function LogsRow() {
+  const info = useStore((s) => s.hub)
+  const [copied, setCopied] = useState(false)
+  const copy = async (): Promise<void> => {
+    const lines = await hub.logs(400)
+    if (!lines) return
+    await navigator.clipboard.writeText([`Switchboard ${info?.version} on ${info?.platform}`, ...lines].join('\n')).then(
+      () => (setCopied(true), setTimeout(() => setCopied(false), 2000)),
+      () => toast('The browser wouldn’t copy it.', 'error')
+    )
+  }
+  return (
+    <div className="mt-6 px-1">
+      <Row label="Logs" hint="Errors, crashes, freezes and memory use over time. They stay on this computer, without what you or your agents write. Agents can read them with sb logs.">
+        <button className="btn" onClick={() => void copy()}>
+          <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+        {desktop && info?.local && (
+          <button className="btn" onClick={() => void desktop!.openLogs().then((e) => e && toast(e, 'error'))}>
+            Open folder
+          </button>
+        )}
+      </Row>
+    </div>
   )
 }
 

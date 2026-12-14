@@ -1,10 +1,12 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
 import { BrowserPanel, clearPanelData, keepOut, type Rect } from './browser'
 import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
+import { diag, watchSelf } from './hub/diag'
 import { hostInstall, hostState, hostUninstall } from './host'
 import { dictateAnywhere, toggleDictation, stopInput } from './input'
 import { setHelperDir } from './winhelper'
@@ -28,6 +30,18 @@ const messenger = !app.requestSingleInstanceLock() || process.argv.includes('--q
 if (messenger) app.quit()
 
 const userData = app.getPath('userData')
+// What goes wrong here goes in logs/app.log, beside the hub's. A crash in the browser engine itself
+// leaves its own report in the Crashpad folder; neither is sent anywhere.
+if (!messenger) {
+  diag.open(path.join(userData, 'logs', 'app.log'))
+  crashReporter.start({ uploadToServer: false })
+  diag.info('app', `${app.getVersion()} started`, { pid: process.pid, os: `${process.platform} ${os.release()}`, arch: process.arch, electron: process.versions.electron, background })
+  // Only watches: what Electron does with it (say so in a dialog) stays.
+  process.on('uncaughtExceptionMonitor', (e) => diag.error('uncaught', e))
+  process.on('unhandledRejection', (e) => diag.error('unhandled', e))
+  app.on('child-process-gone', (_e, d) => d.reason !== 'clean-exit' && diag.error('process', `the ${d.name ?? d.type} process ended: ${d.reason}`, { exit: d.exitCode }))
+  app.on('will-quit', () => diag.info('app', 'quitting'))
+}
 // Remote input and the controller bridge build their own small programs here (winhelper.ts).
 setHelperDir(userData)
 const prefsFile = path.join(userData, 'app.json')
@@ -170,8 +184,18 @@ function createWindow(second = false): BrowserWindow {
   w.webContents.on('will-navigate', (e, url) => {
     if (url !== w.webContents.getURL()) e.preventDefault()
   })
-  // A crashed page reloads; its lines are safe in the hub.
-  w.webContents.on('render-process-gone', () => !w.isDestroyed() && w.webContents.reload())
+  // A crashed page reloads; its lines are safe in the hub. One that keeps crashing waits longer each time.
+  let crashes: number[] = []
+  w.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return
+    crashes = [...crashes.filter((t) => Date.now() - t < 10 * 60_000), Date.now()]
+    diag.error('window', `the window crashed: ${d.reason}`, { exit: d.exitCode, times: crashes.length })
+    setTimeout(() => !w.isDestroyed() && w.webContents.reload(), crashes.length < 3 ? 0 : Math.min(60_000, 5000 * crashes.length))
+  })
+  w.on('unresponsive', () => diag.warn('window', 'stopped answering'))
+  w.on('responsive', () => diag.info('window', 'answers again'))
+  w.webContents.on('did-fail-load', (_e, code, what, _url, main) => main && code !== -3 && diag.error('window', `couldn't load: ${what}`, { code }))
+  w.webContents.on('console-message', (d) => d.level === 'error' && diag.error('window', d.message, { at: `${path.basename(d.sourceId)}:${d.lineNumber}` }))
 
   if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void w.loadFile(path.join(__dirname, '../renderer/index.html'))
@@ -349,6 +373,7 @@ function registerIpc(): void {
     shell.showItemInFolder(p)
   })
   ipcMain.handle('sb:open-config', () => shell.showItemInFolder(path.join(userData, 'switchboard.json')))
+  ipcMain.handle('sb:open-logs', async () => (await shell.openPath(path.join(userData, 'logs'))) || undefined)
   ipcMain.handle('sb:open-agents', async () => {
     const file = path.join(userData, 'agents.yaml')
     if (!fs.existsSync(file)) {
@@ -450,6 +475,11 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()
+  watchSelf('app', () => {
+    // Memory of every process of the app, MB: the window, the graphics process, helpers.
+    const kb = (type: string): number => Math.round(app.getAppMetrics().reduce((n, p) => n + (p.type === type ? p.memory.workingSetSize : 0), 0) / 1024)
+    return { windows: BrowserWindow.getAllWindows().length, windowMb: kb('Tab'), gpuMb: kb('GPU') }
+  })
   summonState = applyKey(undefined, prefs().summonKey ?? DEFAULT_SUMMON, summon)
   if (isWin) dictateState = applyKey(undefined, prefs().dictateKey ?? DEFAULT_DICTATE, dictateAnywhere)
 
@@ -460,7 +490,7 @@ void app.whenReady().then(async () => {
     await waitGone(userData)
   }
 
-  await ensureHub(hubPaths).catch((e: Error) => dialog.showErrorBox('Switchboard', e.message))
+  await ensureHub(hubPaths).catch((e: Error) => (diag.error('hub', e), dialog.showErrorBox('Switchboard', e.message)))
   ensureTray()
   // Right-click on the taskbar icon: Quit Switchboard, besides Windows' own "Close window".
   if (process.platform === 'win32')

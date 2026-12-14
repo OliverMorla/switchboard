@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { diag } from './diag'
 import type { LineRecord } from './session'
 
 /** A line taken off the list, as it was: enough to put it back there, ended, under the same id. */
@@ -37,6 +38,10 @@ export class Removed {
     this.save()
   }
 
+  get size(): number {
+    return this.list.length
+  }
+
   /** Newest first. */
   of(personId: string): RemovedRecord[] {
     return this.list.filter((r) => r.personId === personId).reverse()
@@ -62,8 +67,9 @@ export class Removed {
     try {
       fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.list), { mode: 0o600 })
       fs.renameSync(`${this.file}.tmp`, this.file)
-    } catch {
-      /* next change tries again */
+    } catch (e) {
+      // The next change tries again.
+      diag.warn('storage', e, { file: 'removed lines' })
     }
   }
 }

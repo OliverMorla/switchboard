@@ -1480,7 +1480,7 @@ describe.skipIf(!pty)('hub end to end', () => {
     const id = await open(190)
     const other = await open(191)
     await until(() => hub.sessions.get(id)!.recentLines(40).some((l) => l.includes('READY')) || programs(id) > 0)
-    c.send({ t: 'resources', rid: 192 })
+    c.send({ t: 'resources', rid: 192, busy: true })
     const before = (await c.wait('resources', (m) => m.rid === 192)).info.lines!
     expect(before[id]).toBeGreaterThan(5)
 
@@ -1649,5 +1649,30 @@ describe.skipIf(!pty)('hub end to end', () => {
     await until(() => !inside.clients.has(it))
     expect(c.ws.readyState).toBe(WebSocket.OPEN)
     c.send({ t: 'remove', id })
+  }, 30000)
+
+  it('logs what fails, takes reports from windows up to a point, and shows them only to who manages the computer', async () => {
+    const inner = hub as unknown as { handle(c: unknown, m: { t: string }): Promise<void> }
+    const real = inner.handle.bind(hub)
+    inner.handle = (k, m) => (m.t === 'folder' ? Promise.reject(new TypeError('a bug in the hub')) : real(k, m))
+    c.send({ t: 'folder', rid: 330, id: 'none' })
+    expect((await c.wait('error', (m) => m.rid === 330)).message).toContain('a bug in the hub')
+    inner.handle = real
+    c.send({ t: 'openables', rid: 331, id: 'none' })
+    for (let i = 0; i < 40; i++) c.send({ t: 'clientLog', text: `window trouble ${i}` })
+    c.send({ t: 'logs', rid: 332, lines: 100, problems: true })
+    const { lines } = await c.wait('logs', (m) => m.rid === 332)
+    const bug = lines.find((l) => l.includes('a bug in the hub'))!
+    expect(bug).toMatch(/ERROR request TypeError/)
+    expect(bug).toContain('hub.int.test.ts')
+    expect(lines.filter((l) => l.includes('window trouble'))).toHaveLength(30)
+
+    const x = new Client(hub.port, 'tok')
+    await x.open()
+    await x.wait('welcome')
+    x.send({ t: 'logs', rid: 333 })
+    await x.wait('error', (m) => m.rid === 333)
+    expect(x.msgs.some((m) => m.t === 'logs')).toBe(false)
+    x.ws.close()
   }, 30000)
 })

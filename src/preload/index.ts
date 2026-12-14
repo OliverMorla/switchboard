@@ -42,6 +42,8 @@ const api = {
   /** Open a file or folder in its own app (or `reveal` it in its folder). Resolves to an error message, if any. */
   openPath: (p: string, reveal?: boolean): Promise<string | undefined> => ipcRenderer.invoke('sb:open-path', p, reveal),
   openConfig: (): Promise<void> => ipcRenderer.invoke('sb:open-config'),
+  /** The folder with Switchboard's own logs. Resolves to an error message, if any. */
+  openLogs: (): Promise<string | undefined> => ipcRenderer.invoke('sb:open-logs'),
   openAgents: (): Promise<string> => ipcRenderer.invoke('sb:open-agents'),
   show: (): Promise<void> => ipcRenderer.invoke('sb:show'),
   newWindow: (): Promise<void> => ipcRenderer.invoke('sb:new-window'),

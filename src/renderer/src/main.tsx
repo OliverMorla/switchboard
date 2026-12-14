@@ -6,6 +6,7 @@ import './lib/theme'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { Crash } from './components/Crash'
 import { Pairing } from './components/Pairing'
 import { hub } from './lib/client'
 import { resolveTarget } from './lib/hubs'
@@ -15,6 +16,11 @@ import { isIos, isStandalone, startServiceWorker } from './lib/push'
 const root = document.documentElement
 root.dataset.platform = desktop?.platform ?? 'web'
 if (desktop) root.dataset.desktop = ''
+else {
+  // A phone or browser has no log of its own, so the hub's takes it. (The desktop app reads its windows' consoles.)
+  addEventListener('error', (e) => hub.report(e.error instanceof Error ? (e.error.stack ?? e.message) : e.message))
+  addEventListener('unhandledrejection', (e) => hub.report(e.reason instanceof Error ? (e.reason.stack ?? e.reason.message) : String(e.reason)))
+}
 
 async function boot(): Promise<void> {
   // xterm measures glyphs once; make sure the terminal face is ready first.
@@ -42,7 +48,9 @@ async function boot(): Promise<void> {
   hub.connect(target)
   app.render(
     <StrictMode>
-      <App />
+      <Crash>
+        <App />
+      </Crash>
     </StrictMode>
   )
 }
