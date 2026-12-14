@@ -64,7 +64,16 @@ hub.onFeed = (m) => {
   put(m.id, { status: m.status, items, more: m.more, epoch: m.reset ? cur.epoch + 1 : cur.epoch, pending: stillPending(cur.pending, items) })
 }
 
+/** The conversations worth keeping: those of lines still in the list, and any on screen. */
+export function keepChats(chats: Record<string, Chat>, has: (id: string) => boolean): Record<string, Chat> {
+  const kept = Object.entries(chats).filter(([id]) => has(id))
+  return kept.length === Object.keys(chats).length ? chats : Object.fromEntries(kept)
+}
+
 setInterval(() => {
+  // While reconnecting the list is empty for a moment; that's no reason to forget them.
+  const { conn, sessions } = useStore.getState()
+  if (conn === 'open') useChats.setState((s) => keepChats(s, (id) => !!sessions[id] || watching.has(id)), true)
   for (const [id, c] of Object.entries(useChats.getState())) {
     const working = useStore.getState().sessions[id]?.state === 'working'
     const left = c.pending.filter((p) => notLost(p, working))

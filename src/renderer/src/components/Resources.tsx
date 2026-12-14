@@ -11,13 +11,14 @@ import { HIGH, isHot, linesIn, readings, roomSummary, share, size, usedOf, useHa
  * anywhere else (the phone): both read for themselves and only while they're on screen.
  */
 
+/** No slide to the new width: new readings come every 3 seconds, and each slide redraws the window on every frame for a while. */
 function Bar({ pct, high, label, text }: { pct?: number; high: boolean; label: string; text?: string }) {
   return (
     <span
       className="block h-[3px] overflow-hidden rounded-full bg-rail-2"
       {...(text ? { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct ?? 0, 'aria-valuetext': text } : { 'aria-hidden': true })}
     >
-      <span className={`block h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none ${high ? 'bg-flame' : 'bg-fog'}`} style={{ width: `${pct ?? 0}%` }} />
+      <span className={`block h-full rounded-full ${high ? 'bg-flame' : 'bg-fog'}`} style={{ width: `${pct ?? 0}%` }} />
     </span>
   )
 }

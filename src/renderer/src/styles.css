@@ -243,6 +243,11 @@ textarea {
   opacity: 1;
   box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--lamp) 38%, var(--color-rail));
 }
+/* Its level changes five times a second. A fade that long never ends: it would draw the whole window at
+   the screen's full rate for as long as any agent works. */
+.lamp[data-state='working'] {
+  transition: none;
+}
 .lamp[data-state='starting'] {
   animation: lamp-strike 900ms steps(1) both;
 }

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { Pause } from 'lucide-react'
 import type { SessionState } from '@shared/protocol'
+import { lampStep, workingGlow } from '@/lib/lamp'
 import { useStore } from '@/lib/store'
 
 interface Props {
@@ -15,7 +16,7 @@ interface Props {
 const REST: Record<SessionState, number> = { starting: 0.6, working: 0.55, idle: 0.32, waiting: 0.85, exited: 0 }
 
 export function Lamp({ color, state = 'idle', level, size = 10, className }: Props) {
-  const i = state === 'working' ? Math.max(0.5, Math.min(1, 0.45 + (level ?? 0) * 0.6)) : REST[state]
+  const i = state === 'working' ? workingGlow(level ?? 0) : REST[state]
   const style = { '--lamp': color, '--size': `${size}px`, ...(state !== 'waiting' && { '--i': i }) } as CSSProperties
   return <span className={`lamp ${className ?? ''}`} data-state={state} style={style} aria-hidden />
 }
@@ -23,7 +24,7 @@ export function Lamp({ color, state = 'idle', level, size = 10, className }: Pro
 /** A lamp wired to a live session's state and output level. */
 export function SessionLamp({ id, size }: { id: string; size?: number }) {
   const s = useStore((st) => st.sessions[id])
-  const level = useStore((st) => (st.ui.lampMotion ? (st.levels[id] ?? 0) : 0))
+  const level = useStore((st) => (st.ui.lampMotion ? lampStep(st.levels[id] ?? 0) : 0))
   if (!s) return null
   if (s.paused) return <Pause size={(size ?? 10) + 2} strokeWidth={2.5} className="text-smoke" aria-hidden />
   return <Lamp color={s.color} state={s.state} level={level} size={size} />

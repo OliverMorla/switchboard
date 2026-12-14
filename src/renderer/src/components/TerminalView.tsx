@@ -20,6 +20,9 @@ export interface TerminalHandle {
   appCursor(): boolean
 }
 
+/** The terminal's font is in: a new terminal measures right the first time. */
+let fontIn = false
+
 interface Props {
   id: string
   focused: boolean
@@ -254,7 +257,9 @@ export function TerminalView({ id, focused, agentKeys, onFocus, transformInput, 
     // measured on a fallback and every glyph sits in a cell that's the wrong width (dashed rules,
     // drifting text). Measure again once it's in.
     let gone = false
-    void Promise.all([document.fonts.load(`400 13px ${TERM_FONT}`), document.fonts.load(`650 13px ${TERM_FONT}`)]).then(() => {
+    // Only then: each change of font makes it draw its whole set of letters again.
+    if (!fontIn) void Promise.all([document.fonts.load(`400 13px ${TERM_FONT}`), document.fonts.load(`650 13px ${TERM_FONT}`)]).then(() => {
+      fontIn = true
       if (gone) return
       term.options.fontFamily = 'monospace'
       term.options.fontFamily = TERM_FONT

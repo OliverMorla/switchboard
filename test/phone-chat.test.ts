@@ -112,6 +112,11 @@ describe('the conversation on the phone', () => {
     expect(feed.stillPending([p(2)], [item(0, 'you', 'go on')])).toHaveLength(1)
     expect(feed.stillPending([p(2)], [item(0, 'you', 'go on'), item(1, 'you', 'go  on')])).toHaveLength(0)
   })
+  it('forgets the conversations of lines that were removed', () => {
+    const all = { a: feed.NO_CHAT, b: { ...feed.NO_CHAT, items: [item(0, 'you', 'x')] } }
+    expect(feed.keepChats(all, () => true)).toBe(all) // the same object, so nothing draws again
+    expect(Object.keys(feed.keepChats(all, (id) => id === 'a'))).toEqual(['a'])
+  })
   it('folds what the agent did between two replies, and sums it up', () => {
     const rows = feed.rowsOf([
       item(0, 'you', 'go'),
