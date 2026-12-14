@@ -1675,4 +1675,15 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(x.msgs.some((m) => m.t === 'logs')).toBe(false)
     x.ws.close()
   }, 30000)
+
+  it('gives the lines again when asked, before it says done', async () => {
+    const from = c.msgs.length
+    c.send({ t: 'refresh', rid: 340 })
+    await c.wait('done', (m) => m.rid === 340)
+    const got = c.msgs.slice(from)
+    const list = got.findIndex((m) => m.t === 'sessions')
+    expect(list).toBeGreaterThanOrEqual(0)
+    expect(list).toBeLessThan(got.findIndex((m) => m.t === 'done' && m.rid === 340))
+    expect((got[list] as { sessions: { id: string }[] }).sessions.map((s) => s.id).sort()).toEqual([...hub.sessions.keys()].filter((id) => hub.sessions.get(id)!.personId === adminId).sort())
+  })
 })

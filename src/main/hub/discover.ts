@@ -149,11 +149,13 @@ export async function walkWsl(signal: AbortSignal): Promise<{ projects: Project[
   const dirs = outermost(files.map((f) => path.posix.dirname(f)).filter((d) => d !== '.'))
   // The existing scanner reads branch, framework and activity for each, in one round trip each 200.
   const projects: Project[] = []
+  let whole = true
   for (let i = 0; i < dirs.length && !signal.aborted; i += 200) {
     const r = await scanWsl(dirs.slice(i, i + 200).map((d) => ({ where: 'wsl' as const, path: `${home}/${d}` }))).catch(() => null)
     if (r) projects.push(...r.list)
+    else whole = false
   }
-  return { projects, complete: !signal.aborted }
+  return { projects, complete: whole && !signal.aborted }
 }
 
 /**

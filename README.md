@@ -245,7 +245,7 @@ sb split plan.json --wait 1800                   # one line per task, each with 
 - **Past conversations for agents:** say "check the last chat about the launcher" and the agent finds it (`switchboard_chats`) and reads it (`switchboard_read_chat`): your prompts and its replies (only the turns that match, with a search), the files it changed, which it can then open, and the commands it ran. It works for Claude Code, Codex and OpenCode chats on Windows and in WSL, and for a line that's open now. `switchboard_search_output` searches what every line printed, for agents that keep no transcript.
 - **`/split <task>`** (a Claude Code and Codex skill, from Settings → Agents → Install): the agent reads the code, cuts the task into pieces that own separate files, writes a complete prompt for each, and runs `sb split` to open one line per piece, with the agent, model, effort and (optionally) git worktree each needs. Add `--plan` to get copy-paste prompts instead. Each piece is told it's part of a split, works only on its part and reports back to the lead.
 - **Settings → Agents → Install** puts `sb` in `~/.local/bin` (on Windows and in WSL; it won't replace an `sb` that isn't Switchboard's) and adds a `/switchboard` skill to Claude Code and Codex that teaches them all of this. Inside a line `sb` is already on PATH.
-- Several profiles or a PIN: set `SWITCHBOARD_PERSON` (and `SWITCHBOARD_PIN`). Another machine: `SWITCHBOARD_URL` and `SWITCHBOARD_TOKEN`.
+- Inside a line, `sb` signs in as that line's owner by itself. Elsewhere, with several profiles or a PIN: set `SWITCHBOARD_PERSON` (and `SWITCHBOARD_PIN`). Another machine: `SWITCHBOARD_URL` and `SWITCHBOARD_TOKEN`.
 
 ### Shared tools, your browser, your screen
 
@@ -335,7 +335,7 @@ Every worktree (and every branch open in one) shows what's uncommitted there: **
 
 ## Profiles
 
-Several people can share one computer. Each profile has its own lines, projects, history and agent sign-ins (its own `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …, under `~/.switchboard/people/`), and an optional PIN. Personal Claude and ChatGPT plans are for one person, so each person signs in with their own account inside their lines. The first profile manages devices, remote access and other profiles. History search covers only your own lines unless both you and another person turn on "Share my history".
+Several people can share one computer. Profiles keep things tidy between people who trust each other; they aren't a wall. Every line runs as the same Windows or Mac user, so anyone who can open a terminal here can read everything that user can, other profiles and their PINs included. People who shouldn't see each other's work need accounts of their own on the computer. Each profile has its own lines, projects, history and agent sign-ins (its own `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …, under `~/.switchboard/people/`), and an optional PIN. Personal Claude and ChatGPT plans are for one person, so each person signs in with their own account inside their lines. The first profile manages devices, remote access and other profiles. History search covers only your own lines unless both you and another person turn on "Share my history".
 
 **A second account of your own:** Settings → Setup → *Add account* next to the agent. It makes a line (`@claude-work`) with its own config folder and opens it so you sign in once. When the first account runs out, Switchboard offers (or, if you allow it, does) the hand-over to the other one before trying a different agent. Switchboard only starts the official CLIs; it never reads or copies logins.
 
@@ -348,6 +348,8 @@ Turning on access when Tailscale isn't ready says why and offers the fix: *Insta
 Open the hub's Tailscale address and pair: type the PIN you set in Settings → Devices (like Chrome Remote Desktop; only devices signed in to your own Tailscale account may try, and wrong PINs lock out and notify you), or scan the QR code there. The pairing page also lists your other computers running Switchboard, and the Machines list pairs another computer by its PIN. From the phone you can use every line, talk to it, hand work over, and (the managing profile only) see and control the computer's screen. The first time, the computer asks you to allow that device, and a bar on its screen shows while it's being viewed. Remote control works on Windows; on macOS it's view-only.
 
 **Chat instead of a terminal:** lines are grouped by project, with the ones waiting for you on top and their questions as buttons. Claude Code, Codex and OpenCode lines open as a chat, read from the agent's own transcript: formatted replies, what it ran and changed folded into one line, and a box to answer in. Attach photos and files (or paste an image); they're saved on the computer for that line and removed with it. The terminal is one tap away under ⋯, and other agents open in it. Hold a line in the list for everything else you can do with it.
+
+**Refresh:** the list keeps itself up to date, also after the phone was asleep. To be sure, pull it down at the top, or Menu → *Refresh lines*; if the connection died in the meantime, that makes a new one.
 
 **Sideways:** turn the phone and the list stays beside the open line. **Menu** (top right) has search, past chats, activity, scheduled lines, how busy the computer is, its screen, notifications, voice, theme and settings.
 

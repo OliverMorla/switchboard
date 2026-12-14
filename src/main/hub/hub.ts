@@ -68,7 +68,7 @@ import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
 import { allocName, baseName, checkName } from './names'
 import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } from './people'
-import { defaultRoots, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
+import { defaultRoots, keepKnown, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
 import { Session, type Launch, type LineRecord } from './session'
@@ -76,7 +76,7 @@ import { recovered } from './safefile'
 import { installScript, removeScript, sensorInstalled, sensorSays, sensorTemp, setupResult } from './cputemp'
 import { diag } from './diag'
 import { imageType, LineStore } from './store'
-import { probeSwitchboard, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
+import { PeerProbe, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
 import { AgentMemoryCap, applyWslDefault, CAP_STEPS, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, windowsDefaultFor, wslCapGb } from './memory'
@@ -211,6 +211,12 @@ const EMPTY_PROJECTS = (): ProjectsState => ({ roots: [], list: [], scanning: fa
 const MAX_SHOTS = 40
 /** How long a device that comes back can sign in without the PIN. */
 const TICKET_MS = 12 * 3600_000
+/**
+ * What an `sb` connection, so an agent, may not do: answer its own risky steps, or change who and
+ * what is let in. An agent that goes looking can still read the pairing token, so this keeps honest
+ * ones honest; it isn't a wall.
+ */
+const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setOptions', 'setPin', 'setPairPin', 'resetPairing', 'adminShell', 'setRemote', 'saveProfiles', 'cpuSensor', 'restartComputer', 'sendSetup', 'shutdown'])
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
 const LINES_END_MS = 6000
 
@@ -304,7 +310,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private repos = new Map<string, { at: number; page: Promise<RepoPage | null> }>()
   private files = new Files()
   private gitAt = new Map<string, number>()
-  private screen: { viewer: Client; device: { id: string; name: string } } | null = null
+  /** `on`: the desktop app said sharing started, so whoever sits there has agreed to it. */
+  private screen: { viewer: Client; device: { id: string; name: string }; on?: boolean } | null = null
   /** Files copied on this computer during a screen share, offered to the viewer (`/clip/<id>`). */
   private clipFiles = new ClipFiles()
   private shotWaiters = new Map<number, (r: { data?: string; error?: string; meta?: ShotMeta }) => void>()
@@ -535,6 +542,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private serveHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
     const url = new URL(req.url ?? '/', 'http://hub')
     if (req.method === 'POST' && url.pathname === '/push/answer') return this.pushAnswer(req, res)
+    if ((url.pathname === '/pair' || url.pathname === '/wake') && fromAnotherSite(req)) return req.resume(), this.json(res, 403, { error: 'Open this from Switchboard itself.' })
     if (url.pathname === '/pair' && req.method === 'POST') return void this.pairWithPin(req, res)
     if (url.pathname === '/setup' && req.method === 'POST') return void this.receiveSetup(req, res)
     const upload = /^\/upload\/([a-f0-9]{10})(?:\/([a-f0-9]{12}))?$/.exec(url.pathname)
@@ -562,7 +570,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Is this sign-in ticket the person watching the screen right now? Files only move during a share. */
   private screenViewerTicket(ticket: string): boolean {
     const t = this.tickets.get(ticket)
-    return !!t && !!this.screen && this.screen.viewer.personId === t.personId
+    return !!t && !!this.screen?.on && this.screen.viewer.personId === t.personId
   }
 
   /** A file the viewer dropped on the remote screen: saved in Downloads\Switchboard on this computer. */
@@ -844,6 +852,27 @@ export class Hub extends EventEmitter<HubEvents> {
     this.json(res, 200, { ok: true })
   }
 
+  /**
+   * Installing a setup and restarting are the admin's to do. The pairing alone opens no line of a
+   * profile with a PIN, so it doesn't do these either: the PIN has to come along.
+   */
+  private adminPinMissing(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+    const admin = this.config.admin
+    if (!admin.pin) return false
+    const no = (code: number, error: string): true => (req.resume(), this.json(res, code, { error, needsPin: true }), true)
+    const given = req.headers['x-switchboard-pin']
+    if (typeof given !== 'string' || !given) return no(403, `${admin.name}’s profile there has a PIN. Type it to go on.`)
+    const wait = this.attempts.wait(admin.id)
+    if (wait) return no(429, `Too many tries. Wait ${Math.ceil(wait / 1000)} s.`)
+    if (!checkPin(given, admin.pin)) {
+      this.attempts.fail(admin.id)
+      this.log(admin.id, 'signin.failed', `Wrong PIN for ${admin.name}, from another of your machines`)
+      return no(403, 'Wrong PIN.')
+    }
+    this.attempts.ok(admin.id)
+    return false
+  }
+
   /** Restart this computer, asked by one of your other machines with this hub's pairing token. */
   private async restartHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const auth = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? ''
@@ -853,6 +882,7 @@ export class Hub extends EventEmitter<HubEvents> {
       return req.resume(), this.json(res, 401, { error: 'Pair with this computer again first.' })
     }
     this.pairAttempts.ok('setup')
+    if (this.adminPinMissing(req, res)) return
     const body = await this.readJson(req, 1024)
     if (body?.confirm !== true) return this.json(res, 400, { error: 'Confirm the restart first.' })
     const from = typeof body.from === 'string' ? body.from.slice(0, 60) : 'another computer'
@@ -1017,9 +1047,10 @@ export class Hub extends EventEmitter<HubEvents> {
     const loopback = addr === '127.0.0.1' || addr === '::1'
     const login = req.headers['tailscale-user-login']
     if (loopback && !login && !req.headers['x-forwarded-for']) return { kind: 'local' }
-    // Behind `tailscale serve`, Tailscale names the account; called directly, ask Tailscale.
-    if (typeof login === 'string' && login) return { kind: 'tailnet', login: login.slice(0, 120) }
-    return { kind: 'tailnet', login: loopback ? undefined : await whoisLogin(addr) }
+    // Behind `tailscale serve`, Tailscale names the account. Called directly, anyone can write that
+    // header, so ask Tailscale who the address is.
+    if (!loopback) return { kind: 'tailnet', login: await whoisLogin(addr) }
+    return { kind: 'tailnet', login: typeof login === 'string' && login ? login.slice(0, 120) : undefined }
   }
 
   private async ownerLogin(): Promise<string | undefined> {
@@ -1154,6 +1185,7 @@ export class Hub extends EventEmitter<HubEvents> {
       return this.json(res, 401, { error: 'Pair with this computer again first.' })
     }
     this.pairAttempts.ok('setup')
+    if (this.adminPinMissing(req, res)) return
     const chunks: Buffer[] = []
     let size = 0
     for await (const d of req as AsyncIterable<Buffer>) {
@@ -1208,15 +1240,17 @@ export class Hub extends EventEmitter<HubEvents> {
     return list
   }
 
-  private findMachines(): Promise<{ machines: MachineInfo[]; error?: string }> {
-    if (this.machineCache && Date.now() - this.machineCache.at < 30_000) return this.machineCache.list
+  private peers = new PeerProbe()
+
+  private findMachines(fresh = false): Promise<{ machines: MachineInfo[]; error?: string }> {
+    if (!fresh && this.machineCache && Date.now() - this.machineCache.at < 30_000) return this.machineCache.list
     const list = (async () => {
       const ts = await tailnetStatus()
       if ('error' in ts) return { machines: [], error: ts.error }
       const port = this.config.data.httpsPort
       const machines: MachineInfo[] = await Promise.all(
         ts.peers.map(async (p) => {
-          const switchboard = p.online && p.dnsName ? ((await probeSwitchboard(p.dnsName, port)) ?? undefined) : undefined
+          const switchboard = p.online && p.dnsName ? ((await this.peers.ask(p.dnsName, port, fresh)) ?? undefined) : undefined
           if (switchboard) await this.learnNics(p.name, p.dnsName, switchboard.url)
           return { ...p, switchboard }
         })
@@ -1389,8 +1423,8 @@ export class Hub extends EventEmitter<HubEvents> {
       const v = req.headers[k]
       return typeof v === 'string' && v ? v.slice(0, 120) : undefined
     }
-    // `tailscale serve` tells us which tailnet user is calling; nothing else can set these on the tailnet path.
-    const who = remote ? (header('tailscale-user-login') ?? header('tailscale-user-name')) : undefined
+    // `tailscale serve` tells us which tailnet user is calling, and drops anything the caller wrote there itself.
+    const who = remote && loopback ? (header('tailscale-user-login') ?? header('tailscale-user-name')) : undefined
     // The `sb` command from a terminal on this machine (any agent harness) names itself.
     const cli = url.searchParams.get('role') === 'cli'
     const device = !remote && cli ? 'sb command' : uaDeviceName(header('user-agent') ?? '')
@@ -1520,6 +1554,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Agents (the `sb` command and the tools it serves) can do nothing with a closed terminal, whichever way a message names it. */
   private keepAgentsOut(c: Client, m: ClientMsg): void {
     if (!c.cli) return
+    if (USER_ONLY.has(m.t)) fail('Only the user can do this, from Switchboard itself.')
     for (const k of ['id', 'from', 'into', 'sessionId'] as const) {
       const s = this.own(c, (m as unknown as Record<string, unknown>)[k])
       if (this.closed(s)) fail(closedText(s.name, s.base.ssh!.host))
@@ -1590,13 +1625,21 @@ export class Hub extends EventEmitter<HubEvents> {
     if (c.desktop) return this.handleDesktop(c, m)
     switch (m.t) {
       case 'signIn': {
+        // `sb` inside a line: the line's own key says whose it is, so no profile to pick and no PIN.
+        const own = c.cli && typeof m.line?.id === 'string' ? this.sessions.get(m.line.id) : undefined
+        if (c.cli && m.line) {
+          if (own && typeof m.line.key === 'string' && safeEqual(m.line.key, own.key)) return this.bind(c, own.personId)
+          return this.send(c, { t: 'signInFailed', message: 'That line isn’t open here anymore.' })
+        }
         const p = this.config.data.people.find((x) => x.id === m.personId) ?? fail('That profile was removed.')
         const t = typeof m.ticket === 'string' ? this.tickets.get(m.ticket) : undefined
         if (t && t.personId === p.id && Date.now() - t.at < TICKET_MS) return this.bind(c, p.id, m.ticket)
         if (p.pin) {
+          // Nobody typed anything, so it isn't a wrong guess: scripts asking without one mustn't lock you out.
+          if (typeof m.pin !== 'string' || !m.pin) return this.send(c, { t: 'signInFailed', message: 'A PIN is needed.' })
           const wait = this.attempts.wait(p.id)
           if (wait) return this.send(c, { t: 'signInFailed', message: `Too many tries. Wait ${Math.ceil(wait / 1000)} s.`, wait })
-          if (typeof m.pin !== 'string' || !checkPin(m.pin, p.pin)) {
+          if (!checkPin(m.pin, p.pin)) {
             this.attempts.fail(p.id)
             this.log(p.id, 'signin.failed', `Wrong PIN for ${p.name}`, { by: c.remote ? c : 'this computer' })
             return this.send(c, { t: 'signInFailed', message: 'Wrong PIN.' })
@@ -1934,8 +1977,7 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'machines': {
         const rid = num(m.rid, 0)
-        if (m.fresh) this.machineCache = undefined
-        const r = await this.findMachines()
+        const r = await this.findMachines(m.fresh === true)
         const hosts = !c.remote && me.admin ? await this.sshHosts() : []
         return this.send(c, { t: 'machines', rid, ...r, machines: r.machines.map((x) => ({ ...x, ssh: hostFor(x, hosts) })) })
       }
@@ -1979,7 +2021,7 @@ export class Hub extends EventEmitter<HubEvents> {
         try {
           r = await fetch(new URL('/restart', u!), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${m.token}` },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${m.token}`, ...pinHeader(m.pin) },
             body: JSON.stringify({ confirm: true, from: this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname() }),
             redirect: 'error',
             signal: AbortSignal.timeout(20_000)
@@ -1987,7 +2029,8 @@ export class Hub extends EventEmitter<HubEvents> {
         } catch {
           return fail('Couldn’t reach it. Is it on and is Tailscale running there?')
         }
-        const j = (await r.json().catch(() => ({}))) as { error?: unknown; live?: unknown }
+        const j = (await r.json().catch(() => ({}))) as { error?: unknown; live?: unknown; needsPin?: unknown }
+        if (j.needsPin === true) return this.send(c, { t: 'done', rid, needsPin: true, message: String(j.error ?? 'It needs your PIN.').slice(0, 200) })
         if (!r.ok) fail(typeof j.error === 'string' ? j.error.slice(0, 200) : r.status === 404 || r.status === 405 ? 'That Switchboard is too old for this. Update it first.' : `It said no (${r.status}).`)
         this.log('system', 'restart', `Restarted ${there}`, { by: c })
         return this.send(c, { t: 'done', rid, message: `${there} is restarting.` })
@@ -2079,15 +2122,15 @@ export class Hub extends EventEmitter<HubEvents> {
         try {
           const r = await fetch(new URL('/setup', u), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', Authorization: `Bearer ${m.token}` },
+            headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', Authorization: `Bearer ${m.token}`, ...pinHeader(m.pin) },
             body,
             redirect: 'error',
             signal: AbortSignal.timeout(20 * 60_000)
           })
           if (!r.ok || !r.body) {
-            const j = (await r.json().catch(() => ({}))) as { error?: unknown }
+            const j = (await r.json().catch(() => ({}))) as { error?: unknown; needsPin?: unknown }
             const error = typeof j.error === 'string' ? j.error.slice(0, 200) : r.status === 405 || r.status === 404 ? 'That Switchboard is too old for this. Update it first.' : `It said no (${r.status}).`
-            return this.send(c, { t: 'sendSetup', rid, error })
+            return this.send(c, { t: 'sendSetup', rid, error, ...(j.needsPin === true ? { needsPin: true } : {}) })
           }
           let buf = ''
           const dec = new TextDecoder()
@@ -2258,6 +2301,12 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         this.config.data.token = newToken()
         this.invites.clear()
+        // A phone you lost keeps nothing: no notifications to answer from, no sign-in for files.
+        this.push.clear()
+        {
+          const here = new Set([...this.clients].filter((x) => !x.remote).map((x) => x.ticket))
+          for (const k of this.tickets.keys()) if (!here.has(k)) this.tickets.delete(k)
+        }
         this.config.save()
         this.log('system', 'pairing.reset', 'Reset pairing: every other device has to pair again')
         for (const other of this.clients) if (other.remote) other.ws.close(CLOSE_UNAUTHORIZED, 'Pairing reset')
@@ -2287,6 +2336,12 @@ export class Hub extends EventEmitter<HubEvents> {
         const f = await this.folderOf(s!)
         const share = process.platform === 'win32' && f.where === 'wsl'
         return this.send(c, { t: 'folder', rid: num(m.rid, 0), path: share ? fromWslPath(f.dir, f.distro ?? 'Ubuntu') : f.dir })
+      }
+      case 'refresh': {
+        const me = this.person(c)
+        this.send(c, { t: 'sessions', sessions: this.sessionList(me.id) })
+        this.send(c, { t: 'approvals', list: this.approvalList(me.id) })
+        return this.send(c, { t: 'done', rid: num(m.rid, 0) })
       }
       case 'specs':
         return this.send(c, { t: 'specs', rid: num(m.rid, 0), specs: await systemSpecs() })
@@ -2365,6 +2420,8 @@ export class Hub extends EventEmitter<HubEvents> {
         for (const [k, v] of this.tickets) if (v.personId === me.id && k !== c.ticket) this.tickets.delete(k)
         this.config.save()
         this.log(me.id, 'pin', m.pin ? 'Set a PIN' : 'Removed the PIN', { by: c })
+        // Everywhere else it's asked for right away, not only the next time.
+        if (m.pin) for (const other of [...this.clients]) if (other !== c && !other.cli && !other.desktop && other.personId === me.id) this.bind(other, null)
         this.send(c, { t: 'notice', message: m.pin ? 'PIN set' : 'PIN removed' })
         return this.broadcastPeople()
       }
@@ -4879,6 +4936,7 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'screenState':
         if (!this.screen) return
         if (m.viewing) {
+          this.screen.on = true
           const displays = Array.isArray(m.displays) ? m.displays.slice(0, 8) : undefined
           const pads = m.pads === 'ok' || m.pads === 'driver' || m.pads === 'unsupported' ? m.pads : undefined
           return this.send(this.screen.viewer, {
@@ -5238,6 +5296,17 @@ export class Hub extends EventEmitter<HubEvents> {
     return path.join(this.opts.dataDir, `projects-cache-${personId}.json`)
   }
 
+  private wslTries = 0
+  /** WSL didn't answer a scan: it may still be starting, so ask a few more times before troubling anyone. */
+  private wslSilent(personId: string, why: string, first: boolean): void {
+    if (first) diag.warn('wsl', why)
+    if (++this.wslTries <= 3) {
+      setTimeout(() => !this.stopped && void this.scanProjects(personId), 15_000).unref()
+      return
+    }
+    if (this.wslTries === 4) this.toPerson(personId, { t: 'notice', message: 'WSL isn’t answering, so nothing new can start there. Settings → Projects says how to fix it.' })
+  }
+
   async scanProjects(personId: string): Promise<void> {
     const cur = this.projectsOf(personId)
     if (cur.scanning) return void this.scanAgain.add(personId)
@@ -5251,7 +5320,9 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       const roots = space.projectRoots
       const r = await scanRoots(roots)
-      this.projects.set(personId, { roots, list: r.list, missing: r.missing, scanning: false, scannedAt: Date.now(), editors: detectEditors() })
+      this.projects.set(personId, { roots, list: keepKnown(r, cur.list, roots), missing: r.missing, ...(r.wslError ? { wslError: r.wslError } : {}), scanning: false, scannedAt: Date.now(), editors: detectEditors() })
+      if (r.wslError) this.wslSilent(personId, r.wslError, !cur.wslError)
+      else this.wslTries = 0
       this.sortProjects(personId)
       fs.writeFile(this.cacheFile(personId), JSON.stringify({ list: this.projectsOf(personId).list }), () => {})
     } catch {
@@ -5487,7 +5558,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 7,
+      api: 8,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -5636,6 +5707,30 @@ function listen(server: http.Server, host: string, port: number, fallback = true
     attempt(port, 20)
   })
 }
+
+/**
+ * A request made by some other web page: it names its own site in `Origin`, or it reached this
+ * computer under a name that isn't its own (a site can point its name at 127.0.0.1). Programs and
+ * this hub's own pages pass. Behind a proxy (`tailscale serve`) the name is the proxy's business.
+ */
+export function fromAnotherSite(req: Pick<http.IncomingMessage, 'headers' | 'socket'>): boolean {
+  const { origin, host = '' } = req.headers
+  if (typeof origin === 'string' && origin !== '') {
+    let from = ''
+    try {
+      from = new URL(origin).host
+    } catch {
+      /* "null": a sandboxed page or a file */
+    }
+    if (!from || (from !== host && from !== String(req.headers['x-forwarded-host'] ?? ''))) return true
+  }
+  if (req.headers['x-forwarded-for']) return false
+  const name = host.replace(/:\d+$/, '').toLowerCase()
+  return !(!name || net.isIP(name.replace(/^\[|\]$/g, '')) || !name.includes('.') || /\.(?:localhost|local|lan|home|internal|ts\.net)$/.test(name))
+}
+
+/** The other machine's PIN, when one was typed (4 to 8 digits). */
+const pinHeader = (pin: unknown): Record<string, string> => (typeof pin === 'string' && PIN_RE.test(pin) ? { 'X-Switchboard-Pin': pin } : {})
 
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a)

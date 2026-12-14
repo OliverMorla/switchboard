@@ -335,8 +335,17 @@ async function connect() {
   return c
 }
 
-/** Several profiles, or a PIN: pick SWITCHBOARD_PERSON (name or id), else the computer's owner. */
+/**
+ * Inside a line: sign in as that line, so it's always its owner's lines you see. Elsewhere, with
+ * several profiles or a PIN: pick SWITCHBOARD_PERSON (name or id), else the computer's owner.
+ */
 async function signIn(c) {
+  if (!env.SWITCHBOARD_PERSON && !env.SWITCHBOARD_URL && env.SWITCHBOARD_SESSION && env.SWITCHBOARD_KEY) {
+    c.send({ t: 'signIn', personId: '', line: { id: env.SWITCHBOARD_SESSION, key: env.SWITCHBOARD_KEY } })
+    const r = await c.next((m) => (m.t === 'signInFailed' || m.t === 'error' ? m : m.t === 'welcome' && m.me ? m : undefined), 8000)
+    if (r.t !== 'welcome') throw new SbError(`Switchboard didn't recognise this line: ${r.message} Set SWITCHBOARD_PERSON to sign in as a profile.`)
+    return
+  }
   const want = (env.SWITCHBOARD_PERSON || '').toLowerCase()
   const p = (want && c.people.find((x) => x.id === want || x.name.toLowerCase() === want)) || c.people.find((x) => x.admin) || c.people[0]
   if (!p) throw new SbError('Switchboard has no profiles yet. Open the app once to set it up.')

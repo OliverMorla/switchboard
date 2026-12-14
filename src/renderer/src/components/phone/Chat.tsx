@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, AudioLines, Bot, Check, ChevronRight, Copy, FileText, Globe, ListTodo, MessageCircleQuestion, PencilLine, Search, SquareTerminal, Volume2, VolumeX, Wrench } from 'lucide-react'
 import type { ChatItem, SessionInfo, ToolKind } from '@shared/protocol'
@@ -8,9 +8,8 @@ import { speakable } from '@/lib/speakable'
 import { toast } from '@/lib/store'
 import { canSpeak, hush, readAloud } from '@/lib/voice'
 import { Bars } from './Mark'
+import { Markdown } from './parts'
 import { Question } from './Question'
-
-const Markdown = lazy(() => import('./Markdown'))
 
 /** Rows drawn at first, and added each time you ask for more. */
 const PAGE = 60
@@ -268,9 +267,7 @@ function Reply({ x, id, end, name }: { x: ChatItem; id: string; end: boolean; na
   return (
     <div>
       <span className="sr-only">@{name} said</span>
-      <Suspense fallback={<div className="prose whitespace-pre-wrap">{x.text}</div>}>
-        <Markdown text={x.text} id={id} />
-      </Suspense>
+      <Markdown text={x.text} id={id} waiting={<div className="prose whitespace-pre-wrap">{x.text}</div>} />
       {end && <ReplyTools text={x.text} />}
     </div>
   )

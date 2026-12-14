@@ -63,6 +63,8 @@ describe('the log for finding bugs', () => {
 
   it('blanks anything that looks like a key', () => {
     expect(redact('GET /ws?token=abcdef123456&x=1')).toBe('GET /ws?token=…&x=1')
+    expect(redact('opened https://pc.example.ts.net/#pair=abcdef123456')).toBe('opened https://pc.example.ts.net/#pair=…')
+    expect(redact('a pair=two things')).not.toContain('two')
     expect(redact('{"token":"abcdef123456","port":1}')).toBe('{"token":"…","port":1}')
     expect(redact('Authorization: Bearer abc.def-123')).not.toContain('abc.def')
     expect(redact('bot 123456789:AAExampleExampleExampleExampleExamp failed')).toBe('bot … failed')

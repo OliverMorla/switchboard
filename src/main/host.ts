@@ -112,7 +112,7 @@ function elevated(script: string, args: string[]): Promise<{ ok: boolean; error?
   // Start-Process joins its arguments with spaces, so every value is quoted, and single quotes doubled for PowerShell.
   const q = (s: string): string => `'"${s.replace(/'/g, "''")}"'`
   const list = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args, '-Result', result].map((a) => (a.startsWith('-') ? `'${a}'` : q(a)))
-  const cmd = `Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @(${list.join(',')})`
+  const cmd = `Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @(${list.join(',')})`
   return run('powershell.exe', ['-NoProfile', '-Command', cmd], 180_000).then((r) => {
     const out = readJson<{ ok: boolean; error?: string; warnings?: string[] }>(result)
     fs.rmSync(result, { force: true })

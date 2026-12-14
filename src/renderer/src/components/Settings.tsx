@@ -372,6 +372,7 @@ function underRoot(p: Project, r: ProjectRoot, caseless: boolean): boolean {
 function ProjectsTab() {
   const roots = useStore((s) => s.projects?.roots ?? NO_ROOTS)
   const missing = useStore((s) => s.projects?.missing ?? NO_MISSING)
+  const wslError = useStore((s) => s.projects?.wslError)
   const scanning = useStore((s) => !!s.projects?.scanning)
   const scannedAt = useStore((s) => s.projects?.scannedAt ?? 0)
   const platform = useStore((s) => s.hub?.platform)
@@ -407,6 +408,17 @@ function ProjectsTab() {
       title="Projects"
       hint="Folders that hold your projects: each folder inside becomes a project you can open a line in. A folder that is itself a project (it has .git, package.json, Cargo.toml…) is added as that one project. Switchboard only reads names, git branches and frameworks. Agents can do this too: sb projects add <folder>."
     >
+      {wslError && (
+        <div role="status" className="mb-4 space-y-2 rounded-[11px] bg-raise/60 px-4 py-3 text-[13px] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+          <p className="font-medium text-chalk">WSL isn’t answering</p>
+          <p>Projects in WSL are shown as they were the last time it did, and new lines can’t start there.</p>
+          <p>
+            To fix it, restart the computer, or run <code className="font-[family-name:var(--font-term)] text-[12.5px] text-chalk">wsl --shutdown</code> in PowerShell. Both stop every line running in WSL; resume them
+            afterwards. Then press Rescan.
+          </p>
+          <p className="break-words text-[12.5px] text-smoke">WSL said: {wslError}</p>
+        </div>
+      )}
       <div className="space-y-2">
         {roots.length === 0 && !scanning && <p className="text-[13px] text-smoke">No folders yet. Add one below.</p>}
         {roots.map((r) => {

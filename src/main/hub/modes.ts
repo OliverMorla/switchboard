@@ -272,8 +272,8 @@ export const realSys = (): Sys => {
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
     elevate: async (what) => {
       if (process.platform === 'win32') {
-        const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(`$ErrorActionPreference='SilentlyContinue'\n${what}`)]
-        const ask = `$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${args.map(psQuote).join(',')}`
+        const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(`${ADMIN_START}\n$ErrorActionPreference='SilentlyContinue'\n${what}`)]
+        const ask = `$ErrorActionPreference='Stop'; Start-Process -FilePath "$PSHOME\\powershell.exe" -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ${args.map(psQuote).join(',')}`
         return answer(await run('powershell.exe', script(ask), 180_000))
       }
       if (process.platform === 'darwin') return answer(await run('/usr/bin/osascript', ['-e', `do shell script ${JSON.stringify(what)} with prompt "Switchboard wants to change settings for this mode." with administrator privileges`], 180_000))
@@ -288,6 +288,12 @@ export const realSys = (): Sys => {
       })
   }
 }
+
+/**
+ * First line of everything that runs as administrator. PowerShell looks for modules in your Documents
+ * folder first, where any program can put one that answers to a known name; this leaves only Windows' own.
+ */
+export const ADMIN_START = `$env:PSModulePath = "$PSHOME\\Modules"`
 
 const script = (s: string): string[] => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(s)]
 

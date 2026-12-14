@@ -1,7 +1,7 @@
 import type { ApprovalRule } from '../../shared/protocol'
 
 /** `git`, then any global options (`-C <dir>`, `-c key=value`, `--no-pager`…), then the subcommand. */
-const git = (rest: string): RegExp => new RegExp(String.raw`^git\s+(?:-[Cc]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*` + rest)
+const git = (rest: string): RegExp => new RegExp(String.raw`^git\s+(?:-[Cc]\s+\S+\s+|(?!-[Cc]\s)--?[\w-]+(?:=\S+)?\s+)*` + rest)
 
 /**
  * Commands that change something outside the line's own working copy, or can't be undone.
@@ -23,6 +23,7 @@ export const APPROVAL_RULES: Record<ApprovalRule, { label: string; what: string;
       git(String.raw`branch\s+(?:-\S+\s+)*(?:-D|--delete\s+--force|-d\s+-f)\b`),
       git(String.raw`push\s+.*(?:--delete|\s:\S)`),
       /^gh\s+repo\s+delete\b/,
+      /^find\b.*\s(?:-delete\b|-exec(?:dir)?\s+(?:\S*\/)?rm\s)/,
       /^(?:Remove-Item|ri|rd|rmdir)\b.*-Recurse\b/i
     ]
   },
@@ -50,11 +51,40 @@ export const APPROVAL_RULES: Record<ApprovalRule, { label: string; what: string;
 
 export const RULE_IDS = Object.keys(APPROVAL_RULES) as ApprovalRule[]
 
-/** Split a shell command into the commands it runs, without leading env assignments. */
+/** What can stand in front of a command without changing what it does. */
+const WRAPPERS = [
+  /^[({!]\s*/,
+  /^(?:then|do|else|elif|if|while|until)\s+/,
+  /^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+/,
+  /^(?:sudo|doas)\s+(?:-[ugphCTDRr]\s+\S+\s+|(?!-[ugphCTDRr]\s)-\S+\s+)*/,
+  /^env\s+(?:-[uC]\s+\S+\s+|(?!-[uC]\s)-\S+\s+)*/,
+  /^(?:command|builtin|exec|time|nohup|setsid|eval)\s+/,
+  /^(?:nice|ionice|stdbuf)\s+(?:-n\s+\S+\s+|(?!-n\s)-\S+\s+)*/,
+  /^timeout\s+(?:-[sk]\s+\S+\s+|(?!-[sk]\s)-\S+\s+)*[\d.]+[smhd]?\s+/,
+  /^xargs\s+(?:-[InPLsdEa]\s+\S+\s+|(?!-[InPLsdEa]\s)-\S+\s+)*/,
+  /^(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-\w*c\s+/,
+  /^(?:npx|bunx)\s+(?:(?:-y|--yes)\s+)?/,
+  /^(?:pnpm|yarn)\s+dlx\s+/,
+  /^["']/,
+  // Where the program sits, and Windows' ending: `/usr/bin/git`, `git.exe`.
+  /^(?:[A-Za-z]:)?[\w.~-]*[\\/](?:[^\s\\/'"]+[\\/])*(?=[\w.-]+(?:\s|$))/
+]
+
+function unwrap(piece: string): string {
+  let p = piece.trim()
+  for (let n = 0; n < 12; n++) {
+    const before = p
+    for (const w of WRAPPERS) p = p.replace(w, '')
+    if (p === before) break
+  }
+  return p.replace(/^([\w-]+)\.(?:exe|cmd)(?=\s|$)/i, '$1').replace(/[\s)}"'`]+$/, '')
+}
+
+/** Split a shell command into the commands it runs, without what's wrapped around them (`sudo`, `env`, `bash -c`…). */
 export function commandPieces(cmd: string): string[] {
   return cmd
-    .split(/\r?\n|;|&&|\|\||\|/)
-    .map((p) => p.trim().replace(/^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+/, '').replace(/^(?:command|exec|time|nohup)\s+/, ''))
+    .split(/\r?\n|;|&&|\|\||\||\$\(|`|(?<![<>&])&(?![>&])/)
+    .map(unwrap)
     .filter(Boolean)
 }
 
@@ -63,7 +93,8 @@ const REBUILDABLE = /^(?:\.\/)?(?:node_modules|dist|build|out|\.next|\.nuxt|\.sv
 
 function rebuildableOnly(piece: string): boolean {
   const m = /^(?:sudo\s+)?rm\s+(.*)$/.exec(piece)
-  if (!m) return false
+  // `/tmp/../home/me` is not in /tmp.
+  if (!m || m[1]!.includes('..')) return false
   const targets = m[1]!.split(/\s+/).filter((w) => w && !w.startsWith('-')).map((w) => w.replace(/^['"]|['"]$/g, ''))
   return targets.length > 0 && targets.every((t) => REBUILDABLE.test(t))
 }

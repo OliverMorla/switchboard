@@ -186,3 +186,10 @@ export async function bringBack(ids: string[]): Promise<boolean> {
   toast(r.ids.length ? `${r.ids.length === 1 ? 'One line is' : `${r.ids.length} lines are`} back in the list. Resume the ones you need.${gone}` : gone.trim(), r.ids.length ? 'info' : 'error')
   return r.ids.length > 0
 }
+
+/** Open the picker for a line, or say why there isn't one. */
+export function openBranchPicker(s: SessionInfo | undefined): void {
+  if (!s) return toast('Open a line first.')
+  if (!s.git) return toast('This line isn’t in a git repository.')
+  useStore.setState({ branchPicker: useStore.getState().branchPicker === s.id ? null : s.id })
+}

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { ChatItem, ScreenMenu } from '../src/shared/protocol'
+import { PULL_AT, PULL_MAX, pulled } from '../src/renderer/src/lib/pull'
 import { Endpointer, mergeResults, needsTap, sayChunks, speakable, speakMenu, spokenChoice, spokenCommand } from '../src/renderer/src/lib/speakable'
 
 describe('what voice mode may approve', () => {
@@ -111,6 +112,13 @@ describe('the conversation on the phone', () => {
     const p = (nth: number): import('../src/renderer/src/lib/feed').Pending => ({ key: nth, text: 'go on', at: 0, nth, files: [] })
     expect(feed.stillPending([p(2)], [item(0, 'you', 'go on')])).toHaveLength(1)
     expect(feed.stillPending([p(2)], [item(0, 'you', 'go on'), item(1, 'you', 'go  on')])).toHaveLength(0)
+  })
+  it('comes down with the finger when pulled to refresh, less and less', () => {
+    expect(pulled(-40)).toBe(0)
+    expect(pulled(8)).toBe(0) // still a tap
+    expect(pulled(60)).toBeLessThan(PULL_AT)
+    expect(pulled(160)).toBeGreaterThan(PULL_AT)
+    expect(pulled(5000)).toBeLessThanOrEqual(PULL_MAX)
   })
   it('forgets the conversations of lines that were removed', () => {
     const all = { a: feed.NO_CHAT, b: { ...feed.NO_CHAT, items: [item(0, 'you', 'x')] } }

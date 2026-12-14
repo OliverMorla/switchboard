@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun, Undo2 } from 'lucide-react'
+import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, RefreshCw, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun, Undo2 } from 'lucide-react'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
 import { useHasResources } from '@/lib/resources'
@@ -18,7 +18,7 @@ const THEMES: [ThemePref, string, ReactNode][] = [
 ]
 
 /** Everything that isn't a line: the computer, what happened on it, and how this phone behaves. */
-export function MenuSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose: () => void; onRefresh: () => void }) {
   const readings = useHasResources()
   const [usage, setUsage] = useState(false)
   const me = useStore((s) => s.me)
@@ -63,6 +63,9 @@ export function MenuSheet({ open, onClose }: { open: boolean; onClose: () => voi
           </div>
           {h && (
             <Group title={computer}>
+              <SheetRow icon={<RefreshCw size={20} />} hint={online ? undefined : 'Not connected'} onClick={go(onRefresh)}>
+                Refresh lines
+              </SheetRow>
               {readings && (
                 <button className="mb-1 block w-full rounded-[14px] px-3 py-2.5 text-left active:bg-raise-2" aria-label={`How busy ${computer} is`} onClick={() => setUsage(true)}>
                   <ResourceStrip large />

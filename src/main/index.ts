@@ -369,7 +369,9 @@ function registerIpc(): void {
     const st = await fs.promises.stat(p).catch(() => null)
     if (!st) return 'It isn’t there any more.'
     if (reveal === true) return void shell.showItemInFolder(p)
-    if (st.isDirectory() || SAFE_TO_OPEN.has(path.extname(p).slice(1).toLowerCase())) return (await shell.openPath(p)) || undefined
+    // On a Mac an app is a folder too: `Something.app` opens as a program, so it's only shown.
+    const bundle = process.platform === 'darwin' && st.isDirectory() && path.extname(p.replace(/\/+$/, '')) !== ''
+    if ((st.isDirectory() && !bundle) || SAFE_TO_OPEN.has(path.extname(p).slice(1).toLowerCase())) return (await shell.openPath(p)) || undefined
     shell.showItemInFolder(p)
   })
   ipcMain.handle('sb:open-config', () => shell.showItemInFolder(path.join(userData, 'switchboard.json')))

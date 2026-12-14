@@ -316,7 +316,33 @@ describe('approvals for risky steps', () => {
       ['git status && git diff', null],
       ['npm run build', null],
       ['echo pushing later', null],
-      ['git log --oneline | head', null]
+      ['git log --oneline | head', null],
+      // The same commands, dressed up.
+      ['sudo git push', 'push'],
+      ['sudo -u deploy git push', 'push'],
+      ['(git push)', 'push'],
+      ['if [ -f x ]; then git push; fi', 'push'],
+      ['bash -c "git push"', 'push'],
+      ['bash -lc "cd x && git push origin main"', 'push'],
+      ['env X=1 git push', 'push'],
+      ['/usr/bin/git push', 'push'],
+      ['git.exe push', 'push'],
+      ['timeout 60 git push', 'push'],
+      ['timeout -k 5 60s git push', 'push'],
+      ['true & git push', 'push'],
+      ['echo $(git push)', 'push'],
+      ['find . -name "*.log" -delete', 'destroy'],
+      ['find . -exec /bin/rm {} +', 'destroy'],
+      ['find . -name "*.ts" | xargs grep -n push', null],
+      ['npx npm publish', 'publish'],
+      ['npx -y vercel --prod', 'publish'],
+      ['rm -rf /tmp/../home/me/work', 'destroy'],
+      ['rm -rf /tmp/scratch', null],
+      ['npm test 2>&1 | tail -5', null],
+      ['echo hi &> push.log', null],
+      ['cat docs/git/push.md', null],
+      [`git ${'-C '.repeat(4000)}status`, null],
+      [`timeout ${'-s '.repeat(4000)}x`, null]
     ]
     for (const [cmd, want] of cases) expect([cmd, riskOf(cmd, on)]).toEqual([cmd, want])
     expect(riskOf('git push', { ...on, push: false })).toBeNull()
@@ -356,7 +382,7 @@ describe('MCP servers by URL, and Claude Code settings per line', () => {
     expect(claude.args[2]).toBe('--settings')
     const settings = JSON.parse(fs.readFileSync(claude.args[3]!, 'utf8'))
     expect(settings.statusLine).toEqual({ type: 'command', command: '"/usr/bin/node" "/x/sb.mjs" statusline', padding: 0 })
-    expect(settings.hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: '"/usr/bin/node" "/x/sb.mjs" approve-hook 630', timeout: 630 }] }])
+    expect(settings.hooks.PreToolUse).toEqual([{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: '"/usr/bin/node" "/x/sb.mjs" approve-hook 630', timeout: 630 }] }])
 
     const codex = mcpLaunch({ ...base, style: 'codex' })
     expect(codex.args.join(' ')).toContain("mcp_servers.exa.url='https://mcp.exa.ai/mcp'")

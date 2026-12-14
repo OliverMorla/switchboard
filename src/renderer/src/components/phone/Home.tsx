@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, Eye, History as HistoryIcon, ListFilter, Plus, Search, Menu as MenuIcon } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
@@ -6,8 +6,9 @@ import { hub } from '@/lib/client'
 import { useHalfMinute } from '@/lib/clock'
 import { kindLabel, limitLabel } from '@/lib/lines'
 import { ago } from '@/lib/platform'
+import { usePull } from '@/lib/pull'
 import { kidsKey, needsYou, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort } from '@/lib/railGroups'
-import { sectionsOf, setRailView, showSession, toggleRailGroup, useStore } from '@/lib/store'
+import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
 import { openActivity } from '../Activity'
 import { PhoneSetup } from '../PhoneSetup'
 import { LineActions } from './LineActions'
@@ -32,60 +33,79 @@ export function Home({ open = null }: { open?: string | null }) {
   const hidden = view.ended ? 0 : all.filter((s) => s.state === 'exited' && !s.paused).length
   // "2m" under a line goes stale.
   useHalfMinute()
+  const scroller = useRef<HTMLElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const ring = useRef<HTMLDivElement>(null)
+  const [busy, setBusy] = useState(false)
+  const refresh = useCallback(async () => {
+    setBusy(true)
+    // Usually it's a blink; long enough to see that it happened.
+    const [ok] = await Promise.all([hub.refresh(), new Promise((r) => setTimeout(r, 500))])
+    setBusy(false)
+    if (!ok) toast('Couldn’t reach your computer. Check that it’s on and that this phone is online.', 'error')
+  }, [])
+  usePull(scroller, list, ring, busy, refresh)
 
   return (
-    <div className="h-full">
-      <main className="h-full overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[calc(112px+var(--safe-b))]">
-        <Header all={all} onView={() => setSheet('view')} onMenu={() => setSheet('menu')} />
-        <div className="px-4">
-          <PhoneSetup />
-        </div>
-        {asking.length > 0 && (
-          <section aria-label="Needs you" className="flex flex-col gap-3 px-4 pb-4">
-            <AnimatePresence initial={false}>
-              {asking.map((s) => (
-                <Asking key={s.id} s={s} />
-              ))}
-            </AnimatePresence>
-          </section>
-        )}
-        {!ready ? (
-          <Skeleton />
-        ) : all.length === 0 ? (
-          <div className="px-6 pt-10">
-            <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.015em]">No lines yet</h2>
-            <p className="mt-2 max-w-[34ch] text-[16px] leading-relaxed text-fog">Start an agent on your computer and talk to it from here.</p>
-            <button className="wide-btn mt-6 !justify-center" data-main onClick={() => setSheet('new')}>
-              New line
-            </button>
+    <div className="h-full overflow-hidden">
+      <div ref={ring} className="pull" data-busy={busy || undefined} aria-hidden>
+        <svg viewBox="0 0 24 24" width="24" height="24">
+          <circle cx="12" cy="12" r="9" pathLength="100" />
+        </svg>
+      </div>
+      <main ref={scroller} className="h-full overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[calc(112px+var(--safe-b))]">
+        <div ref={list}>
+          <Header all={all} busy={busy} onView={() => setSheet('view')} onMenu={() => setSheet('menu')} />
+          <div className="px-4">
+            <PhoneSetup />
           </div>
-        ) : (
-          sections.map((g) => <Section key={g.key} g={g} plain={view.group === 'none'} open={!view.collapsed.includes(g.key)} collapsed={view.collapsed} here={open} onHold={setActing} />)
-        )}
-        {hidden > 0 && (
-          <button className="mx-4 mt-2 flex min-h-11 items-center gap-2.5 rounded-[12px] px-3 text-[15px] text-fog active:bg-raise" onClick={() => setRailView({ ended: true })}>
-            <Eye size={17} aria-hidden /> Show {hidden} ended line{hidden === 1 ? '' : 's'}
-          </button>
-        )}
+          {asking.length > 0 && (
+            <section aria-label="Needs you" className="flex flex-col gap-3 px-4 pb-4">
+              <AnimatePresence initial={false}>
+                {asking.map((s) => (
+                  <Asking key={s.id} s={s} />
+                ))}
+              </AnimatePresence>
+            </section>
+          )}
+          {!ready ? (
+            <Skeleton />
+          ) : all.length === 0 ? (
+            <div className="px-6 pt-10">
+              <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.015em]">No lines yet</h2>
+              <p className="mt-2 max-w-[34ch] text-[16px] leading-relaxed text-fog">Start an agent on your computer and talk to it from here.</p>
+              <button className="wide-btn mt-6 !justify-center" data-main onClick={() => setSheet('new')}>
+                New line
+              </button>
+            </div>
+          ) : (
+            sections.map((g) => <Section key={g.key} g={g} plain={view.group === 'none'} open={!view.collapsed.includes(g.key)} collapsed={view.collapsed} here={open} onHold={setActing} />)
+          )}
+          {hidden > 0 && (
+            <button className="mx-4 mt-2 flex min-h-11 items-center gap-2.5 rounded-[12px] px-3 text-[15px] text-fog active:bg-raise" onClick={() => setRailView({ ended: true })}>
+              <Eye size={17} aria-hidden /> Show {hidden} ended line{hidden === 1 ? '' : 's'}
+            </button>
+          )}
+        </div>
       </main>
 
       <Dock onNew={() => setSheet('new')} />
       <NewLine open={sheet === 'new'} onClose={() => setSheet(null)} />
       <ViewSheet open={sheet === 'view'} onClose={() => setSheet(null)} />
-      <MenuSheet open={sheet === 'menu'} onClose={() => setSheet(null)} />
+      <MenuSheet open={sheet === 'menu'} onClose={() => setSheet(null)} onRefresh={refresh} />
       <LineActions id={acting} onClose={() => setActing(null)} />
     </div>
   )
 }
 
-function Header({ all, onView, onMenu }: { all: SessionInfo[]; onView: () => void; onMenu: () => void }) {
+function Header({ all, busy, onView, onMenu }: { all: SessionInfo[]; busy: boolean; onView: () => void; onMenu: () => void }) {
   const conn = useStore((s) => s.conn)
   const host = useStore((s) => s.hub?.hostname ?? s.hubName)
   const live = all.filter((s) => s.state !== 'exited')
   const working = live.filter((s) => s.state === 'working').length
   const waiting = live.filter(needsYou).length
-  const said =
-    conn === 'connecting' ? 'Connecting…' : conn !== 'open' ? 'Offline, trying again' : [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ') || (live.length ? `${live.length} idle` : 'Ready')
+  const counts = [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ')
+  const said = busy ? 'Refreshing…' : conn === 'connecting' ? 'Connecting…' : conn !== 'open' ? 'Offline, trying again' : counts || (live.length ? `${live.length} idle` : 'Ready')
   return (
     <header className="flex items-start gap-1 pt-5 pr-3 pb-6 pl-6 split:pt-3 split:pb-3">
       <div className="min-w-0 flex-1">

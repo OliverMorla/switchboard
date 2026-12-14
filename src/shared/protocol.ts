@@ -551,6 +551,8 @@ export interface ProjectsState {
   scannedAt: number
   /** Roots that could not be read. */
   missing: ProjectRoot[]
+  /** WSL didn't answer, in its own words: its projects in `list` are from the last time it did. */
+  wslError?: string
   /** Code editors installed on the hub machine, most popular first. */
   editors: EditorInfo[]
 }
@@ -1078,7 +1080,8 @@ export interface PadState {
 
 export type ClientMsg =
   /** `ticket` (from an earlier sign-in on this device) skips the PIN after a reconnect. */
-  | { t: 'signIn'; personId: string; pin?: string; ticket?: string }
+  /** `line`: `sb` inside a line signs in as that line's owner, with the line's own key. */
+  | { t: 'signIn'; personId: string; pin?: string; ticket?: string; line?: { id: string; key: string } }
   | { t: 'signOut' }
   /**
    * `model` / `effort` are passed to agents that take them at start (agents.yaml `model`, `effort`);
@@ -1165,6 +1168,8 @@ export type ClientMsg =
   | { t: 'openables'; rid: number; id: string }
   /** One path or link the user clicked in a line's terminal: resolved and checked. */
   | { t: 'openPath'; rid: number; id: string; text: string }
+  /** Your lines again, as they are now; the answer also proves the connection still works. `sessions`, then `done`. */
+  | { t: 'refresh'; rid: number }
   /** What the computer is made of, and the modes (Settings → Performance). */
   | { t: 'specs'; rid: number }
   /** The newest entries of Switchboard's own logs (the hub's and the desktop app's). Answered with `logs`. */
@@ -1206,12 +1211,12 @@ export type ClientMsg =
   /** Count what "Send my setup to…" would send. */
   | { t: 'setupPreview'; rid: number; keys: boolean }
   /** Send this machine's skills, plugins and MCP servers to another paired Switchboard. */
-  | { t: 'sendSetup'; rid: number; url: string; token: string; keys: boolean }
+  | { t: 'sendSetup'; rid: number; url: string; token: string; keys: boolean; pin?: string }
   | { t: 'setAutoContinue'; on: boolean }
   | { t: 'installSkills' }
   | { t: 'shutdown' }
   /** Restart the computer this hub runs on, or (with url and token, admin) a paired one. Answered with `done`. */
-  | { t: 'restartComputer'; rid: number; url?: string; token?: string }
+  | { t: 'restartComputer'; rid: number; url?: string; token?: string; pin?: string }
   /** Wake a sleeping machine from the Machines list by its tailnet name. Answered with `done`. */
   | { t: 'wake'; rid: number; name: string }
   /** Add or change a schedule (no id: a new one). Answered with `done`. */
@@ -1359,7 +1364,7 @@ export type HubMsg =
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
   | { t: 'setupProgress'; rid: number; text: string }
-  | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string }
+  | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string; needsPin?: boolean }
   | { t: 'remoteModels'; rid: number; url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] }
   | { t: 'historyPage'; rid: number; page: HistoryPage | null }
   | { t: 'notice'; message: string }
@@ -1372,7 +1377,8 @@ export type HubMsg =
   | { t: 'screenSignal'; s: StreamSignal }
   | { t: 'screenCursor'; x: number; y: number }
   | { t: 'setup'; rid: number; setup: SetupState }
-  | { t: 'done'; rid: number; message?: string; id?: string; held?: string }
+  /** `needsPin`: nothing was done; the other machine asks for the PIN of its admin's profile. */
+  | { t: 'done'; rid: number; message?: string; id?: string; held?: string; needsPin?: boolean }
   | { t: 'discovery'; state: DiscoveryState }
   // ── To the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; maxWidth?: number }

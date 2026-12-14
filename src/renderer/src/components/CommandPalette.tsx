@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Command, defaultFilter } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -24,6 +24,7 @@ import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
 
 const HISTORY = 'this text in the history: '
+const WSL_DOWN = 'wsl is not answering'
 
 export function CommandPalette() {
   const mode = useStore((s) => s.palette)
@@ -78,6 +79,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
     fn()
   }
   const onlyProjects = mode === 'projects'
+  const wslDown = useStore((s) => !!s.projects?.wslError)
   const mixed = new Set(projects.map((p) => p.where)).size > 1
   const shown = onlyProjects || search ? projects : projects.slice(0, 4)
   const here = contextName()
@@ -104,7 +106,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
     <Command
       label={onlyProjects ? 'Open a project' : 'Command palette'}
       // Searching the history is there for any text, but after what the text names: Enter runs that.
-      filter={(v, q, words) => (v.startsWith(HISTORY) ? 1e-6 : defaultFilter(v, q, words))}
+      filter={(v, q, words) => (v.startsWith(HISTORY) || v === WSL_DOWN ? 1e-6 : defaultFilter(v, q, words))}
       loop
       value={value}
       onValueChange={setValue}
@@ -443,6 +445,14 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
               </Command.Group>
             )}
           </>
+        )}
+        {/* Always there while it lasts: a project that's missing from the list is why someone is searching. */}
+        {wslDown && (onlyProjects || search) && (
+          <Command.Item value={WSL_DOWN} disabled={!local} onSelect={run(() => useStore.setState({ settings: 'projects' }))}>
+            <TriangleAlert size={15} />
+            <span className="min-w-0 flex-1">WSL isn’t answering, so some projects may be missing</span>
+            {local && <span className="text-[12px] text-smoke">How to fix it</span>}
+          </Command.Item>
         )}
       </Command.List>
       {(onlyProjects || onProject) && (

@@ -77,6 +77,7 @@ const running = (l: SessionInfo): boolean => l.state !== 'exited'
 export function Machines() {
   const tailnet = useStore((s) => s.hub?.remote?.tailnet)
   const conn = useStore((s) => s.conn)
+  const hidden = useStore((s) => s.windowHidden)
   const [open, setOpen] = useState(() => localStorage.getItem('sb.machines') !== 'closed')
   const [list, setList] = useState<MachineInfo[] | null>(null)
   const [error, setError] = useState<string | undefined>()
@@ -88,9 +89,10 @@ export function Machines() {
   const canSsh = useCanSsh()
 
   const load = useCallback(async (fresh = false): Promise<void> => {
-    setBusy(true)
+    // Turning only when you asked: the look every minute would redraw the window for as long as it takes.
+    if (fresh) setBusy(true)
     const r = await hub.machines(fresh)
-    setBusy(false)
+    if (fresh) setBusy(false)
     if (!r) return
     setError(r.error)
     const others = r.machines.filter((m) => !/ios|android/i.test(m.os) || m.switchboard)
@@ -98,17 +100,18 @@ export function Machines() {
     for (const m of others) {
       const t = m.switchboard && savedFor(m)
       if (!t) continue
-      setPeeks((p) => ({ ...p, [m.name]: { state: 'loading' } }))
+      // What it said last stays until it answers again.
+      setPeeks((p) => (p[m.name] ? p : { ...p, [m.name]: { state: 'loading' } }))
       void peek(t).then((p) => setPeeks((x) => ({ ...x, [m.name]: p })))
     }
   }, [])
 
   useEffect(() => {
-    if (!open || conn !== 'open') return
+    if (!open || conn !== 'open' || hidden) return
     void load()
     const t = setInterval(() => void load(), 60_000)
     return () => clearInterval(t)
-  }, [open, load, conn])
+  }, [open, load, conn, hidden])
 
   const toggle = (): void =>
     setOpen((v) => {

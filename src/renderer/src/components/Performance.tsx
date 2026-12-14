@@ -1,45 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Copy, Gamepad2, Gauge, Hammer, ShieldCheck } from 'lucide-react'
-import type { PerfItem, PerfMode, PerfState, SystemSpecs } from '@shared/protocol'
+import { Copy, ShieldCheck } from 'lucide-react'
+import type { PerfItem, PerfState, SystemSpecs } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { memText } from '@/lib/groupMemory'
-import { changeMode, loadModes, MODE_NAME, pickMode, useHasModes, useModes } from '@/lib/modes'
+import { changeMode, loadModes, MODE_NAME, useHasModes, useModes } from '@/lib/modes'
 import { toast, useStore } from '@/lib/store'
+import { MODE_ICON } from './ModeSwitch'
 import { PauseIdleRow } from './SettingsMore'
 import { Row, Section, Switch } from './ui'
-
-const ICON = { normal: Gauge, work: Hammer, game: Gamepad2 }
-const ALL: PerfMode[] = ['normal', 'work', 'game']
-
-/** Standard, Work or Gaming, at the foot of the sidebar. */
-export function ModeSwitch() {
-  const mode = useStore((s) => s.hub?.mode ?? 'normal')
-  const busy = useModes((s) => s.busy)
-  if (!useHasModes()) return null
-  return (
-    <div className="@container mb-1">
-      <div className="flex h-8 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Computer mode" aria-busy={busy}>
-        {ALL.map((m) => {
-          const Icon = ICON[m]
-          const on = mode === m
-          return (
-            <button
-              key={m}
-              aria-pressed={on}
-              disabled={busy}
-              title={m === 'normal' ? 'Your own settings' : m === 'work' ? 'Keeps the computer awake for agents' : 'Makes room for a game'}
-              className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-0.5 text-[12px] transition-colors disabled:cursor-progress ${on ? 'bg-raise-2 font-medium text-chalk' : 'text-fog enabled:hover:text-chalk'}`}
-              onClick={() => pickMode(m)}
-            >
-              <Icon size={13} className={`flex-none @max-[230px]:hidden ${on && m !== 'normal' ? 'text-flame' : ''}`} aria-hidden />
-              <span className="truncate">{MODE_NAME[m]}</span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
 
 const ABOUT = {
   game: 'Clears the way for a game. It helps most when the processor or memory is what holds a game back, and does little when the graphics card already runs flat out.',
@@ -112,7 +80,7 @@ function Modes() {
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex h-9 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Mode to look at">
           {(['game', 'work'] as const).map((m) => {
-            const Icon = ICON[m]
+            const Icon = MODE_ICON[m]
             return (
               <button key={m} aria-pressed={which === m} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[13px] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
                 <Icon size={14} className={mode === m ? 'text-flame' : ''} aria-hidden />

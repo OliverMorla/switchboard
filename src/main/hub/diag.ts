@@ -19,13 +19,17 @@ const REPEAT_MS = 30_000
 const RING = 400
 
 const SECRETS: [RegExp, string][] = [
-  [/([?&](?:t|k|token|ticket|key)=)[^&\s"']+/gi, '$1…'],
+  [/([?&](?:t|k|token|ticket|key)=|\b(?:pair|invite)=)[^&\s"']+/gi, '$1…'],
   [/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, '$1 …'],
   [/("?(?:token|ticket|api_?key|key|secret|password|pin|authorization)"?\s*[:=]\s*"?)(?!…)[^"\s,}]{4,}/gi, '$1…'],
   [/\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abps]|AIza|tskey)[-_][\w-]{8,}/g, '…'],
   [/\b\d{8,10}:[\w-]{30,}\b/g, '…'] // Telegram bots
 ]
 export const redact = (s: string): string => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s)
+
+/** Terminal codes: a log read in a terminal must not be able to drive it. */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
 
 export const errorText = (e: unknown): string => (e instanceof Error ? (e.stack ?? `${e.name}: ${e.message}`) : typeof e === 'string' ? e : JSON.stringify(e) ?? String(e))
 
@@ -62,7 +66,7 @@ export class Diag {
   }
 
   private add(level: Level, area: string, text: string, more?: object): void {
-    const body = redact(`${level.padEnd(5)} ${area} ${text.trim().slice(0, 6000).replace(/\r?\n/g, '\n    ')}${more && Object.keys(more).length ? ` ${JSON.stringify(more)}` : ''}`)
+    const body = redact(`${level.padEnd(5)} ${area} ${text.trim().slice(0, 6000).replace(CONTROL, '').replace(/\r?\n/g, '\n    ')}${more && Object.keys(more).length ? ` ${JSON.stringify(more)}` : ''}`)
     const now = Date.now()
     const l = this.last
     if (l && l.key === body && now - l.at < REPEAT_MS) return void l.more++

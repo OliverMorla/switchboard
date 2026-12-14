@@ -127,7 +127,7 @@ export function mcpLaunch(t: McpTarget): McpLaunch {
         const settings = {
           statusLine: { type: 'command', command: `${sb} statusline`, padding: 0 },
           hooks: {
-            PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${sb} approve-hook ${t.claude!.hookSeconds}`, timeout: t.claude!.hookSeconds }] }],
+            PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: `${sb} approve-hook ${t.claude!.hookSeconds}`, timeout: t.claude!.hookSeconds }] }],
             ...(t.claude!.title && titleHooks(t, sb, t.claude!.title))
           }
         }

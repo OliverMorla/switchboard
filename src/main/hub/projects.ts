@@ -102,6 +102,8 @@ export async function defaultRoots(): Promise<ProjectRoot[]> {
 export interface ScanResult {
   list: Project[]
   missing: ProjectRoot[]
+  /** WSL couldn't be asked; nothing is known about its folders. */
+  wslError?: string
 }
 
 export async function scanRoots(roots: ProjectRoot[]): Promise<ScanResult> {
@@ -110,9 +112,9 @@ export async function scanRoots(roots: ProjectRoot[]): Promise<ScanResult> {
   const wslRoots = roots.filter((r) => r.where === 'wsl')
   const localRoots = roots.filter((r) => r.where === 'local')
 
-  const wslJob =
+  const wslJob: Promise<ScanResult> =
     wslRoots.length && wslAvailable()
-      ? scanWsl(wslRoots).catch(() => ({ list: [], missing: wslRoots }))
+      ? scanWsl(wslRoots).catch((e: Error) => ({ list: [], missing: [], wslError: e.message }))
       : Promise.resolve({ list: [], missing: wslRoots })
 
   for (const r of localRoots) {
@@ -133,7 +135,15 @@ export async function scanRoots(roots: ProjectRoot[]): Promise<ScanResult> {
   // One entry per path, even when roots overlap.
   const unique = new Map<string, Project>()
   for (const p of list) if (!unique.has(p.id)) unique.set(p.id, p)
-  return { list: [...unique.values()], missing }
+  return { list: [...unique.values()], missing, ...(w.wslError ? { wslError: w.wslError } : {}) }
+}
+
+/** The projects to show after a scan. When WSL didn't answer, the ones known there stay: not being able to look doesn't mean they're gone. */
+export function keepKnown(r: ScanResult, before: Project[], roots: ProjectRoot[]): Project[] {
+  if (!r.wslError) return r.list
+  const under = roots.filter((x) => x.where === 'wsl').map((x) => x.path.replace(/\/+$/, ''))
+  const inside = (p: string): boolean => under.some((u) => p === u || p.startsWith(`${u}/`))
+  return [...r.list, ...before.filter((p) => p.where === 'wsl' && (inside(p.path) || inside(p.display)))]
 }
 
 function scanLocalDir(dir: string, depth: number, out: Project[]): boolean {
@@ -250,11 +260,16 @@ for r in "$@"; do
   marks "$p"
   if [ -n "$m" ]; then emit "$p"; else scan "$p" 0; fi
 done
-true
+printf 'E\n'
 `
 
 export async function scanWsl(roots: ProjectRoot[]): Promise<ScanResult> {
-  const out = await wslRun(['bash', '-c', WSL_SCAN, 'switchboard', ...roots.map((r) => r.path)], 30000)
+  return parseWslScan(await wslRun(['bash', '-c', WSL_SCAN, 'switchboard', ...roots.map((r) => r.path)], 30000))
+}
+
+export function parseWslScan(out: string): ScanResult {
+  // The script ends with `E`. Without it the list is cut short, and what isn't in it may still be there.
+  if (!/^E\r?$/m.test(out)) throw new Error('The answer was cut short.')
   let home = ''
   let distro = ''
   const list: Project[] = []
@@ -282,10 +297,16 @@ export async function scanWsl(roots: ProjectRoot[]): Promise<ScanResult> {
   return { list, missing }
 }
 
+/** What went wrong, in words. wsl.exe writes its own errors where the answer should be, in UTF-16. */
+export function wslFailure(err: { killed?: boolean; code?: unknown }, stdout: string): Error {
+  const said = stdout.replace(/\0/g, '').replace(/^\uFEFF/, '').replace(/\s+/g, ' ').trim()
+  return new Error(said || (err.killed ? 'It took too long to answer.' : `It stopped with code ${String(err.code ?? 'unknown')}.`))
+}
+
 export function wslRun(args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('wsl.exe', ['-e', ...args], { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (err, stdout) =>
-      err && !stdout ? reject(err) : resolve(stdout)
+      err && (!stdout || stdout.includes('\0')) ? reject(wslFailure(err, stdout)) : resolve(stdout)
     )
   })
 }

@@ -11,11 +11,17 @@ import { toast } from '@/lib/store'
 export function RestartComputer({ name, live, remote, compact }: { name: string; live: number; remote?: { url: string; token: string }; compact?: boolean }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
+  /** What the other machine said when it wants its PIN. */
+  const [wantsPin, setWantsPin] = useState<string | null>(null)
+  const [pin, setPin] = useState('')
 
   const go = async (): Promise<void> => {
     setBusy(true)
-    const r = await hub.ask((rid) => ({ t: 'restartComputer', rid, ...(remote ? { url: remote.url, token: remote.token } : {}) }))
+    const r = await hub.ask((rid) => ({ t: 'restartComputer', rid, ...(remote ? { url: remote.url, token: remote.token } : {}), ...(pin ? { pin } : {}) }))
     setBusy(false)
+    setPin('')
+    if (r?.needsPin) return setWantsPin(r.message ?? 'It needs your PIN.')
+    setWantsPin(null)
     setAsking(false)
     if (r?.message) toast(r.message)
   }
@@ -34,15 +40,46 @@ export function RestartComputer({ name, live, remote, compact }: { name: string;
         {live ? 'They stop now and pick up again when it’s back, if “Pick lines up after a crash or reboot” is on there. ' : ''}
         Unsaved work in other apps there may be lost.
       </p>
+      {wantsPin && <OtherPin said={wantsPin} value={pin} onChange={setPin} onEnter={() => void go()} />}
       <div className="mt-3 flex justify-end gap-2">
-        <button className="btn btn-ghost !h-8" autoFocus onClick={() => setAsking(false)}>
+        <button
+          className="btn btn-ghost !h-8"
+          autoFocus
+          onClick={() => {
+            setAsking(false)
+            setWantsPin(null)
+            setPin('')
+          }}
+        >
           Cancel
         </button>
-        <button className="btn btn-danger !h-8" disabled={busy} onClick={() => void go()}>
+        <button className="btn btn-danger !h-8" disabled={busy || (!!wantsPin && pin.length < 4)} onClick={() => void go()}>
           {busy ? 'Restarting…' : 'Restart'}
         </button>
       </div>
     </div>
+  )
+}
+
+/** The PIN of your profile on another machine, asked for when it has one. */
+export function OtherPin({ said, value, onChange, onEnter }: { said: string; value: string; onChange: (v: string) => void; onEnter: () => void }) {
+  return (
+    <label className="mt-3 block">
+      <span role="status" className="mb-1.5 block text-[12.5px] text-fog">
+        {said}
+      </span>
+      <input
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        autoFocus
+        maxLength={8}
+        className="field w-full"
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))}
+        onKeyDown={(e) => e.key === 'Enter' && value.length >= 4 && onEnter()}
+      />
+    </label>
   )
 }
 

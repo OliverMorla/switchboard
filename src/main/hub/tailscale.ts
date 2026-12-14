@@ -194,16 +194,47 @@ export function findAuthLinks(lines: string[]): string[] {
 }
 
 /** What a peer's Switchboard says at /health over the tailnet, or null when there's none. */
-export async function probeSwitchboard(dnsName: string, port: number): Promise<{ url: string; version?: string; live?: number } | null> {
-  for (const base of [`https://${dnsName}:${port}`, `http://${dnsName}:${port}`]) {
+export async function probeSwitchboard(dnsName: string, port: number): Promise<PeerSwitchboard | null> {
+  const ask = async (base: string): Promise<PeerSwitchboard | null> => {
     try {
       const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(3500) })
-      if (!r.ok) continue
+      if (!r.ok) return null
       const j = (await r.json()) as { app?: string; version?: string; live?: number }
-      if (j.app === 'switchboard') return { url: base, version: j.version, live: typeof j.live === 'number' ? j.live : undefined }
+      return j.app === 'switchboard' ? { url: base, version: j.version, live: typeof j.live === 'number' ? j.live : undefined } : null
     } catch {
-      /* not there */
+      return null
     }
   }
-  return null
+  // Both at once: a computer that answers neither would be waited for twice. HTTPS wins when both do.
+  const plain = ask(`http://${dnsName}:${port}`)
+  return (await ask(`https://${dnsName}:${port}`)) ?? (await plain)
+}
+
+export interface PeerSwitchboard {
+  url: string
+  version?: string
+  live?: number
+}
+
+/**
+ * Asks your other computers for their Switchboard, and doesn't wait long for one it asked before:
+ * a computer that's on without one answers nothing at all, every time. Its last answer stands in,
+ * and what it says later counts the next time.
+ */
+export class PeerProbe {
+  private last = new Map<string, PeerSwitchboard | null>()
+
+  constructor(
+    private probe: typeof probeSwitchboard = probeSwitchboard,
+    private patience = 800
+  ) {}
+
+  async ask(dnsName: string, port: number, fresh = false): Promise<PeerSwitchboard | null> {
+    const now = this.probe(dnsName, port).then((r) => (this.last.set(dnsName, r), r))
+    const before = this.last.get(dnsName)
+    if (fresh || before === undefined) return now
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const soon = new Promise<PeerSwitchboard | null>((r) => (timer = setTimeout(() => r(before), this.patience)))
+    return Promise.race([now, soon]).finally(() => clearTimeout(timer))
+  }
 }

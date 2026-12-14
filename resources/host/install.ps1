@@ -16,6 +16,8 @@ param(
   [string]$Result
 )
 
+# Only Windows' own modules: your Documents folder is searched first otherwise, and any program can put one there.
+$env:PSModulePath = "$PSHOME\Modules"
 $ErrorActionPreference = 'Stop'
 $name = 'SwitchboardHost'
 $dir = Join-Path $env:ProgramFiles 'Switchboard Host'
@@ -23,6 +25,19 @@ $data = Join-Path $env:ProgramData 'Switchboard Host'
 $tailscale = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
 $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $warnings = New-Object System.Collections.ArrayList
+
+# A real folder (not a link to another one) that SYSTEM or Administrators own.
+function Test-Ours($folder, $owners = @('S-1-5-18', 'S-1-5-32-544')) {
+  if (-not (Test-Path -LiteralPath $folder)) { return $false }
+  if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+  return $owners -contains (Get-Acl -LiteralPath $folder).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+}
+
+# rd removes a link itself and never what it points at.
+function Remove-Folder($folder) {
+  if (Test-Path -LiteralPath $folder) { & "$([Environment]::SystemDirectory)\cmd.exe" /d /c rd /s /q "$folder" | Out-Null }
+  if (Test-Path -LiteralPath $folder) { throw "Couldn't clear $folder. Restart the PC, then try again." }
+}
 
 function Report($o) {
   if ($Result) { $o | ConvertTo-Json -Compress | Set-Content -LiteralPath $Result -Encoding UTF8 }
@@ -61,7 +76,7 @@ try {
     }
     Start-Sleep -Milliseconds 500
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+    try { Remove-Folder $data } catch { [void]$warnings.Add("$_") }
     Report @{ ok = $true; warnings = @($warnings) }
     exit 0
   }
@@ -70,13 +85,19 @@ try {
   Remove-Item -LiteralPath $Config -Force
 
   # The settings folder: SYSTEM and Administrators only (by SID, so it works in every language).
-  New-Item -ItemType Directory -Force -Path $data | Out-Null
+  # Anyone may make folders in ProgramData, and whoever owns one can change who gets in. So one that
+  # isn't an administrator's is somebody else's: it goes, with what's in it, and is made anew.
+  if (-not (Test-Ours $data)) { Remove-Folder $data }
   $acl = New-Object System.Security.AccessControl.DirectorySecurity
   $acl.SetAccessRuleProtection($true, $false)
   foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
     $who = New-Object System.Security.Principal.SecurityIdentifier($sid)
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
   }
+  $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+  # Made with its permissions already on it. When it was there before, they're set again.
+  [void][IO.Directory]::CreateDirectory($data, $acl)
+  if (-not (Test-Ours $data)) { throw "Another program is holding $data. Restart the PC, then try again." }
   Set-Acl -LiteralPath $data -AclObject $acl
 
   # Keep the PIN already set when the app didn't send a new one (an update).

@@ -1,40 +1,36 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { hub } from '@/lib/client'
 import { openInEditor } from '@/lib/editors'
-import { lineContext, openGeneral, openLine } from '@/lib/lines'
+import { later } from '@/lib/later'
+import { lineContext, openBranchPicker, openGeneral, openLine } from '@/lib/lines'
 import { usePhone } from '@/lib/phone'
 import { togglePanelFocus, useBrowser, watchPanel } from '@/lib/browser'
 import { mayLeave, toggleEditor } from '@/lib/editor'
 import { useView } from '@/lib/view'
 import { desktop } from '@/lib/platform'
 import { matchShortcut, type Shortcut } from '@/lib/shortcuts'
-import { KeyHelp } from '@/components/KeyHelp'
 import { toggleLines, toggleRail } from '@/components/PanelControls'
 import { closePane, cycleSession, dismissToast, railLines, showSession, splitPane, toast, useStore } from '@/lib/store'
-import { CommandPalette } from './components/CommandPalette'
 import { Approvals } from './components/Approvals'
-import { Desktop } from './components/Desktop'
 import { Mobile } from './components/Mobile'
 import { Pairing } from './components/Pairing'
-import { Settings } from './components/Settings'
-import { SetupGuide } from './components/SetupGuide'
-import { History } from './components/History'
-import { Activity, openActivity } from './components/Activity'
-import { BranchSheet, openBranchPicker } from './components/BranchPicker'
+import { openActivity } from './components/Activity'
 import { PeoplePicker } from './components/People'
-import { RemoteScreen } from './components/RemoteScreen'
-import { SigninHint } from './components/ScreenExtras'
-import { ChildrenDialog } from './components/Children'
-import { RemovedDialog } from './components/Removed'
-import { Shots } from './components/Shots'
-import { Preview } from './components/Files'
+import { SigninHint } from './components/SigninHint'
 import { Listening, usePushToTalk } from './components/Voice'
+import { loadPhoneParts } from './components/phone/parts'
+
+// The first screen never waits for these: a phone has no use for the window's layout at all, and what
+// opens over the lines comes right after them.
+export const Desktop = later(() => import('./components/Desktop').then((m) => m.Desktop))
+const Overlays = later(() => import('./components/Overlays').then((m) => m.Overlays))
 
 export function App() {
   const conn = useStore((s) => s.conn)
   const choosing = useStore((s) => s.hub !== null && !s.me && s.people.length > 0)
   const isNarrow = usePhone()
+  const { rest, asked } = useRest(isNarrow)
   const motionOn = useStore((s) => s.ui.motion)
   useShortcuts()
   useUpdates()
@@ -48,18 +44,7 @@ export function App() {
       {choosing ? <PeoplePicker /> : isNarrow ? <Mobile /> : <Desktop />}
       {!choosing && (
         <>
-          <CommandPalette />
-          <Settings />
-          <SetupGuide />
-          <History />
-          <Activity />
-          <KeyHelp />
-          {isNarrow && <BranchSheet />}
-          {!isNarrow && <ChildrenDialog />}
-          <RemovedDialog />
-          <Shots />
-          <Preview />
-          <RemoteScreen />
+          {rest && <Overlays missing={(retry) => <NoOverlays asked={asked} retry={retry} />} />}
           <Listening />
           <Approvals />
         </>
@@ -69,6 +54,38 @@ export function App() {
       <Toasts />
     </MotionConfig>
   )
+}
+
+/**
+ * Whether to fetch the rest of the app: once the lines are on screen and there's a quiet moment, or as
+ * soon as something in it is opened. Fetched whole, so nothing is missing later, when the connection
+ * drops or a newer version has taken this one's files away.
+ */
+function useRest(phone: boolean): { rest: boolean; asked: boolean } {
+  const [quiet, setQuiet] = useState(false)
+  const ready = useStore((s) => s.hub !== null)
+  const asked = useStore((s) => !!(s.palette || s.settings || s.guide || s.help || s.activity || s.branchPicker || s.childrenOf || s.removedOpen || s.shots || s.preview || s.screen) || s.history !== null)
+  useEffect(() => {
+    if (!ready) return
+    const t = setTimeout(() => {
+      setQuiet(true)
+      if (phone) loadPhoneParts()
+    }, 300)
+    return () => clearTimeout(t)
+  }, [ready, phone])
+  return { rest: quiet || asked, asked }
+}
+
+/** They couldn't be fetched. Opening something tries again; if that fails too, it says so and lets go of what was opened. */
+function NoOverlays({ asked, retry }: { asked: boolean; retry: () => void }) {
+  const early = useRef(asked)
+  useEffect(() => {
+    if (!asked) return void (early.current = false)
+    if (!early.current) return retry()
+    useStore.setState({ palette: null, settings: null, guide: null, help: false, history: null, activity: null, branchPicker: null, childrenOf: null, removedOpen: false, shots: null, preview: null })
+    toast('That part of Switchboard couldn’t be loaded. Check the connection, or reload.', 'error', { label: 'Reload', run: () => location.reload() })
+  }, [asked, retry])
+  return null
 }
 
 /** The desktop app downloaded an update: remember it for the banner. */
@@ -259,11 +276,13 @@ function useFocusReporting(): void {
     window.addEventListener('focus', update)
     window.addEventListener('blur', update)
     document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
     const off = desktop?.onWindowFocus(update)
     return () => {
       window.removeEventListener('focus', update)
       window.removeEventListener('blur', update)
       document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('online', wake)
       off?.()
     }
   }, [])

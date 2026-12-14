@@ -6,6 +6,7 @@ import type { SetupReport, SetupSummary } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { toast } from '@/lib/store'
 import { Switch } from '@/components/ui'
+import { OtherPin } from '@/components/Power'
 
 const ease = [0.23, 1, 0.32, 1] as const
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
@@ -21,6 +22,8 @@ export function SendSetup({ name, url, token, onClose }: { name: string; url: st
   const [keys, setKeys] = useState(false)
   const [summary, setSummary] = useState<SetupSummary | null>(null)
   const [phase, setPhase] = useState<Phase>({ s: 'ready' })
+  const [wantsPin, setWantsPin] = useState<string | null>(null)
+  const [pin, setPin] = useState('')
 
   useEffect(() => {
     let live = true
@@ -43,8 +46,14 @@ export function SendSetup({ name, url, token, onClose }: { name: string; url: st
 
   const send = async (): Promise<void> => {
     setPhase({ s: 'sending', text: 'Starting…' })
-    const r = await hub.sendSetup(url, token, keys, (text) => setPhase({ s: 'sending', text }))
+    const r = await hub.sendSetup(url, token, keys, (text) => setPhase({ s: 'sending', text }), pin || undefined)
+    setPin('')
     if (!r) return setPhase({ s: 'failed', error: 'No answer from this computer.' })
+    if (r.needsPin) {
+      setPhase({ s: 'ready' })
+      return setWantsPin(r.error ?? 'It needs your PIN.')
+    }
+    setWantsPin(null)
     if (r.report) {
       setPhase({ s: 'done', report: r.report, error: r.error })
       toast(`Your setup is on ${name}.`)
@@ -124,6 +133,7 @@ export function SendSetup({ name, url, token, onClose }: { name: string; url: st
                   </div>
                   <Switch on={keys} onChange={setKeys} disabled={sending} label="Include API keys and tokens" />
                 </div>
+                {wantsPin && !sending && <OtherPin said={wantsPin} value={pin} onChange={setPin} onEnter={() => void send()} />}
                 {phase.s === 'failed' && (
                   <p role="alert" className="mt-4 text-[12.5px] text-danger">
                     {phase.error}
@@ -146,7 +156,7 @@ export function SendSetup({ name, url, token, onClose }: { name: string; url: st
                 <button className="btn btn-ghost" onClick={onClose}>
                   {sending ? 'Hide' : 'Cancel'}
                 </button>
-                <button className="btn btn-primary" disabled={!summary || sending} onClick={() => void send()}>
+                <button className="btn btn-primary" disabled={!summary || sending || (!!wantsPin && pin.length < 4)} onClick={() => void send()}>
                   {sending && <LoaderCircle size={14} className="animate-spin" />}
                   {sending ? 'Sending…' : `Send to ${name}`}
                 </button>

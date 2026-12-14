@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { EyeOff, SlidersHorizontal, Thermometer, TriangleAlert } from 'lucide-react'
 import { setUi, toast, useStore } from '@/lib/store'
-import { ModeSwitch } from './Performance'
+import { ModeSwitch } from './ModeSwitch'
 import type { ResourceInfo } from '@shared/protocol'
 import { busiest, HIGH, isHot, linesIn, readings, roomSummary, share, size, usedOf, useHasResources, useResources } from '@/lib/resources'
 

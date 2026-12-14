@@ -89,7 +89,7 @@ try {
   Remove-Item -LiteralPath $zip -Force
   $script = Join-Path $at 'sensor.ps1'
   [IO.File]::WriteAllText($script, ${q(SENSOR)}, (New-Object Text.UTF8Encoding $true))
-  $run = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"')
+  $run = New-ScheduledTaskAction -Execute ([Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"')
   # Not the usual background priority: the number matters most when the processor is full.
   $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 4
   [void](Register-ScheduledTask -TaskName ${q(TASK)} -Action $run -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $set -User 'SYSTEM' -RunLevel Highest -Force)

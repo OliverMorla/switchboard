@@ -15,13 +15,19 @@ export interface LineView {
 
 const idOf = (s: string): string => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12)
 
+/**
+ * A folder on another computer (`\\server\share`). Only looking whether something is there makes Windows
+ * sign in to that server, and the path may come from a web page an agent printed.
+ */
+export const onAnotherComputer = (p: string): boolean => /^[\\/]{2}/.test(p) && !/^[\\/]{2}wsl(?:\.localhost|\$)[\\/]/i.test(p)
+
 const isAbsolute = (t: string): boolean => /^(?:[\\/~]|[A-Za-z]:[\\/])/.test(t)
 
 /** Where a printed path may be, best guess first, as paths this process can read. */
 export function resolvePaths(text: string, v: LineView): string[] {
   const drive = /^[A-Za-z]:[\\/]/.test(text)
   const unc = /^\\\\/.test(text)
-  if (drive || unc) return process.platform === 'win32' ? [text] : []
+  if (drive || unc) return process.platform === 'win32' && !onAnotherComputer(text) ? [text] : []
   const out = new Set<string>()
   if (v.side === 'wsl') {
     const t = text.replace(/\\/g, '/')
@@ -29,7 +35,7 @@ export function resolvePaths(text: string, v: LineView): string[] {
     else for (const d of v.cwds) out.add(v.toHub(path.posix.resolve(d, t)))
   } else if (text.startsWith('~/')) out.add(path.join(v.home, text.slice(2)))
   else for (const d of v.cwds) out.add(path.resolve(d, text))
-  return [...out]
+  return process.platform === 'win32' ? [...out].filter((p) => !onAnotherComputer(p)) : [...out]
 }
 
 /** The first place a printed path resolves to (for tests and single lookups). */

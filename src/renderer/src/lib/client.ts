@@ -46,6 +46,13 @@ export interface TermSink {
 }
 
 const LAST_PERSON = 'sb.person'
+/** A connection still not made by now won't be: the network changed under it, or the computer sleeps. */
+const CONNECT_MS = 8000
+/** Nothing heard for this long: worth asking whether the hub is still there. */
+const QUIET_MS = 5000
+/** How long it may take to answer that, and how long a new connection may take before we say it failed. */
+const ANSWER_MS = 2500
+const REOPEN_MS = 8000
 
 /** One WebSocket to the active hub. Reconnects on its own and re-attaches open terminals. */
 class HubClient {
@@ -57,6 +64,13 @@ class HubClient {
   private rid = 0
   private waiters = new Map<number, { pane?: number; resolve: (v: unknown) => void }>()
   private lastFocus = ''
+  /** Gives up on a connection that isn't made, or that went silent. */
+  private giveUp?: ReturnType<typeof setTimeout>
+  /** When this connection was started, and when the hub last said something on it. */
+  private began = 0
+  private heard = 0
+  /** Which try this is: one that was overtaken while it waited leaves no second connection behind. */
+  private turn = 0
   private firstVersion?: string
   /** Remote-screen frames go here. */
   onFrame: ((jpeg: Blob) => void) | null = null
@@ -65,10 +79,7 @@ class HubClient {
 
   connect(target: HubTarget): void {
     this.target = target
-    clearTimeout(this.timer)
-    const old = this.ws
-    this.ws = null
-    old?.close()
+    this.leave()
     useStore.setState({ hubId: target.id, hubName: target.name, sessions: {}, levels: {}, hub: null, me: null, people: [], projects: null, panes: [null], focused: 0 })
     void this.open()
   }
@@ -121,26 +132,36 @@ class HubClient {
   private async open(): Promise<void> {
     let t = this.target
     if (!t) return
+    const turn = ++this.turn
+    this.began = Date.now()
     useStore.setState({ conn: 'connecting' })
     // This computer's hub may have restarted on another port: ask the app again.
     if (t.id === 'local' && desktop) {
       try {
         const c = await desktop.connection()
+        if (turn !== this.turn) return
         t = this.target = { ...t, url: c.url, token: c.token }
       } catch {
-        return this.scheduleRetry()
+        return turn === this.turn ? this.scheduleRetry() : undefined
       }
     }
     this.dropWaiting()
     const ws = new WebSocket(`${t.url}?t=${encodeURIComponent(t.token)}`)
     ws.binaryType = 'blob'
     this.ws = ws
+    this.giveUpIn(CONNECT_MS, () => {
+      this.leave()
+      this.scheduleRetry()
+    })
     ws.onopen = () => {
+      if (ws !== this.ws) return
+      clearTimeout(this.giveUp)
       this.retry = 0
       this.lastFocus = ''
     }
     ws.onmessage = (e) => {
       if (ws !== this.ws) return
+      this.heard = Date.now()
       if (e.data instanceof Blob) return this.onFrame?.(e.data)
       try {
         this.onMessage(JSON.parse(e.data as string) as HubMsg)
@@ -150,6 +171,7 @@ class HubClient {
     }
     ws.onclose = (e) => {
       if (ws !== this.ws) return
+      clearTimeout(this.giveUp)
       this.dropWaiting()
       if (e.code === CLOSE_UNAUTHORIZED) return useStore.setState({ conn: 'unpaired' })
       this.scheduleRetry()
@@ -167,19 +189,82 @@ class HubClient {
 
   private scheduleRetry(): void {
     useStore.setState({ conn: 'offline' })
-    const s = useStore.getState().screen
-    if (s) useStore.setState({ screen: { ...s, viewing: false } })
+    this.screenGone()
     const delay = Math.min(8000, 400 * 2 ** this.retry++)
     this.timer = setTimeout(() => void this.open(), delay)
   }
 
-  /** Try again right away (e.g. when a phone comes back to the foreground). */
+  /**
+   * Back in view, or on a network again. A phone that slept or changed networks keeps a connection
+   * that looks open and never says another word: ask something, and start over without an answer.
+   */
   wake(): void {
-    if (useStore.getState().conn === 'offline') {
-      clearTimeout(this.timer)
-      this.retry = 0
-      void this.open()
+    const { conn } = useStore.getState()
+    if (conn === 'offline' || (conn === 'connecting' && Date.now() - this.began > ANSWER_MS)) this.startOver()
+    else if (conn === 'open' && Date.now() - this.heard > QUIET_MS) void this.refresh(false)
+  }
+
+  private refreshing?: Promise<boolean>
+  /**
+   * Get your lines again, over a new connection when this one doesn't answer. Resolves to whether that
+   * worked. `asked`: by you, so a hub too old to send them again gets a new connection for it.
+   */
+  refresh(asked = true): Promise<boolean> {
+    return (this.refreshing ??= this.resync(asked).finally(() => (this.refreshing = undefined)))
+  }
+
+  private async resync(asked: boolean): Promise<boolean> {
+    const s = useStore.getState()
+    const sends = (s.hub?.api ?? 1) >= 8
+    const ws = this.ws
+    if (s.conn === 'open' && s.me && (sends || !asked)) {
+      const since = Date.now()
+      const after = (ms: number): Promise<null> => new Promise((r) => setTimeout(() => r(null), ms))
+      const answer = sends ? this.ask((rid) => ({ t: 'refresh', rid })) : null
+      if (!answer) this.send({ t: 'pushDevices', rid: ++this.rid })
+      if (await Promise.race([...(answer ? [answer] : []), after(ANSWER_MS)])) return true
+      // Something came, only not all of it yet: slow, and not gone.
+      if (ws === this.ws && this.heard > since && (!answer || (await Promise.race([answer, after(REOPEN_MS)])))) return true
     }
+    // Unless another one took its place while this waited.
+    if (ws === this.ws) this.startOver()
+    if (useStore.getState().conn === 'open') return true
+    return new Promise((resolve) => {
+      const done = (ok: boolean): void => {
+        clearTimeout(end)
+        off()
+        resolve(ok)
+      }
+      const end = setTimeout(() => done(false), REOPEN_MS)
+      const off = useStore.subscribe((st) => st.conn === 'open' && done(true))
+    })
+  }
+
+  private screenGone(): void {
+    const s = useStore.getState().screen
+    if (s) useStore.setState({ screen: { ...s, viewing: false } })
+  }
+
+  private startOver(): void {
+    this.leave()
+    this.screenGone()
+    this.retry = 0
+    void this.open()
+  }
+
+  /** Let go of the connection; whatever it still says goes unheard. */
+  private leave(): void {
+    clearTimeout(this.timer)
+    clearTimeout(this.giveUp)
+    const old = this.ws
+    this.ws = null
+    old?.close()
+    this.dropWaiting()
+  }
+
+  private giveUpIn(ms: number, then: () => void): void {
+    clearTimeout(this.giveUp)
+    this.giveUp = setTimeout(then, ms)
   }
 
   /** Progress callbacks for long requests (sending your setup to another machine). */
@@ -192,7 +277,7 @@ class HubClient {
   }
 
   /** A request the hub answers with `done` (message, optional line id) or an `error` with the same rid. */
-  ask = (build: (rid: number) => ClientMsg): Promise<{ message?: string; id?: string } | null> => this.request(build)
+  ask = (build: (rid: number) => ClientMsg): Promise<{ message?: string; id?: string; needsPin?: boolean } | null> => this.request(build)
 
   private request<T>(build: (rid: number) => ClientMsg): Promise<T | null> {
     if (useStore.getState().conn !== 'open') {
@@ -354,7 +439,7 @@ class HubClient {
         return this.progress.get(m.rid)?.(m.text)
       case 'sendSetup':
         this.progress.delete(m.rid)
-        return this.settle(m.rid, { report: m.report, error: m.error })
+        return this.settle(m.rid, { report: m.report, error: m.error, needsPin: m.needsPin })
       case 'remoteModels':
         return this.settle(m.rid, { url: m.url, label: m.label, models: m.models })
       case 'gitRefs':
@@ -365,7 +450,7 @@ class HubClient {
         return this.settle(m.rid, m.setup)
       case 'done':
         if (m.id && /^[0-9a-f]{10}$/.test(m.id)) showSession(m.id)
-        return this.settle(m.rid, { message: m.message, id: m.id, held: m.held })
+        return this.settle(m.rid, { message: m.message, id: m.id, held: m.held, needsPin: m.needsPin })
       case 'activity': {
         if (m.rid !== undefined) return this.settle(m.rid, m.entries)
         // Live entries: prepend while the timeline is open.
@@ -708,10 +793,10 @@ class HubClient {
   }
 
   /** Send this machine's skills, plugins and MCP servers to another paired Switchboard. */
-  sendSetup(url: string, token: string, keys: boolean, onProgress: (text: string) => void): Promise<{ report?: SetupReport; error?: string } | null> {
+  sendSetup(url: string, token: string, keys: boolean, onProgress: (text: string) => void, pin?: string): Promise<{ report?: SetupReport; error?: string; needsPin?: boolean } | null> {
     return this.request((rid) => {
       this.progress.set(rid, onProgress)
-      return { t: 'sendSetup', rid, url, token, keys }
+      return { t: 'sendSetup', rid, url, token, keys, ...(pin ? { pin } : {}) }
     })
   }
 

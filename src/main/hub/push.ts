@@ -140,6 +140,12 @@ export class Push {
     return s
   }
 
+  /** Forget every device. */
+  clear(): void {
+    this.data.subs = []
+    this.save()
+  }
+
   remove(personId: string, idOrEndpoint: string): boolean {
     const n = this.data.subs.length
     this.data.subs = this.data.subs.filter((s) => !(s.personId === personId && (s.id === idOrEndpoint || s.endpoint === idOrEndpoint)))
