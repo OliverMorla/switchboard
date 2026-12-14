@@ -2,6 +2,9 @@ import { useCallback, useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useSplit } from '@/lib/phone'
 import { useStore } from '@/lib/store'
+import { hub } from '@/lib/client'
+import { isIos, isStandalone } from '@/lib/push'
+import { covered, screenFit } from '@/lib/viewport'
 import { Home } from './phone/Home'
 import { Line } from './phone/Line'
 
@@ -11,6 +14,7 @@ export function Mobile() {
   const there = useStore((s) => !!open && !!s.sessions[open])
   const back = useBack(there)
   useVisibleHeight()
+  useShortCheck()
   const split = useSplit()
   const under = there && !split
   return (
@@ -56,25 +60,44 @@ function useVisibleHeight(): void {
     const v = window.visualViewport
     if (!v) return
     const root = document.documentElement
+    const clear = (): void => {
+      root.style.removeProperty('--app-h')
+      root.style.removeProperty('--app-top')
+      delete root.dataset.kb
+    }
     const fit = (): void => {
       // Pinched in to read something small: leave it alone.
       if (v.scale > 1.05) return
-      const keyboard = window.innerHeight - v.height > 120
-      const typing = /^(?:TEXTAREA|INPUT)$/.test(document.activeElement?.tagName ?? '')
-      root.style.setProperty('--app-h', `${Math.round(v.height)}px`)
-      root.style.setProperty('--app-top', `${Math.round(Math.max(0, v.offsetTop))}px`)
-      if (keyboard && typing) root.dataset.kb = ''
+      const c = covered(v, window.innerHeight, /^(?:TEXTAREA|INPUT)$/.test(document.activeElement?.tagName ?? ''))
+      if (!c) return clear()
+      root.style.setProperty('--app-h', `${c.height}px`)
+      root.style.setProperty('--app-top', `${c.top}px`)
+      if (c.keyboard) root.dataset.kb = ''
       else delete root.dataset.kb
     }
     fit()
     v.addEventListener('resize', fit)
     v.addEventListener('scroll', fit)
+    window.addEventListener('resize', fit)
+    document.addEventListener('visibilitychange', fit)
     return () => {
       v.removeEventListener('resize', fit)
       v.removeEventListener('scroll', fit)
-      root.style.removeProperty('--app-h')
-      root.style.removeProperty('--app-top')
-      delete root.dataset.kb
+      window.removeEventListener('resize', fit)
+      document.removeEventListener('visibilitychange', fit)
+      clear()
     }
+  }, [])
+}
+
+/** An iPhone that still starts the app short of the screen says so in the hub's log, once, so it can be seen without asking. */
+function useShortCheck(): void {
+  useEffect(() => {
+    if (!isIos || !isStandalone) return
+    const t = setTimeout(() => {
+      const f = screenFit(screen, { w: window.innerWidth, h: window.innerHeight })
+      if (f.short > 8) hub.report(`The Home Screen app is ${f.short} px shorter than the screen: ${f.app.w}x${f.app.h} of ${f.screen.w}x${f.screen.h}`)
+    }, 4000)
+    return () => clearTimeout(t)
   }, [])
 }

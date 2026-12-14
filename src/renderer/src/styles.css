@@ -149,6 +149,14 @@ body,
 #root {
   height: 100%;
 }
+/* An iPhone starts a Home Screen app one status bar too short, and stops drawing there, for as long as the
+   page is shorter than the screen (WebKit 301108, 313800). A page as tall as the screen gets all of it, and
+   everything in it follows. The cap is for phones without the problem: there this is 100%, so nothing scrolls. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+  }
+}
 body {
   margin: 0;
   background: var(--color-panel);

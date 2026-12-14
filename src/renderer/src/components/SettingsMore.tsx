@@ -5,7 +5,8 @@ import type { PersonInfo } from '@shared/protocol'
 import type { UpdateView } from '../../../preload/index'
 import { hub } from '@/lib/client'
 import { mayLeave } from '@/lib/editor'
-import { ago, desktop, isMac } from '@/lib/platform'
+import { ago, desktop, isMac, isTouch } from '@/lib/platform'
+import { screenFit } from '@/lib/viewport'
 import { setVoiceKey, toast, useStore, type VoiceKey } from '@/lib/store'
 import { Avatar } from './People'
 import { Field, Row, Section, Switch } from './ui'
@@ -284,6 +285,7 @@ export function AboutTab() {
             <UpdateStatus u={u} />
           </>
         )}
+        {!desktop && isTouch && <ScreenRow />}
         {desktop && login !== null && (
           <Row label="Start when you sign in" hint="The hub starts in the background so your phone can reach it.">
             <Switch on={login} onChange={(v) => void desktop!.loginItem(v).then(setLogin)} />
@@ -319,6 +321,24 @@ export function AboutTab() {
         </div>
       )}
     </Section>
+  )
+}
+
+/** How much of this phone's screen the app gets: an iPhone has started Home Screen apps short before. */
+function ScreenRow() {
+  const [, redraw] = useState(0)
+  useEffect(() => {
+    const again = (): void => redraw((n) => n + 1)
+    window.addEventListener('resize', again)
+    return () => window.removeEventListener('resize', again)
+  }, [])
+  const f = screenFit(screen, { w: window.innerWidth, h: window.innerHeight })
+  return (
+    <Row label="Screen" hint={f.short ? `The app is ${f.short} px shorter than the screen. In a browser tab that’s its bars; from the Home Screen it’s a gap.` : 'The app fills the screen.'}>
+      <span className="font-[family-name:var(--font-term)] text-[12.5px] text-fog tabular-nums">
+        {f.app.w} × {f.app.h} of {f.screen.w} × {f.screen.h}
+      </span>
+    </Row>
   )
 }
 

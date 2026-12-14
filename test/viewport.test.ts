@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest'
+import { covered, screenFit } from '../src/renderer/src/lib/viewport'
+
+describe('covered', () => {
+  it('measures nothing while the whole page shows, so the app follows the page as it grows', () => {
+    // An iPhone 17 Pro Max Home Screen app at launch: page and visible part both one status bar short.
+    expect(covered({ height: 894, offsetTop: 0 }, 894, false)).toBeNull()
+    expect(covered({ height: 956, offsetTop: 0 }, 956, true)).toBeNull()
+    expect(covered({ height: 955.6, offsetTop: 0.3 }, 956, false)).toBeNull()
+  })
+  it('follows the on-screen keyboard while typing, and pans with it', () => {
+    expect(covered({ height: 560.4, offsetTop: 0 }, 956, true)).toEqual({ height: 560, top: 0, keyboard: true })
+    expect(covered({ height: 560, offsetTop: 120.2 }, 956, true)).toEqual({ height: 560, top: 120, keyboard: true })
+  })
+  it('keeps the home bar space under a short bar that is not the keyboard', () => {
+    // A Bluetooth keyboard's shortcut bar.
+    expect(covered({ height: 901, offsetTop: 0 }, 956, true)).toEqual({ height: 901, top: 0, keyboard: false })
+    // The keyboard, but nothing to type in has the focus.
+    expect(covered({ height: 560, offsetTop: 0 }, 956, false)?.keyboard).toBe(false)
+  })
+})
+
+describe('screenFit', () => {
+  it('says how much of the screen the app misses, upright and sideways', () => {
+    expect(screenFit({ width: 440, height: 956 }, { w: 440, h: 894 })).toEqual({ screen: { w: 440, h: 956 }, app: { w: 440, h: 894 }, short: 62 })
+    expect(screenFit({ width: 440, height: 956 }, { w: 956, h: 440 }).short).toBe(0)
+    expect(screenFit({ width: 956, height: 440 }, { w: 440, h: 956 }).short).toBe(0)
+  })
+})

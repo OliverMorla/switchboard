@@ -83,11 +83,12 @@
   }
 }
 
-/* The app fills what's visible: an iPhone's keyboard covers the page instead of shrinking it. */
+/* The app fills the page, or what's left of it: an iPhone's keyboard covers the page instead of shrinking it.
+   `--app-h` is only there while something covers it (Mobile.tsx). */
 .phone {
   position: fixed;
   inset: var(--app-top, 0) 0 auto;
-  height: var(--app-h, 100dvh);
+  height: var(--app-h, 100%);
   overflow: hidden;
   background: var(--color-panel);
   font-size: 16px;
