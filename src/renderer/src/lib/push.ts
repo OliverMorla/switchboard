@@ -37,7 +37,21 @@ export function startServiceWorker(): Promise<ServiceWorkerRegistration | null> 
     if (e.data?.t === 'open' && e.data.url) location.hash = new URL(e.data.url).hash
   })
   registration = navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => null)
+  void navigator.serviceWorker.ready.then(tellVersion, () => {})
   return registration
+}
+
+/** Tell the worker which version the hub runs, so the page it keeps for when the hub is away is that version's. */
+function tellVersion(reg: ServiceWorkerRegistration): void {
+  let told = ''
+  const tell = (): void => {
+    const v = useStore.getState().hub?.version
+    if (!v || v === told || !reg.active) return
+    told = v
+    reg.active.postMessage({ t: 'version', v })
+  }
+  tell()
+  useStore.subscribe(tell)
 }
 
 /** This device's current subscription, if notifications are on. */

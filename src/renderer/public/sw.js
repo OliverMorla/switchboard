@@ -33,25 +33,46 @@ async function keepOfflinePage() {
   }
 }
 
+/** Paths of the offline page's own files, exactly: a project file can have the same name. */
+const OWN = ['./offline.js', './offline-font.woff2'].map((p) => new URL(p, self.registration.scope).pathname)
+
+/** What a proxy in front of a hub that isn't running answers (`tailscale serve`: 502). */
+const AWAY = new Set([502, 503, 504])
+
 self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return
   const url = new URL(e.request.url)
-  // The offline page's own files, which must load while the hub can't be reached.
-  const own = url.origin === location.origin && /\/offline(?:\.js|-font\.woff2)$/.exec(url.pathname)
-  if (own) {
-    e.respondWith(caches.match('.' + own[0]).then((r) => r || fetch(e.request)))
+  const i = url.origin === location.origin ? OWN.indexOf(url.pathname) : -1
+  if (i >= 0) {
+    e.respondWith(caches.match(['./offline.js', './offline-font.woff2'][i]).then((r) => r || fetch(e.request)))
     return
   }
   if (e.request.mode !== 'navigate') return
   e.respondWith(
     (async () => {
+      const offline = async (r) => (await caches.match('./offline.html')) || r || Response.error()
       try {
-        return (await e.preloadResponse) || (await fetch(e.request))
+        const r = (await e.preloadResponse) || (await fetch(e.request))
+        return AWAY.has(r.status) ? offline(r) : r
       } catch {
-        return (await caches.match('./offline.html')) || Response.error()
+        return offline()
       }
     })()
   )
 })
+
+// The app says which version the hub runs: a new one may bring a new offline page, without a new worker.
+self.addEventListener('message', (e) => {
+  if (e.data?.t === 'version' && typeof e.data.v === 'string') e.waitUntil?.(refreshFor(e.data.v))
+})
+
+async function refreshFor(v) {
+  const c = await caches.open(OFFLINE)
+  const had = await c.match('./offline-version')
+  if (had && (await had.text()) === v) return
+  await keepOfflinePage()
+  await c.put('./offline-version', new Response(v))
+}
 
 self.addEventListener('push', (e) => {
   let m = {}
