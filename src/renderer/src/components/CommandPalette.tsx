@@ -20,6 +20,7 @@ import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
 import { openRemoved } from './Removed'
 import { resumeAll } from './GroupMemory'
+import { openWsl, useCanWsl } from '@/lib/wsl'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
@@ -67,10 +68,14 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const host = useStore((s) => s.hub)
   const modes = useHasModes()
   const sshHosts = useSshHosts()
+  const canWsl = useCanWsl()
   const repo = useRepo(focusedId ?? '', !!focusedId)
 
   // Refresh the project list when it's more than a minute old.
   useEffect(() => hub.scanProjects(60_000), [])
+
+  // Every hook comes before the early returns below: React needs the same ones on every render.
+  const wslDown = useStore((s) => !!s.projects?.wslError)
 
   if (pick) return <AgentPicker project={pick} back={() => setPick(null)} close={close} />
   if (search.trimStart().startsWith('@')) return <Mention search={search} setSearch={setSearch} close={close} />
@@ -80,7 +85,6 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
     fn()
   }
   const onlyProjects = mode === 'projects'
-  const wslDown = useStore((s) => !!s.projects?.wslError)
   const mixed = new Set(projects.map((p) => p.where)).size > 1
   const shown = onlyProjects || search ? projects : projects.slice(0, 4)
   const here = contextName()
@@ -355,6 +359,18 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                     </span>
                   </Command.Item>
                 ))}
+              {canWsl && (
+                <>
+                  <Command.Item value="restart wsl linux ubuntu fix not answering broken catastrophic failure" onSelect={run(() => openWsl('restart'))}>
+                    <RotateCcw size={15} />
+                    <span className="flex-1">Restart WSL…</span>
+                  </Command.Item>
+                  <Command.Item value="wsl status linux ubuntu distro version shut down copy details debug" onSelect={run(() => openWsl())}>
+                    <SquareTerminal size={15} />
+                    <span className="flex-1">WSL status and tools</span>
+                  </Command.Item>
+                </>
+              )}
               {(host?.api ?? 1) >= 7 && (
                 <Command.Item value="pause idle lines now free memory ram optimize" onSelect={run(() => void hub.pauseIdle().then((r) => r?.message && toast(r.message)))}>
                   <Pause size={15} />

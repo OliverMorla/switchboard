@@ -38,6 +38,7 @@ import { resyncPush } from './push'
 import { loadSettings, screenFit, viewerCaps } from './stream'
 import { desktop } from './platform'
 import { dropSession, restorePanes, showSession, toast, useStore } from './store'
+import { canWsl, openWsl } from './wsl'
 
 export interface TermSink {
   size(): { cols: number; rows: number }
@@ -404,6 +405,8 @@ class HubClient {
         return this.settle(m.rid, { ids: m.ids, missed: m.missed })
       case 'sshHosts':
         return this.settle(m.rid, m.hosts)
+      case 'wslStatus':
+        return this.settle(m.rid, m.status)
       case 'storage':
         return this.settle(m.rid, { rows: m.rows, message: m.message })
       case 'memory':
@@ -478,7 +481,9 @@ class HubClient {
         }
         return
       case 'notice':
-        toast(m.message)
+        // WSL stopped answering: the admin at the computer can restart it from the notice.
+        if (m.action === 'wsl' && canWsl()) toast(m.message.replace(/ Settings → Projects says how to fix it\.$/, ''), 'info', { label: 'Restart WSL…', run: () => openWsl('restart') })
+        else toast(m.message)
         return
       case 'signInFailed':
         // A refused passkey used its challenge up: the page asks for a fresh one before the next try.

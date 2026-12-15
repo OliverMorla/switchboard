@@ -557,6 +557,36 @@ export interface ProjectsState {
   editors: EditorInfo[]
 }
 
+/** One Linux in WSL, from `wsl --list --verbose` (its state in Windows' language). */
+export interface WslDistro {
+  name: string
+  state: string
+  version: number
+  default?: boolean
+}
+
+/** What the WSL menu knows (Settings → Projects): `unknown` until wsl.exe was asked. */
+export interface WslStatus {
+  state: 'ok' | 'stopped' | 'broken' | 'missing' | 'unknown'
+  /** What wsl.exe said when it failed. */
+  said?: string
+  distros: WslDistro[]
+  /** WSL's own version, e.g. 2.7.3.0. */
+  version?: string
+  /** `wsl --version`, line by line. */
+  details: string[]
+  /** Switchboard lines running in WSL now, and how many of them can pause and resume. */
+  lines: number
+  resumable: number
+  checkedAt: number
+  /** How long asking took. */
+  ms?: number
+  /** A restart or shutdown is under way. */
+  busy?: 'restart' | 'shutdown'
+  /** Everything above plus WSL's recent log lines, as text for a bug report (when asked for). */
+  report?: string
+}
+
 export interface EditorInfo {
   id: string
   name: string
@@ -1150,6 +1180,10 @@ export type ClientMsg =
   | { t: 'pause'; id: string }
   /** Pause every line of yours that has nothing running and no question open. Answered with `done`, saying what it freed. */
   | { t: 'pauseIdle'; rid: number }
+  /** The WSL menu, admin at the hub's computer only. `check` asks wsl.exe (else only line counts); `report` adds text for a bug report. */
+  | { t: 'wslStatus'; rid: number; check?: boolean; report?: boolean }
+  /** `wsl --shutdown`, pausing the lines that can resume first; `start` wakes it again. Answered with `done`. */
+  | { t: 'wslRestart'; rid: number; start: boolean }
   | { t: 'restart'; id: string }
   /** Start an ended line again, picking its conversation back up. */
   | { t: 'resume'; id: string }
@@ -1412,13 +1446,15 @@ export type HubMsg =
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
+  | { t: 'wslStatus'; rid: number; status: WslStatus }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
   | { t: 'setupProgress'; rid: number; text: string }
   | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string; needsPin?: boolean }
   | { t: 'remoteModels'; rid: number; url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] }
   | { t: 'historyPage'; rid: number; page: HistoryPage | null }
-  | { t: 'notice'; message: string }
+  /** `action: 'wsl'`: WSL stopped answering; the window offers to restart it. */
+  | { t: 'notice'; message: string; action?: 'wsl' }
   | { t: 'error'; message: string; rid?: number }
   /** The PIN was wrong, or too many tries. */
   | { t: 'signInFailed'; message: string; wait?: number; passkey?: boolean }
