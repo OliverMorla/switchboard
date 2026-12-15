@@ -36,21 +36,24 @@ function usePasskeyHere(): { name: string; blocked: string | null; ready: boolea
 export function PasskeySignIn({ person, onError }: { person: PersonInfo; onError: (text: string | null) => void }) {
   const { name, blocked, ready } = usePasskeyHere()
   const offer = useStore((s) => (s.passkeyOffer?.personId === person.id ? s.passkeyOffer : null))
-  const pinError = useStore((s) => s.pinError)
+  const open = useStore((s) => s.conn === 'open')
   const [busy, setBusy] = useState(false)
+  const busyNow = useRef(false)
   const has = person.passkeys > 0
   const ask = useRef(() => hub.passkeyChallenge(person.id))
+  const live = has && ready && open
 
+  // No challenge (first time, after a reconnect, after one was used or refused): ask for one,
+  // but never while Face ID is open, or the hub would replace the one being signed.
   useEffect(() => {
-    if (!has || !ready) return
-    ask.current()
-    const t = setInterval(() => ask.current(), FRESH_MS)
+    if (live && !busy && !offer) ask.current()
+  }, [live, busy, offer])
+  // Keep it fresh while the screen waits, again not while Face ID is open.
+  useEffect(() => {
+    if (!live) return
+    const t = setInterval(() => !busyNow.current && ask.current(), FRESH_MS)
     return () => clearInterval(t)
-  }, [has, ready])
-  // A refused answer used the challenge up: get the next one ready.
-  useEffect(() => {
-    if (pinError && has && ready) ask.current()
-  }, [pinError, has, ready])
+  }, [live])
 
   if (!has) return null
   if (blocked) return <p className="mt-4 max-w-[300px] text-center text-[13px] leading-snug text-fog">{blocked}</p>
@@ -60,18 +63,23 @@ export function PasskeySignIn({ person, onError }: { person: PersonInfo; onError
   const go = async (): Promise<void> => {
     if (!fresh || !offer?.options) {
       onError(`${capital(name)} is getting ready. Try again in a moment.`)
-      return ask.current()
+      return void ask.current()
     }
+    if (busyNow.current) return
     const options = offer.options
-    useStore.setState({ passkeyOffer: null })
-    onError(null)
+    busyNow.current = true
     setBusy(true)
+    onError(null)
     try {
-      hub.signInPasskey(person.id, await getAssertion(options))
+      const answer = await getAssertion(options)
+      useStore.setState({ passkeyOffer: null })
+      hub.signInPasskey(person.id, answer)
     } catch (e) {
+      // Nothing reached the hub: its challenge is still good, but a fresh one costs nothing.
+      useStore.setState({ passkeyOffer: null })
       onError(passkeyErrorText(e, name))
-      ask.current()
     } finally {
+      busyNow.current = false
       setBusy(false)
     }
   }
@@ -81,6 +89,50 @@ export function PasskeySignIn({ person, onError }: { person: PersonInfo; onError
       <PasskeyIcon name={name} size={20} />
       {name === 'passkey' ? 'Use passkey' : `Use ${name}`}
     </button>
+  )
+}
+
+/** Remove, with the PIN: a session Face ID opened mustn't be able to clear the way to the PIN. */
+function RemoveKey({ id, device }: { id: string; device: string }) {
+  const [asking, setAsking] = useState(false)
+  const [pin, setPin] = useState('')
+  const ok = /^\d{4,8}$/.test(pin)
+  if (!asking)
+    return (
+      <button className="btn btn-ghost !h-11 flex-none" onClick={() => setAsking(true)} aria-label={`Remove the passkey on ${device}`}>
+        Remove
+      </button>
+    )
+  return (
+    <form
+      className="flex w-full items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!ok) return
+        hub.passkeyRemove(id, pin)
+        setPin('')
+        setAsking(false)
+      }}
+    >
+      <input
+        className="field mono !h-11 min-w-0 flex-1"
+        type="password"
+        inputMode="numeric"
+        autoComplete="current-password"
+        autoFocus
+        aria-label={`Your PIN, to remove the passkey on ${device}`}
+        placeholder="PIN"
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+        onKeyDown={(e) => e.key === 'Escape' && (setAsking(false), setPin(''))}
+      />
+      <button type="button" className="btn btn-ghost !h-11" onClick={() => (setAsking(false), setPin(''))}>
+        Cancel
+      </button>
+      <button type="submit" className="btn !h-11" disabled={!ok}>
+        Remove
+      </button>
+    </form>
   )
 }
 
@@ -147,7 +199,7 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
       {list.length > 0 && (
         <ul className="overflow-hidden rounded-[11px] shadow-[inset_0_0_0_1px_var(--color-rail)]" aria-label="Devices with a passkey">
           {list.map((k, i) => (
-            <li key={k.id} className={`flex min-h-[56px] items-center gap-3 px-4 py-2.5 ${i ? 'border-t border-rail/70' : ''}`}>
+            <li key={k.id} className={`flex min-h-[56px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 ${i ? 'border-t border-rail/70' : ''}`}>
               <KeyRound size={16} className="flex-none text-fog" aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13.5px] text-chalk">{k.device}</div>
@@ -158,12 +210,15 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
                   {k.synced && ' · also on your other devices'}
                 </div>
               </div>
-              <button className="btn btn-ghost !h-11 flex-none" onClick={() => hub.passkeyRemove(k.id)} aria-label={`Remove the passkey on ${k.device}`}>
-                Remove
-              </button>
+              <RemoveKey id={k.id} device={k.device} />
             </li>
           ))}
         </ul>
+      )}
+      {list.length > 0 && (
+        <p className="max-w-[520px] text-[12.5px] leading-relaxed text-fog">
+          Lost a phone? Remove its passkey here, which signs it out, or change your PIN. To stop it connecting at all, use Reset pairing in Settings → Devices on the computer.
+        </p>
       )}
 
       {!me.hasPin ? (

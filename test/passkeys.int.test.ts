@@ -100,6 +100,13 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
   const failed = (d: Dev): Promise<Extract<HubMsg, { t: 'signInFailed' }>> => until(() => d.msgs.findLast((m): m is Extract<HubMsg, { t: 'signInFailed' }> => m.t === 'signInFailed'))
   /** Wrong tries made on purpose in one test mustn't lock the next one out. */
   const forgive = (id: string): void => (hub as unknown as { attempts: { ok(id: string): void } }).attempts.ok(id)
+  /** Wrong tries the hub has counted for a profile. */
+  const strikes = (id: string): number => (hub as unknown as { attempts: { fails: Map<string, { n: number }> } }).attempts.fails.get(id)?.n ?? 0
+  /** The last reason the hub logged for a refused passkey sign-in. */
+  const lastRefusal = async (): Promise<string | undefined> => {
+    const { diag } = await import('../src/main/hub/diag')
+    return diag.tail(400).reverse().find((l) => l.includes('refused for a sign-in'))?.match(/sign-in: ([\w-]+)/)?.[1]
+  }
   const stored = (): { people: { id: string; passkeys?: Record<string, unknown>[] }[] } => JSON.parse(fs.readFileSync(path.join(data, 'switchboard.json'), 'utf8'))
 
   beforeAll(async () => {
@@ -195,14 +202,18 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     await d.next('welcome', (m) => !m.me)
     await d.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
     d.send({ t: 'signIn', personId: ada, passkey: answer })
-    expect((await failed(d)).passkey).toBe(true)
+    expect(await failed(d)).toMatchObject({ passkey: true, message: 'That took too long. Try again.' })
+    expect(await lastRefusal()).toBe('wrong-challenge')
 
-    // Without asking for a challenge first, or on another connection's.
+    // Sent on another connection, which holds a challenge of its own: refused, and the owner's still works.
+    const victim = await dev()
+    const theirs = await victim.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
     const thief = await dev()
-    const theirs = await thief.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
-    const other = await dev()
-    other.send({ t: 'signIn', personId: ada, passkey: a.get(theirs.options!.challenge) })
-    expect((await failed(other)).message).toMatch(/took too long/)
+    await thief.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
+    thief.send({ t: 'signIn', personId: ada, passkey: a.get(theirs.options!.challenge) })
+    await failed(thief)
+    expect(await lastRefusal()).toBe('wrong-challenge')
+    expect(await victim.ask('welcome', { t: 'signIn', personId: ada, passkey: a.get(theirs.options!.challenge) }, (m) => m.me?.id === ada)).toBeTruthy()
 
     // Sam's own valid passkey doesn't open Ada's profile.
     const samPhone = await signedIn(sam, '2468')
@@ -213,6 +224,60 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     expect((await passkeyIn(ada, a, (c) => a.get(c, { origin: 'https://evil.example' }))).r).toMatchObject({ t: 'signInFailed' })
     expect((await passkeyIn(ada, a, (c) => a.get(c, { flags: 0x01 }))).r).toMatchObject({ t: 'signInFailed', message: expect.stringMatching(/didn’t check it was you/) })
     forgive(ada)
+  })
+
+  it('a session Face ID opened can’t take the PIN over, or change who gets in', async () => {
+    const a = (globalThis as Record<string, unknown>).adaKey as Authenticator
+    const { d } = await passkeyIn(ada, a)
+    expect((await d.ask('error', { t: 'setPairPin', pin: '123456' })).message).toMatch(/Sign in with your PIN/)
+    expect((await d.ask('error', { t: 'setOptions', options: { desktopControl: true } } as ClientMsg)).message).toMatch(/Sign in with your PIN/)
+    // The route the review found: remove the passkeys, then change or remove the PIN without it.
+    expect((await d.ask('notice', { t: 'passkeyRemove', id: a.credentialId })).message).toBe('Type your PIN to remove it.')
+    expect((await d.ask('error', { t: 'setPin', pin: '9999' })).message).toBe('Type your current PIN too.')
+    expect((await d.ask('error', { t: 'setPin', pin: null })).message).toMatch(/Remove your passkeys first|current PIN/)
+    expect(hub.config.data.people.find((p) => p.id === ada)!.passkeys).toHaveLength(1)
+    // A ticket that a passkey made stays a passkey session after a reconnect.
+    const ticket = (d.msgs.findLast((m) => m.t === 'welcome' && m.me) as Extract<HubMsg, { t: 'welcome' }>).hub.ticket!
+    const back = await dev()
+    await back.ask('welcome', { t: 'signIn', personId: ada, ticket }, (m) => m.me?.id === ada)
+    expect((await back.ask('error', { t: 'setPairPin', pin: '123456' })).message).toMatch(/Sign in with your PIN/)
+    // The PIN still opens the profile.
+    await signedIn(ada, '1357')
+  })
+
+  it('six junk passkey sign-ins don’t lock out the right PIN', async () => {
+    forgive(ada)
+    const cli = await dev('&role=cli', {})
+    const phone = await dev()
+    for (const [d, passkey] of [[cli, {}], [cli, null], [phone, {}], [phone, { id: 'x' }], [phone, 'junk'], [cli, { id: 'x', authenticatorData: 'AA', clientDataJSON: 'AA', signature: 'AA' }]] as const) {
+      const n = d.msgs.length
+      d.send({ t: 'signIn', personId: ada, passkey: passkey as never })
+      await until(() => d.msgs.slice(n).find((m) => m.t === 'signInFailed'))
+    }
+    expect(strikes(ada)).toBe(0)
+    await signedIn(ada, '1357')
+  })
+
+  it('a challenge the page replaced, or asked for before a reconnect, costs no try', async () => {
+    const a = (globalThis as Record<string, unknown>).adaKey as Authenticator
+    forgive(ada)
+    for (let i = 0; i < 6; i++) {
+      // Refreshed while Face ID was open.
+      const d = await dev()
+      const old = await d.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
+      await d.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
+      d.send({ t: 'signIn', personId: ada, passkey: a.get(old.options!.challenge) })
+      expect((await failed(d)).message).toBe('That took too long. Try again.')
+      // Asked on a socket that has since closed.
+      const gone = await dev()
+      const was = await gone.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: ada })
+      gone.ws.close()
+      const now = await dev()
+      now.send({ t: 'signIn', personId: ada, passkey: a.get(was.options!.challenge) })
+      await failed(now)
+    }
+    expect(strikes(ada)).toBe(0)
+    expect((await passkeyIn(ada, a)).r).toMatchObject({ t: 'welcome', me: { id: ada } })
   })
 
   it('keeps `sb` from adding, removing or using passkeys', async () => {
@@ -233,11 +298,24 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     expect(stored().people.find((p) => p.id === sam)!.passkeys).toBeUndefined()
   })
 
-  it('removes a passkey from Settings, and a reset of pairing removes all of them', async () => {
+  it('removing a passkey (with the PIN) signs out the device it opened, and a reset of pairing removes all of them', async () => {
     const phone = await signedIn(sam, '1111')
     const { a } = await add(phone, '1111')
-    phone.send({ t: 'passkeyRemove', id: a.credentialId })
+    // The lost phone signed in with it, and holds a ticket.
+    const { d: lost } = await passkeyIn(sam, a)
+    const ticket = (lost.msgs.findLast((m) => m.t === 'welcome' && m.me) as Extract<HubMsg, { t: 'welcome' }>).hub.ticket!
+    expect((await phone.ask('notice', { t: 'passkeyRemove', id: a.credentialId, pin: '0000' })).message).toBe('Wrong PIN.')
+    const out = lost.next('welcome', (m) => !m.me)
+    phone.send({ t: 'passkeyRemove', id: a.credentialId, pin: '1111' })
+    await out
     await until(() => phone.me?.passkeyList?.length === 0)
+    // The phone that removed it was signed in with the PIN, so it stays.
+    expect(phone.me?.id).toBe(sam)
+    // The ticket is gone too: back to the PIN.
+    const again = await dev()
+    again.send({ t: 'signIn', personId: sam, ticket })
+    expect((await failed(again)).message).toBe('A PIN is needed.')
+    forgive(sam)
     const after = await dev()
     expect((await after.ask('passkeyChallenge', { t: 'passkeyChallenge', personId: sam })).error).toMatch(/no passkeys/)
     await add(phone, '1111')

@@ -156,18 +156,19 @@ function MyProfile({ me }: { me: PersonInfo }) {
   const [pin, setPin] = useState('')
   const [current, setCurrent] = useState('')
   const keys = me.passkeys
-  // With passkeys, the current PIN too: a passkey alone mustn't be enough to take the PIN over.
-  const ok = /^\d{4,8}$/.test(pin) && (!keys || /^\d{4,8}$/.test(current))
+  // The current PIN every time there is one: Face ID or a remembered sign-in mustn't be enough to take it over.
+  const known = !me.hasPin || /^\d{4,8}$/.test(current)
+  const ok = /^\d{4,8}$/.test(pin) && known
   const hint = !me.hasPin
     ? 'Add 4 to 8 digits so others can’t open your profile.'
     : keys
       ? `Changing it asks for the current one, and removes ${keys === 1 ? 'the passkey on your device: add it' : `the passkeys on all ${keys} devices: add them`} again after. To remove the PIN, remove the passkeys first.`
-      : 'Asked for when you pick your profile.'
+      : 'Asked for when you pick your profile. Changing or removing it asks for the current one.'
   return (
     <div className="mt-8 space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <Row label="PIN" hint={hint}>
         <div className="flex flex-wrap items-center gap-2">
-          {!!keys && (
+          {me.hasPin && (
             <input
               className="field mono !w-[120px]"
               inputMode="numeric"
@@ -189,11 +190,11 @@ function MyProfile({ me }: { me: PersonInfo }) {
             value={pin}
             onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
           />
-          <button className="btn" disabled={!ok} onClick={() => (hub.setPin(pin, keys ? current : undefined), setPin(''), setCurrent(''))}>
+          <button className="btn" disabled={!ok} onClick={() => (hub.setPin(pin, me.hasPin ? current : undefined), setPin(''), setCurrent(''))}>
             {me.hasPin ? 'Change' : 'Set PIN'}
           </button>
           {me.hasPin && !keys && (
-            <button className="btn btn-ghost" onClick={() => hub.setPin(null)}>
+            <button className="btn btn-ghost" disabled={!/^\d{4,8}$/.test(current)} title="Type your current PIN first" onClick={() => (hub.setPin(null, current), setCurrent(''))}>
               Remove
             </button>
           )}

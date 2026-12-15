@@ -172,6 +172,8 @@ class HubClient {
       }
     }
     ws.onclose = (e) => {
+      // A challenge belongs to the socket it was asked on: after this one closes it's worthless.
+      useStore.setState({ passkeyOffer: null })
       if (ws !== this.ws) return
       clearTimeout(this.giveUp)
       this.dropWaiting()
@@ -311,7 +313,9 @@ class HubClient {
           profiles: m.profiles,
           defaultProfileId: m.defaultProfileId,
           sessions,
-          pinError: null
+          pinError: null,
+          // A new connection (or a new sign-in) needs a challenge of its own.
+          passkeyOffer: null
         })
         if (m.me) localStorage.setItem(LAST_PERSON, m.me.id)
         // First run on the hub computer: the setup guide, then Setup, so a new person installs and signs in.
@@ -477,7 +481,8 @@ class HubClient {
         toast(m.message)
         return
       case 'signInFailed':
-        useStore.setState({ pinError: m.message })
+        // A refused passkey used its challenge up: the page asks for a fresh one before the next try.
+        useStore.setState({ pinError: m.message, ...(m.passkey ? { passkeyOffer: null } : {}) })
         return
       case 'passkeyChallenge':
         useStore.setState({ passkeyOffer: { personId: m.personId, options: m.options, error: m.error, at: Date.now() } })
@@ -553,7 +558,7 @@ class HubClient {
   passkeyStart = (pin: string): Promise<{ options?: PasskeyOptions; error?: string } | null> => this.request((rid) => ({ t: 'passkeyStart', rid, pin }))
   passkeyAdd = (credential: { id: string; attestationObject: string; clientDataJSON: string }): Promise<{ options?: PasskeyOptions; error?: string } | null> =>
     this.request((rid) => ({ t: 'passkeyAdd', rid, credential }))
-  passkeyRemove = (id: string): void => this.send({ t: 'passkeyRemove', id })
+  passkeyRemove = (id: string, pin: string): void => this.send({ t: 'passkeyRemove', id, pin })
 
   // ── Terminals ──────────────────────────────────────────────────────────────
 

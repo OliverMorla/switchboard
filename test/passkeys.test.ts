@@ -62,6 +62,29 @@ describe('adding a passkey', () => {
     expect(reason(() => verifyRegistration({ id: a.credentialId, attestationObject: 'not base64!', clientDataJSON: 'x' }, exp))).toBe('missing')
   })
 
+  it('refuses crossOrigin unless it is absent or exactly false, and an empty credential id', () => {
+    const a = new Authenticator(RP, ORIGIN)
+    const ch = challenge()
+    const exp = { challenge: ch, origin: ORIGIN, rpId: RP }
+    expect(reason(() => verifyRegistration(a.create(ch, { crossOrigin: 'true' as never }), exp))).toBe('cross-origin')
+    expect(reason(() => verifyRegistration(a.create(ch, { crossOrigin: 1 as never }), exp))).toBe('cross-origin')
+    expect(reason(() => verifyRegistration(a.create(ch, { crossOrigin: false }), exp))).toBe('accepted')
+    const { rec } = registered(a)
+    expect(reason(() => verifyAssertion(a.get(ch, { crossOrigin: 'true' as never }), exp, rec))).toBe('cross-origin')
+    const empty = new Authenticator(RP, ORIGIN)
+    ;(empty as unknown as { id: Buffer }).id = Buffer.alloc(0)
+    expect(reason(() => verifyRegistration({ ...empty.create(ch), id: '' }, exp))).toBe('credential-id-empty')
+  })
+
+  it('checks the challenge before anything else in the client data', () => {
+    const a = new Authenticator(RP, ORIGIN)
+    const ch = challenge()
+    // A stale answer is a stale answer, whatever else is wrong with it: it never counts as a try.
+    expect(reason(() => verifyRegistration(a.create(challenge(), { type: 'webauthn.get', origin: 'https://evil.example' }), { challenge: ch, origin: ORIGIN, rpId: RP }))).toBe('wrong-challenge')
+    const { rec } = registered(a)
+    expect(reason(() => verifyAssertion({ ...a.get(challenge()), userHandle: 'someone' }, { challenge: ch, origin: ORIGIN, rpId: RP }, rec, 'me'))).toBe('wrong-challenge')
+  })
+
   it('refuses attestation objects with extra bytes or odd CBOR', () => {
     const a = new Authenticator(RP, ORIGIN)
     const ch = challenge()

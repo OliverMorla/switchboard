@@ -1128,7 +1128,7 @@ export type ClientMsg =
   /** Adding a passkey on this device: the profile's PIN, typed now. Answered with `passkeyCreate`. */
   | { t: 'passkeyStart'; rid: number; pin: string }
   | { t: 'passkeyAdd'; rid: number; credential: { id: string; attestationObject: string; clientDataJSON: string } }
-  | { t: 'passkeyRemove'; id: string }
+  | { t: 'passkeyRemove'; id: string; /** The profile's PIN: a session a passkey opened mustn't clear the way to the PIN. */ pin?: string }
   | { t: 'signOut' }
   /**
    * `model` / `effort` are passed to agents that take them at start (agents.yaml `model`, `effort`);

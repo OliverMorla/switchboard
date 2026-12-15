@@ -188,6 +188,7 @@ export function parseAuthData(buf: Buffer): AuthData {
     const n = buf.readUInt16BE(at)
     at += 2
     if (n > 1023) refuse('credential-id-long')
+    if (n === 0) refuse('credential-id-empty')
     if (buf.length < at + n) refuse('authdata-short')
     const id = buf.subarray(at, at + n)
     at += n
@@ -235,11 +236,12 @@ function checkClientData(raw: Buffer, type: 'webauthn.create' | 'webauthn.get', 
     return refuse('clientdata-json')
   }
   if (!c || typeof c !== 'object') refuse('clientdata-json')
-  if (c.type !== type) refuse('wrong-type')
+  // The challenge first: anything after it was made for this very sign-in, so it's a real try.
   if (typeof c.challenge !== 'string' || c.challenge !== exp.challenge) refuse('wrong-challenge')
+  if (c.type !== type) refuse('wrong-type')
   if (c.origin !== exp.origin) refuse('wrong-origin')
-  // Never inside someone else's frame.
-  if (c.crossOrigin === true || c.topOrigin !== undefined) refuse('cross-origin')
+  // Never inside someone else's frame: crossOrigin must be absent or exactly false.
+  if ((c.crossOrigin !== undefined && c.crossOrigin !== false) || c.topOrigin !== undefined) refuse('cross-origin')
 }
 
 const rpHash = (rpId: string): Buffer => crypto.createHash('sha256').update(rpId, 'utf8').digest()
@@ -299,8 +301,8 @@ export function verifyAssertion(r: AssertionResponse, exp: Expected, stored: Pic
   const cdj = fromB64u(r.clientDataJSON)
   const sig = fromB64u(r.signature, 512)
   if (!ad || !cdj || !sig) return refuse('missing')
-  if (r.userHandle !== undefined && r.userHandle !== null && r.userHandle !== '' && r.userHandle !== userHandle) refuse('wrong-user')
   checkClientData(cdj, 'webauthn.get', exp)
+  if (r.userHandle !== undefined && r.userHandle !== null && r.userHandle !== '' && r.userHandle !== userHandle) refuse('wrong-user')
   const a = parseAuthData(ad)
   checkFlags(a, exp.rpId)
   if (a.credential) refuse('unexpected-credential')

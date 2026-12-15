@@ -341,7 +341,8 @@ Several people can share one computer. Profiles keep things tidy between people 
 
 - It needs a PIN on the profile, and the PIN stays: you can't remove it while passkeys exist, since it's the way in when a phone is lost.
 - It works only at the hub's Tailscale HTTPS address. Over plain HTTP (*Local network* or *direct* mode) the button doesn't show, and the PIN screen says why.
-- Settings → Profiles lists each device's passkey with *Remove*. Changing your PIN asks for the current one and removes every passkey (someone who learnt the old PIN could have added one), so add Face ID again afterwards. *Reset pairing* removes everyone's passkeys too, and removing a profile removes its passkeys with it.
+- Settings → Profiles lists each device's passkey with *Remove* (asks for your PIN, and signs that device out). Changing or removing your PIN always asks for the current one; a change also removes every passkey (someone who learnt the old PIN could have added one), so add Face ID again afterwards. *Reset pairing* removes everyone's passkeys too, and removing a profile removes its passkeys with it. **Lost a phone?** Remove its passkey or change your PIN, and use *Reset pairing* to stop it connecting at all.
+- Face ID opens your lines, not the locks: a session it opened can't change the PIN or passkeys without the PIN, and can't change pairing, remote access or the computer's settings at all. Sign in with the PIN for those.
 - A wrong passkey counts like a wrong PIN: five lock the profile for a while. Agents (`sb`) can't add or remove passkeys.
 
 **A second account of your own:** Settings → Setup → *Add account* next to the agent. It makes a line (`@claude-work`) with its own config folder and opens it so you sign in once. When the first account runs out, Switchboard offers (or, if you allow it, does) the hand-over to the other one before trying a different agent. Switchboard only starts the official CLIs; it never reads or copies logins.

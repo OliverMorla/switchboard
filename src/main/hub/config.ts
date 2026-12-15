@@ -199,4 +199,13 @@ export class ConfigStore {
   save(): void {
     writeSafe(this.file, JSON.stringify(this.data, null, 2))
   }
+
+  /**
+   * Saves twice, so the last good copy (`.bak`) is this state too and doesn't keep what was just
+   * taken away (a passkey, an old PIN, an old pairing token).
+   */
+  saveClean(): void {
+    this.save()
+    this.save()
+  }
 }

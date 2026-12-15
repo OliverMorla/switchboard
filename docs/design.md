@@ -423,16 +423,34 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 
 ### 8.2 Face ID for a profile: passkeys, and what they do and don't protect
 
-**What it is.** A profile with a PIN can add a passkey (WebAuthn) per device, so the phone's Face ID or Touch ID opens the profile instead of the PIN. `src/main/hub/passkeys.ts` verifies with Node's own crypto, no new dependency.
+**What it is.** A profile with a PIN can add a passkey (WebAuthn) per device, so the phone's Face ID or Touch ID opens the profile instead of the PIN. `src/main/hub/passkeys.ts` verifies with Node's own crypto, no new dependency. `passkey-gate.ts` holds the hub's rules (what counts as a try, what needs the PIN), apart from `hub.ts` so the tests run in CI, which has no terminals.
 
 **How it's built, and why:**
 
 - **Relying party:** the hub's own Tailscale HTTPS name, exactly (`<machine>.<tailnet>.ts.net`, never the tailnet's name: `ts.net` is on the Public Suffix List, and a passkey for one computer shouldn't work on another). The origin checked is the full `https://<name>:<port>` that `tailscale serve` publishes. In *direct* or *local network* mode (plain HTTP) there is no secure context, so the hub offers no relying party and the page says why.
 - **Adding:** only someone signed in to the profile, who types the profile's PIN at that moment. The PIN buys one challenge, bound to that connection, valid for two minutes, used once. Attestation is `none`: who may add a key is the PIN's question, and an attacker who can't pass the PIN can't add one. Only ES256 (P-256) keys are taken. Credential ids must be new across every profile. Adding one notifies the managing profile like a pairing does.
-- **Signing in:** the page asks for a challenge before the tap, because Safari opens Face ID only from the tap itself and the tap doesn't carry over a WebSocket (it does over `fetch`, for 10 s). The challenge is random, single-use, two minutes, bound to the connection and the profile. The hub checks the type, the challenge, the exact origin, no cross-origin frame, the RP ID's hash, user present, user verified, the user handle when sent, the ES256 signature over `authenticatorData ‖ SHA-256(clientDataJSON)`, that the credential is one of *this* profile's, and the signature counter (refused unless it goes up whenever either side is non-zero; Apple's passkeys always say 0). Every refusal counts in the same lockout as a wrong PIN, and a locked profile refuses passkeys too.
-- **The PIN stays:** it can't be removed while passkeys exist. Changing it asks for the current PIN and removes every passkey. A passkey can fall back to the phone's own passcode, so it mustn't be enough to take the PIN over, and whoever learnt the old PIN could have added a passkey of their own. *Reset pairing* removes all passkeys: it's the button for a lost device, and a passkey belongs to a device. Removing a profile removes its record, passkeys included.
+- **Signing in:** the page asks for a challenge before the tap, because Safari opens Face ID only from the tap itself and the tap doesn't carry over a WebSocket (it does over `fetch`, for 10 s). The challenge is random, single-use, two minutes, bound to the connection and the profile. The hub checks the type, the challenge, the exact origin, no cross-origin frame, the RP ID's hash, user present, user verified, the user handle when sent, the ES256 signature over `authenticatorData ‖ SHA-256(clientDataJSON)`, that the credential is one of *this* profile's, and the signature counter (refused unless it goes up whenever either side is non-zero; Apple's passkeys always say 0). The challenge is checked first, so anything refused after it was made for this very sign-in.
+- **What counts as a wrong try:** only a real answer, checked against this connection's live challenge for one of this profile's own passkeys, and found wrong (wrong site, RP ID or type, no user check, a bad signature, a counter going back). Those share the PIN's lockout, and a locked profile refuses passkeys too. Anything that could never have worked costs nothing: no challenge, an expired or replaced one, junk, a passkey that isn't this profile's, or an `sb` connection. It's the rule an empty PIN has followed since 0.5.1, so a script or a stale page can't lock the owner out. A guess still needs a fresh challenge each time, so this gives an attacker no more tries.
+- **The page:** a challenge belongs to its socket, so the page drops it when the socket closes, on every new welcome and after a refusal, and asks again. The 90-second refresh pauses while Face ID is open, or the hub would replace the challenge being signed.
+- **A passkey opens the lines, not the locks.** A passkey can fall back to the phone's own passcode, so a session it opened (or a ticket it made, after a reconnect) can't change who gets in:
+  - Setting, changing or removing the PIN asks for the current PIN whenever there is one, in any session.
+  - Removing a passkey asks for the PIN.
+  - Adding one asks for the PIN.
+  - The pairing PIN, reset pairing, remote access, options, Telegram, pairing other machines, sending a setup, profiles and lines, the administrator window and the temperature sensor are refused outright (`PIN_SESSION_ONLY`): sign in with the PIN for those. Approvals, lines, your name, colour and history sharing work as usual.
+- **The PIN stays:** it can't be removed while passkeys exist. Changing it removes every passkey: whoever learnt the old PIN could have added one of their own.
+- **Removing a passkey signs out what it opened:** each connection and ticket remembers the passkey that opened it; *Remove* ends those connections (back to the profile picker) and drops their tickets. Settings says so, and that a lost phone also needs *Reset pairing* to stop it connecting at all. *Reset pairing* removes every passkey: it's the button for a lost device, and a passkey belongs to a device. Removing a profile removes its record, passkeys included.
+- **The last good copy:** removing passkeys, changing the PIN and resetting pairing save twice, so `switchboard.json.bak` doesn't keep what was just taken away.
 - **Agents:** `sb` connections can't add, remove or use passkeys (`USER_ONLY`, and no challenges for them).
 - **Stored:** in the profile's record in `switchboard.json`: credential id, public key (SPKI), counter, device name, added, last used, and whether it may be synced. A random user handle per profile, so the passkey says nothing about the person. Nothing secret: the log gets only the kind of refusal, never keys, signatures or challenges.
+
+**Decided and left as they are** (from the review of the first version):
+
+- **Credential ids before the PIN:** a paired device that hasn't picked a profile can ask for a challenge and gets that profile's credential ids, and every device sees how many passkeys each profile has. That's how WebAuthn works when the account is chosen first, and it lets the phone offer only the right passkey. The ids aren't secrets: they can't be registered again anywhere (duplicates are refused) and say nothing without the phone.
+- **Agents see your list:** an `sb` connection signed in as you gets your own passkey list (ids, device names, dates), like the rest of your profile. It can't add, remove or use them.
+- **The backup flag isn't compared at sign-in:** `synced` is only shown in Settings. The spec makes that comparison optional, and nothing here depends on it.
+- **High-S signatures are accepted:** the spec doesn't ask for low-S, and a malleated signature is useless with a single-use challenge. Strict DER is still required.
+- **Attestation isn't checked** (`fmt`, `attStmt`): it isn't trusted either way, as §7.1 allows. The PIN, not the authenticator's maker, decides who may add a key.
+- **Zero-length credential ids are refused.** No shorter limit, since the spec sets none and authenticators differ.
 
 **What it protects against:**
 
@@ -444,7 +462,7 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 **What it doesn't:**
 
 - **Profiles aren't a wall** (see the Profiles section in the README): anyone who can run a shell line can read `switchboard.json`, and with it everything else. A passkey doesn't change that.
-- **The phone's passcode:** iOS falls back to it when Face ID fails, so anyone who knows the phone's passcode and holds the phone opens the profile. That is why a passkey can't change or remove the PIN, or add another passkey.
+- **The phone's passcode:** iOS falls back to it when Face ID fails, so anyone who knows the phone's passcode and holds the phone opens the profile, with its lines. That is why such a session can't touch the PIN, passkeys, pairing or the computer's settings.
 - **Synced passkeys:** a passkey in iCloud Keychain or Google Password Manager is on every device of that account. Settings says "also on your other devices"; anyone in that account can open the profile from those devices once paired.
 - **The pairing token** is still what lets a device connect at all. A passkey is only the profile's lock behind it.
 - **A compromised computer:** whoever controls the hub controls what it accepts.
