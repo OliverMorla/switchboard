@@ -135,7 +135,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search every line’s output"
           aria-label="Search history"
-          className="h-[54px] min-w-0 flex-1 bg-transparent text-[15px] text-chalk outline-none placeholder:text-smoke"
+          className="h-[54px] min-w-0 flex-1 bg-transparent text-[0.9375rem] text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
             if (e.key === 'Escape') close()
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(flat.length - 1, i + 1)))
@@ -185,7 +185,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
             </section>
           ))
         )}
-        {more && <p className="px-3 py-3 text-[12px] text-smoke">Showing the newest matches. Add a word to narrow it down.</p>}
+        {more && <p className="px-3 py-3 text-[0.75rem] text-smoke">Showing the newest matches. Add a word to narrow it down.</p>}
       </div>
     </>
   )
@@ -193,7 +193,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
 
 function GroupHead({ hit, person }: { hit: HistoryHit; person?: string }) {
   return (
-    <div className="flex items-baseline gap-2 px-3 pt-2 pb-1 text-[12px]">
+    <div className="flex items-baseline gap-2 px-3 pt-2 pb-1 text-[0.75rem]">
       <span className="truncate font-medium text-chalk">{hit.title}</span>
       <span className="text-fog">@{hit.name}</span>
       <span className="truncate text-smoke">
@@ -221,7 +221,7 @@ function Empty({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-8 py-14 text-center">
       <span className="mb-3 text-smoke">{icon}</span>
-      <p className="max-w-[360px] text-[13.5px] leading-relaxed text-fog">{children}</p>
+      <p className="max-w-[360px] text-[0.84375rem] leading-relaxed text-fog">{children}</p>
     </div>
   )
 }
@@ -250,7 +250,7 @@ function Reader({ page, line, terms, back, close }: { page: HistoryPage; line: n
         <button className="icon-btn" aria-label="Back to results" onClick={back} autoFocus>
           <ArrowLeft size={16} />
         </button>
-        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{page.title}</span>
+        <span className="min-w-0 flex-1 truncate text-[0.84375rem] font-medium">{page.title}</span>
         {live && (
           <button className="btn !h-8" onClick={() => (close(), showSession(live.id))}>
             <SquareTerminal size={14} /> Open line
@@ -260,7 +260,7 @@ function Reader({ page, line, terms, back, close }: { page: HistoryPage; line: n
           <X size={16} />
         </button>
       </div>
-      <div ref={ref} className="min-h-0 flex-1 overflow-auto bg-screen py-3 font-[family-name:var(--font-term)] text-[12.5px] leading-[1.55]">
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto bg-screen py-3 font-[family-name:var(--font-term)] text-[0.78125rem] leading-[1.55]">
         {page.lines.map((l, i) => {
           const n = page.from + i
           return (

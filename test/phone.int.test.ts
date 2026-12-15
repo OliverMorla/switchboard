@@ -4,7 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import type { ChatItem, ClientMsg, HubMsg } from '../src/shared/protocol'
 
@@ -57,6 +57,8 @@ describe.skipIf(!pty)('chat from a phone', () => {
     const data = path.join(dir, 'data')
     fs.mkdirSync(path.join(dir, 'static/assets'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'static/assets/a.js'), '// same again\n'.repeat(500))
+    fs.mkdirSync(path.join(dir, 'static/launch'))
+    fs.writeFileSync(path.join(dir, 'static/launch/440x956-dark.png'), 'png')
     fs.mkdirSync(data)
     fs.writeFileSync(
       path.join(data, 'switchboard.json'),
@@ -101,6 +103,25 @@ describe.skipIf(!pty)('chat from a phone', () => {
     const plain = await fetch(u, { headers: { 'Accept-Encoding': 'identity' } })
     expect(plain.headers.get('content-encoding')).toBeNull()
     expect(await zipped.text()).toBe(await plain.text())
+  })
+
+  it('says once in its log that an iPhone asked for a launch image, and nothing about who', async () => {
+    const { diag } = await import('../src/main/hub/diag')
+    const said = vi.spyOn(diag, 'info')
+    try {
+      const u = `http://127.0.0.1:${hub.port}/launch/440x956-dark.png`
+      for (let i = 0; i < 3; i++) expect((await fetch(u, { headers: { 'User-Agent': 'iPhone OS 26_2' } })).status).toBe(200)
+      expect((await fetch(`http://127.0.0.1:${hub.port}/launch/none.png`)).status).toBe(404)
+      const lines = said.mock.calls.filter(([area]) => area === 'pwa')
+      expect(lines).toEqual([['pwa', 'An iPhone asked for a launch image (440x956-dark.png): iOS still uses them']])
+    } finally {
+      said.mockRestore()
+    }
+  })
+
+  it('has no address for things shared from another app: the service worker keeps them', async () => {
+    const r = await fetch(`http://127.0.0.1:${hub.port}/share`, { method: 'POST', body: new FormData() })
+    expect(r.status).toBe(405)
   })
 
   it('types a message into the agent and shows both sides', async () => {

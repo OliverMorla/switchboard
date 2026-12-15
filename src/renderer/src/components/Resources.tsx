@@ -31,16 +31,16 @@ export function ResourceStrip({ large = false }: { large?: boolean }) {
   return (
     // Never narrower than its numbers; in a narrow sidebar the temperature goes under the percentage.
     <span className="@container block w-full">
-      <span className={`grid ${large ? 'gap-4' : 'gap-2 @min-[260px]:gap-3'}`} style={{ gridTemplateColumns: list.map((r) => `minmax(max-content, ${temps && r.temp !== undefined ? 1.4 : 1}fr)`).join(' ') }}>
+      <span className={`grid ${large ? 'res-strip gap-4' : 'gap-2 @min-[260px]:gap-3'}`} style={{ gridTemplateColumns: list.map((r) => `minmax(max-content, ${temps && r.temp !== undefined ? 1.4 : 1}fr)`).join(' ') }}>
         {list.map((r) => (
           <span key={r.id} className="flex min-w-0 flex-col">
-            <span className={`flex items-center gap-1 leading-4 text-fog ${large ? 'text-[13px]' : 'text-[11px]'}`}>
+            <span className={`flex items-center gap-1 leading-[1rem] text-fog ${large ? 'text-[0.8125rem]' : 'text-[0.6875rem]'}`}>
               {r.label}
               {(r.high || r.warn || (temps && r.hot)) && <TriangleAlert size={large ? 12 : 10} className="flex-none text-flame" aria-hidden />}
             </span>
-            <span className={`mb-1 flex flex-1 flex-col whitespace-nowrap tabular-nums @min-[220px]:flex-row @min-[220px]:items-baseline @min-[220px]:gap-1 ${large ? 'text-[17px] leading-6' : 'text-[12.5px] leading-[18px]'}`}>
+            <span className={`mb-1 flex flex-1 flex-col whitespace-nowrap tabular-nums @min-[220px]:flex-row @min-[220px]:items-baseline @min-[220px]:gap-1 ${large ? 'text-[1.0625rem] leading-[1.5rem]' : 'text-[0.78125rem] leading-[1.125rem]'}`}>
               <span className={r.high ? 'font-semibold text-flame' : 'font-medium text-chalk'}>{r.pct === undefined ? '–' : `${r.pct}%`}</span>
-              {temps && r.temp !== undefined && <span className={`${large ? 'text-[15px]' : 'text-[11.5px]'} ${r.hot ? 'font-semibold text-flame' : 'text-fog'}`}>{r.temp}°</span>}
+              {temps && r.temp !== undefined && <span className={`${large ? 'text-[0.9375rem]' : 'text-[0.71875rem]'} ${r.hot ? 'font-semibold text-flame' : 'text-fog'}`}>{r.temp}°</span>}
             </span>
             <Bar pct={r.pct} high={r.high} label={r.label} />
           </span>
@@ -54,7 +54,7 @@ export function ResourceStrip({ large = false }: { large?: boolean }) {
 function Line({ name, long = name, value, pct, high, sub, large }: { name: string; long?: string; value: string; pct?: number; high: boolean; sub?: ReactNode; large: boolean }) {
   return (
     <div>
-      <div className={`mb-1.5 flex items-baseline gap-3 ${large ? 'text-[16px]' : 'text-[13px]'}`}>
+      <div className={`mb-1.5 flex items-baseline gap-3 ${large ? 'text-[1rem]' : 'text-[0.8125rem]'}`}>
         <span className="min-w-0 flex-1 truncate text-chalk" title={long}>
           {name}
         </span>
@@ -66,7 +66,7 @@ function Line({ name, long = name, value, pct, high, sub, large }: { name: strin
         <span className="flex-none text-fog tabular-nums">{value}</span>
       </div>
       {pct !== undefined && <Bar pct={pct} high={high} label={long} text={value} />}
-      {sub && <div className={`mt-1.5 text-fog empty:hidden ${large ? 'text-[14px]' : 'text-[12px]'}`}>{sub}</div>}
+      {sub && <div className={`mt-1.5 text-fog empty:hidden ${large ? 'text-[0.875rem]' : 'text-[0.75rem]'}`}>{sub}</div>}
     </div>
   )
 }
@@ -74,7 +74,7 @@ function Line({ name, long = name, value, pct, high, sub, large }: { name: strin
 function Group({ title, large, children }: { title: string; large: boolean; children: ReactNode }) {
   return (
     <section>
-      <h3 className={`mb-2.5 font-medium text-fog ${large ? 'text-[14px]' : 'text-[12px]'}`}>{title}</h3>
+      <h3 className={`mb-2.5 font-medium text-fog ${large ? 'text-[0.875rem]' : 'text-[0.75rem]'}`}>{title}</h3>
       <div className="flex flex-col gap-4">{children}</div>
     </section>
   )
@@ -102,12 +102,12 @@ function CpuSub({ i, offer }: { i: ResourceInfo; offer: boolean }) {
 export function ResourceDetails({ large = false }: { large?: boolean }) {
   const i = useResources()
   const temps = useStore((s) => s.ui.resourceTemps)
-  if (!i) return <p className={`text-fog ${large ? 'text-[16px]' : 'text-[13px]'}`}>Reading…</p>
+  if (!i) return <p className={`text-fog ${large ? 'text-[1rem]' : 'text-[0.8125rem]'}`}>Reading…</p>
   const room = roomSummary(i)
   const degrees = (part: 'cpu' | 'gpu' | 'disk', t?: number): string => (temps && t !== undefined ? `${t} °C${isHot(part, t) ? ', hot' : ''}` : '')
   return (
     <div className={`flex flex-col ${large ? 'gap-7' : 'gap-5'}`}>
-      <p className={`flex gap-2.5 leading-relaxed text-chalk ${large ? 'text-[16px]' : 'text-[13px]'}`}>
+      <p className={`flex gap-2.5 leading-relaxed text-chalk ${large ? 'text-[1rem]' : 'text-[0.8125rem]'}`}>
         {!room.ok && <TriangleAlert size={large ? 18 : 15} className="mt-[3px] flex-none text-flame" aria-hidden />}
         {room.text}
       </p>
@@ -236,7 +236,7 @@ function Hud() {
           >
             {/* Focusable, so the arrow keys scroll it. */}
             <div ref={panel} tabIndex={0} role="group" aria-label="Readings" className="min-h-0 flex-1 overflow-y-auto rounded-t-[12px] p-5 -outline-offset-2">
-              <h2 className="mb-3 truncate text-[15px] font-semibold tracking-[-0.01em]">{host ?? 'This computer'}</h2>
+              <h2 className="mb-3 truncate text-[0.9375rem] font-semibold tracking-[-0.01em]">{host ?? 'This computer'}</h2>
               <ResourceDetails />
             </div>
             <div className="flex flex-none gap-1 border-t border-rail-2 p-2">

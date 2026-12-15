@@ -114,20 +114,20 @@ function Guide({ first }: { first: boolean }) {
               exit="to"
               transition={{ duration: 0.22, ease }}
             >
-              <h2 ref={title} id="guide-title" tabIndex={-1} className="text-[20px] leading-tight font-semibold tracking-[-0.02em] outline-none">
+              <h2 ref={title} id="guide-title" tabIndex={-1} className="text-[1.25rem] leading-tight font-semibold tracking-[-0.02em] outline-none">
                 <span className="sr-only">
                   Step {at + 1} of {steps.length}:{' '}
                 </span>
                 {step.title}
               </h2>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fog">{step.hint}</p>
+              <p className="mt-1.5 text-[0.84375rem] leading-relaxed text-fog">{step.hint}</p>
               <div className="mt-7">{step.body}</div>
             </motion.div>
           </AnimatePresence>
         </div>
 
         <footer className="flex flex-none items-center gap-2 border-t border-rail px-8 py-4 phone:px-5">
-          <span className="flex-1 text-[12.5px] text-fog tabular-nums">
+          <span className="flex-1 text-[0.78125rem] text-fog tabular-nums">
             {at + 1} of {steps.length}
           </span>
           {at > 0 && (
@@ -150,8 +150,8 @@ function Guide({ first }: { first: boolean }) {
 function Part({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="mt-7 first:mt-0">
-      <div className="text-[13px] font-medium text-chalk">{label}</div>
-      {hint && <p className="mt-0.5 text-[12px] text-fog">{hint}</p>}
+      <div className="text-[0.8125rem] font-medium text-chalk">{label}</div>
+      {hint && <p className="mt-0.5 text-[0.75rem] text-fog">{hint}</p>}
       <div className="mt-3">{children}</div>
     </div>
   )
@@ -161,7 +161,7 @@ function Chips<T extends string>({ label, value, options, onPick }: { label: str
   return (
     <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button key={o.id} role="radio" aria-checked={value === o.id} className="chip !h-8 !text-[13px]" onClick={() => onPick(o.id)}>
+        <button key={o.id} role="radio" aria-checked={value === o.id} className="chip !h-8 !text-[0.8125rem]" onClick={() => onPick(o.id)}>
           {o.color && value !== o.id && <Lamp color={o.color} size={7} />}
           {o.name}
         </button>
@@ -232,7 +232,7 @@ function Look() {
               <Mini dark={t.id === 'dark'} />
               {t.id === 'system' && <Mini dark className="absolute inset-0 [clip-path:polygon(58%_0,100%_0,100%_100%,42%_100%)]" />}
             </span>
-            <span className={`mt-2 block text-[13px] ${pref === t.id ? 'font-medium text-chalk' : 'text-fog'}`}>{t.name}</span>
+            <span className={`mt-2 block text-[0.8125rem] ${pref === t.id ? 'font-medium text-chalk' : 'text-fog'}`}>{t.name}</span>
           </button>
         ))}
       </div>
@@ -249,7 +249,7 @@ function Look() {
             onChange={(e) => setFontSize(+e.target.value)}
             className="h-6 flex-1 accent-[var(--color-chalk)]"
           />
-          <span className="w-12 text-right text-[13px] text-fog tabular-nums">{size} px</span>
+          <span className="w-12 text-right text-[0.8125rem] text-fog tabular-nums">{size} px</span>
         </div>
         {/* As tall as the largest size needs, so nothing below moves. */}
         <div className="mt-3 flex h-[76px] flex-col justify-center overflow-hidden rounded-[11px] bg-screen px-4 font-[family-name:var(--font-term)] leading-[1.4] whitespace-nowrap text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]" style={{ fontSize: size }}>

@@ -44,7 +44,7 @@ function Window({ name, w }: { name: string; w?: UsageWindow }) {
   const reset = resetText(w.resetsAt)
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-3 text-[12.5px]">
+      <div className="flex items-baseline justify-between gap-3 text-[0.78125rem]">
         <span className="text-fog">{name}</span>
         <span className="tabular-nums text-chalk">
           {pct}% used{reset && <span className="text-smoke"> · resets {reset}</span>}
@@ -67,22 +67,22 @@ export function UsageSection() {
   return (
     <section className="px-5 pb-5" aria-labelledby="usage-h">
       <div className="mb-3 flex items-center justify-between">
-        <h3 id="usage-h" className="text-[12px] font-medium text-fog">
+        <h3 id="usage-h" className="text-[0.75rem] font-medium text-fog">
           Usage
         </h3>
         {admin && (
-          <button className="text-[12px] text-smoke hover:text-chalk" onClick={() => useStore.setState({ settings: 'limits', activity: null })}>
+          <button className="text-[0.75rem] text-smoke hover:text-chalk" onClick={() => useStore.setState({ settings: 'limits', activity: null })}>
             Limits…
           </button>
         )}
       </div>
       {sorted.length === 0 ? (
-        <p className="text-[12.5px] leading-relaxed text-smoke">Shows once a Claude Code line on a plan has replied, or a Codex line has run. Other agents don’t report usage.</p>
+        <p className="text-[0.78125rem] leading-relaxed text-smoke">Shows once a Claude Code line on a plan has replied, or a Codex line has run. Other agents don’t report usage.</p>
       ) : (
         <div className="flex flex-col gap-4">
           {sorted.map((u) => (
             <div key={u.key} className="flex flex-col gap-2.5">
-              <span className="text-[13px] text-chalk">{u.label}</span>
+              <span className="text-[0.8125rem] text-chalk">{u.label}</span>
               <Window name="5-hour" w={u.fiveHour} />
               <Window name="Weekly" w={u.week} />
             </div>
@@ -90,7 +90,7 @@ export function UsageSection() {
         </div>
       )}
       {(spent > 0 || cap > 0) && (
-        <p className="mt-4 text-[12.5px] text-fog">
+        <p className="mt-4 text-[0.78125rem] text-fog">
           Paid API use today: <span className="tabular-nums text-chalk">${spent.toFixed(2)}</span>
           {cap > 0 && <span className="text-smoke"> of ${cap.toFixed(2)}</span>}
         </p>

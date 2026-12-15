@@ -57,7 +57,7 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
     // On a phone it covers the terminal; taps inside mustn't reach it (they'd raise the keyboard).
     <aside className={`files-panel ${sheet ? 'files-sheet' : ''}`} aria-label="Files and links" onClick={(e) => e.stopPropagation()}>
       <div className="flex h-11 flex-none items-center gap-1 pr-1.5 pl-4">
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-chalk">
+        <h2 className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-chalk">
           Files and links{' '}
           {items && items.length > 0 && <span className="ml-0.5 font-normal text-smoke tabular-nums">{items.length}</span>}
         </h2>
@@ -70,7 +70,7 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
       </div>
       {items && items.length > 8 && (
         <div className="flex-none px-3 pb-2">
-          <input className="field !h-8 w-full !text-[12.5px]" placeholder="Filter" aria-label="Filter files and links" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="field !h-8 w-full !text-[0.78125rem]" placeholder="Filter" aria-label="Filter files and links" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -87,11 +87,11 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
             ))}
           </div>
         ) : items.length === 0 ? (
-          <p className="px-2 pt-2 text-[12.5px] leading-relaxed text-fog">
+          <p className="px-2 pt-2 text-[0.78125rem] leading-relaxed text-fog">
             Nothing to open yet. Links, and paths to files and folders that exist on this computer, show up here as the agent prints them. You can also click a path in the terminal.
           </p>
         ) : shown.length === 0 ? (
-          <p className="px-2 pt-2 text-[12.5px] text-fog">Nothing matches “{q}”.</p>
+          <p className="px-2 pt-2 text-[0.78125rem] text-fog">Nothing matches “{q}”.</p>
         ) : (
           <div className="flex flex-col gap-4">
             {GROUPS.map((g) => {
@@ -138,7 +138,7 @@ function Thumb({ sessionId, item }: { sessionId: string; item: Openable }) {
       <span className="grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-[8px] bg-screen">
         {broken ? <Image size={18} className="text-smoke" aria-hidden /> : <img src={hub.fileUrl(sessionId, item)} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover" />}
       </span>
-      <span className="block truncate px-0.5 pt-1.5 text-left text-[12px] text-fog">{item.name}</span>
+      <span className="block truncate px-0.5 pt-1.5 text-left text-[0.75rem] text-fog">{item.name}</span>
     </button>
   )
 }
@@ -153,8 +153,8 @@ function Row({ sessionId, item }: { sessionId: string; item: Openable }) {
       <button className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left" title={item.shown} onClick={(e) => void openItem(sessionId, item, at && otherPlace(e) ? 'other' : 'open')}>
         <Icon size={15} className="flex-none text-fog" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-chalk">{item.name}</span>
-          <span className="block truncate text-[11.5px] text-smoke">{detail(item)}</span>
+          <span className="block truncate text-[0.8125rem] text-chalk">{item.name}</span>
+          <span className="block truncate text-[0.71875rem] text-smoke">{detail(item)}</span>
         </span>
       </button>
       <span className="files-actions">
@@ -216,8 +216,8 @@ export function Preview() {
           >
             <div className="flex h-12 flex-none items-center gap-1 px-3 sm:px-1">
               <div className="mr-2 min-w-0 flex-1">
-                <div className="truncate text-[13.5px] font-medium text-white">{p.item.name}</div>
-                <div className="truncate text-[12px] text-white/70">{detail(p.item)}</div>
+                <div className="truncate text-[0.84375rem] font-medium text-white">{p.item.name}</div>
+                <div className="truncate text-[0.75rem] text-white/70">{detail(p.item)}</div>
               </div>
               {here ? (
                 <>

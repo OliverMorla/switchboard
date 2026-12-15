@@ -50,7 +50,7 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[28px] bg-raise text-[16px] outline-none split:mx-auto split:max-w-[720px]"
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[28px] bg-raise text-[1rem] outline-none split:mx-auto split:max-w-[720px]"
         initial={{ y: '100%' }}
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
@@ -64,7 +64,7 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
       >
         <div className="flex-none touch-none px-6 pt-2.5 pb-3" onPointerDown={(e) => drag.start(e)}>
           <div className="mx-auto h-[5px] w-9 rounded-full bg-rail-2" />
-          <h2 className={hideTitle ? 'sr-only' : 'pt-4 split:pt-2.5 text-[20px] leading-tight font-semibold tracking-[-0.015em]'}>{title}</h2>
+          <h2 className={hideTitle ? 'sr-only' : 'pt-4 split:pt-2.5 text-[length:min(1.25rem,36px)] leading-tight font-semibold tracking-[-0.015em]'}>{title}</h2>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-[calc(20px+var(--safe-b))]">{children}</div>
       </motion.div>
@@ -83,7 +83,7 @@ export function SheetRow({ icon, children, hint, onClick, checked, disabled }: {
     >
       {icon && <span className="grid w-6 flex-none place-items-center text-fog">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint && <span className="max-w-[45%] flex-none truncate text-[14px] text-smoke">{hint}</span>}
+      {hint && <span className="max-w-[45%] flex-none truncate text-[0.875rem] text-smoke">{hint}</span>}
     </button>
   )
 }

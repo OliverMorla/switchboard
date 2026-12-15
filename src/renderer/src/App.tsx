@@ -123,10 +123,10 @@ function UpdateBar() {
           <span className="text-fog">{busy ? `${busy} line${busy === 1 ? ' is' : 's are'} working; they keep running.` : 'Your lines keep running.'}</span>
         </span>
       )}
-      <button className="btn btn-ghost !h-7 !text-[12.5px] phone:ml-auto phone:!h-11 phone:!text-[15px]" onClick={later}>
+      <button className="btn btn-ghost !h-7 !text-[0.78125rem] phone:ml-auto phone:!h-11 phone:!text-[0.9375rem]" onClick={later}>
         Later
       </button>
-      <button className="btn btn-primary !h-7 !text-[12.5px] phone:!h-11 phone:!text-[15px]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
+      <button className="btn btn-primary !h-7 !text-[0.78125rem] phone:!h-11 phone:!text-[0.9375rem]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
         {update.kind === 'reload' ? 'Reload' : 'Restart now'}
       </button>
     </motion.div>
@@ -314,12 +314,12 @@ function Toasts() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
             transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
-            className={`toast pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
+            className={`toast pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[0.8125rem] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
           >
             <span>{t.text}</span>
             {t.action && (
               <button
-                className="-my-1 -mr-1.5 rounded-[7px] px-2 py-1 text-[12.5px] font-medium text-flame hover:bg-raise"
+                className="-my-1 -mr-1.5 rounded-[7px] px-2 py-1 text-[0.78125rem] font-medium text-flame hover:bg-raise"
                 onClick={() => {
                   t.action!.run()
                   dismissToast(t.id)

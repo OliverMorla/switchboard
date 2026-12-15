@@ -140,8 +140,8 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
     <>
       <header className="flex items-center gap-2 px-5 pt-4 pb-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[16px] font-semibold tracking-[-0.015em]">Activity</h2>
-          <p className="text-[12px] text-smoke">Kept on this computer, in a log that shows if it’s edited.</p>
+          <h2 className="text-[1rem] font-semibold tracking-[-0.015em]">Activity</h2>
+          <p className="text-[0.75rem] text-smoke">Kept on this computer, in a log that shows if it’s edited.</p>
         </div>
         <button className="icon-btn" aria-label="Close" onClick={close}>
           <X size={16} />
@@ -150,9 +150,9 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
 
       <section className="px-5 pb-4">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[12px] font-medium text-fog">Running now</span>
+          <span className="text-[0.75rem] font-medium text-fog">Running now</span>
           {live.length > 0 && !arm && (
-            <button className="btn btn-danger !h-7 !text-[12px]" onClick={() => setArm(true)}>
+            <button className="btn btn-danger !h-7 !text-[0.75rem]" onClick={() => setArm(true)}>
               <OctagonX size={13} /> Stop all
             </button>
           )}
@@ -167,7 +167,7 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
               transition={{ duration: 0.18, ease }}
             >
               <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-                <span className="min-w-0 flex-1 text-[12.5px] text-chalk">
+                <span className="min-w-0 flex-1 text-[0.78125rem] text-chalk">
                   End {live.length === 1 ? 'this line' : `all ${live.length} lines`}? Agents that support it can resume later.
                 </span>
                 <button className="btn btn-ghost !h-7" onClick={() => setArm(false)}>
@@ -186,20 +186,20 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
           )}
         </AnimatePresence>
         {live.length === 0 ? (
-          <p className="text-[12.5px] text-smoke">Nothing is running.</p>
+          <p className="text-[0.78125rem] text-smoke">Nothing is running.</p>
         ) : (
           <div className="space-y-0.5">
             {live.map((s) => (
               <button key={s.id} className="line-row w-full text-left" onClick={() => (showSession(s.id, useStore.getState().focused), close())}>
                 <SessionLamp id={s.id} size={8} />
                 <span className="min-w-0">
-                  <span className="block truncate text-[13px] text-chalk">
+                  <span className="block truncate text-[0.8125rem] text-chalk">
                     @{s.name} <span className="text-fog">· {s.title}</span>
                   </span>
-                  <span className={`block truncate text-[11.5px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{lineSubtitle(s)}</span>
+                  <span className={`block truncate text-[0.71875rem] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{lineSubtitle(s)}</span>
                 </span>
                 {s.git?.branch && (
-                  <span className="flex max-w-[110px] items-center gap-1 truncate font-[family-name:var(--font-term)] text-[11px] text-smoke">
+                  <span className="flex max-w-[110px] items-center gap-1 truncate font-[family-name:var(--font-term)] text-[0.6875rem] text-smoke">
                     <GitBranch size={11} className="flex-none" />
                     <span className="truncate">{s.git.branch}</span>
                   </span>
@@ -216,11 +216,11 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
 
       <section className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-5" aria-live="polite">
         {entries.length === 0 ? (
-          <p className="pt-2 text-[12.5px] text-smoke">Nothing yet. Starting lines, hand-overs, messages and branch switches show up here.</p>
+          <p className="pt-2 text-[0.78125rem] text-smoke">Nothing yet. Starting lines, hand-overs, messages and branch switches show up here.</p>
         ) : (
           groups.map((g) => (
             <div key={g.day} className="mb-4">
-              <div className="sticky top-0 z-10 bg-panel py-1.5 text-[12px] font-medium text-fog">{g.day}</div>
+              <div className="sticky top-0 z-10 bg-panel py-1.5 text-[0.75rem] font-medium text-fog">{g.day}</div>
               <ol className="relative ml-[7px] border-l border-rail">
                 {g.items.map((e, i) => {
                   const Icon = ICON[e.kind] ?? Play
@@ -238,15 +238,15 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
                       </span>
                       <span className="min-w-0 flex-1">
                         {e.sessionId && sessions[e.sessionId] ? (
-                          <button className="text-left text-[12.5px] text-chalk hover:underline" onClick={() => (showSession(e.sessionId!, useStore.getState().focused), close())}>
+                          <button className="text-left text-[0.78125rem] text-chalk hover:underline" onClick={() => (showSession(e.sessionId!, useStore.getState().focused), close())}>
                             {e.text}
                           </button>
                         ) : (
-                          <span className="text-[12.5px] text-chalk">{e.text}</span>
+                          <span className="text-[0.78125rem] text-chalk">{e.text}</span>
                         )}
-                        {e.by && <span className="block text-[11px] text-smoke">by {e.by}</span>}
+                        {e.by && <span className="block text-[0.6875rem] text-smoke">by {e.by}</span>}
                       </span>
-                      <time className="flex-none pt-px text-[11px] tabular-nums text-smoke" dateTime={new Date(e.at).toISOString()}>
+                      <time className="flex-none pt-px text-[0.6875rem] tabular-nums text-smoke" dateTime={new Date(e.at).toISOString()}>
                         {timeOf(e.at)}
                       </time>
                     </motion.li>

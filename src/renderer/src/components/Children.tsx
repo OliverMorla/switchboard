@@ -34,8 +34,8 @@ export function ChildList({ id, onOpen }: { id: string; onOpen: () => void }) {
     }
     onOpen()
   }
-  if (!list) return <p className="px-3 py-5 text-[14px] text-fog" aria-busy="true">Looking…</p>
-  if (!list.length) return <p className="px-3 py-5 text-[14px] leading-relaxed text-fog">This line hasn’t opened any others. When its agent starts a helper line, it’s listed here, also after it leaves the sidebar.</p>
+  if (!list) return <p className="px-3 py-5 text-[0.875rem] text-fog" aria-busy="true">Looking…</p>
+  if (!list.length) return <p className="px-3 py-5 text-[0.875rem] leading-relaxed text-fog">This line hasn’t opened any others. When its agent starts a helper line, it’s listed here, also after it leaves the sidebar.</p>
   return (
     <ul>
       {list.map((c) => {
@@ -48,13 +48,13 @@ export function ChildList({ id, onOpen }: { id: string; onOpen: () => void }) {
               onClick={() => void open(c)}
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] font-medium text-chalk phone:text-[16px]">{c.title}</span>
-                <span className="block truncate text-[12.5px] text-smoke phone:text-[14px]">
+                <span className="block truncate text-[0.875rem] font-medium text-chalk phone:text-[1rem]">{c.title}</span>
+                <span className="block truncate text-[0.78125rem] text-smoke phone:text-[0.875rem]">
                   @{c.name}, {kindLabel(c.kind)}, opened {when(c.at)}
                   {c.closedAt ? `, closed ${when(c.closedAt)}` : ''}
                 </span>
               </span>
-              <span className="flex-none text-[12.5px] text-fog phone:text-[14px]">{busy === c.id ? 'Opening…' : c.state ? STATE[c.state] : c.chat ? 'Reopen' : 'No chat kept'}</span>
+              <span className="flex-none text-[0.78125rem] text-fog phone:text-[0.875rem]">{busy === c.id ? 'Opening…' : c.state ? STATE[c.state] : c.chat ? 'Reopen' : 'No chat kept'}</span>
               {can && <ChevronRight size={15} className="flex-none text-smoke" aria-hidden />}
             </button>
           </li>
@@ -96,7 +96,7 @@ export function ChildrenDialog() {
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           >
             <header className="flex flex-none items-center gap-3 py-4 pr-3 pl-6">
-              <h2 id="children-title" className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.015em]">
+              <h2 id="children-title" className="min-w-0 flex-1 truncate text-[1.0625rem] font-semibold tracking-[-0.015em]">
                 Lines @{name} opened
               </h2>
               <button autoFocus className="icon-btn" aria-label="Close" onClick={close}>

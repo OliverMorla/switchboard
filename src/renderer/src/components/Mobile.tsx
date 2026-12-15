@@ -4,6 +4,7 @@ import { useSplit } from '@/lib/phone'
 import { useStore } from '@/lib/store'
 import { hub } from '@/lib/client'
 import { isIphoneApp } from '@/lib/push'
+import { takeShare } from '@/lib/share'
 import { covered, screenFit } from '@/lib/viewport'
 import { Home } from './phone/Home'
 import { Line } from './phone/Line'
@@ -15,6 +16,8 @@ export function Mobile() {
   const back = useBack(there)
   useVisibleHeight()
   useShortCheck()
+  // Opened by something shared from another app (Android): offer it (phone/Share.tsx).
+  useEffect(() => void takeShare(), [])
   const split = useSplit()
   const under = there && !split
   return (
@@ -31,7 +34,7 @@ export function Mobile() {
 /** Sideways with no line open yet. */
 const Nothing = () => (
   <div className="absolute inset-y-0 right-0 left-[var(--list-w)] grid place-items-center pr-[env(safe-area-inset-right)]">
-    <p className="max-w-[26ch] text-center text-[16px] leading-relaxed text-fog">Pick a line to read it here.</p>
+    <p className="max-w-[26ch] text-center text-[1rem] leading-relaxed text-fog">Pick a line to read it here.</p>
   </div>
 )
 

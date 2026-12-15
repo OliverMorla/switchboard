@@ -295,7 +295,7 @@ function Viewer() {
           <div className="max-w-[320px]">
             {st.error ? (
               <>
-                <p className="text-[15px] text-chalk">{st.error}</p>
+                <p className="text-[0.9375rem] text-chalk">{st.error}</p>
                 <div className="mt-5 flex justify-center gap-2">
                   <button className="btn" onClick={stop}>
                     Close
@@ -308,8 +308,8 @@ function Viewer() {
             ) : (
               <>
                 <span className="spinner mx-auto mb-4 block" />
-                <p className="text-[15px] text-chalk">Waiting for {host}</p>
-                <p className="mt-1.5 text-[13px] text-fog">The first time, allow this device on the computer.</p>
+                <p className="text-[0.9375rem] text-chalk">Waiting for {host}</p>
+                <p className="mt-1.5 text-[0.8125rem] text-fog">The first time, allow this device on the computer.</p>
               </>
             )}
           </div>
@@ -352,7 +352,7 @@ function Viewer() {
             <motion.button
               key="pill"
               layout="position"
-              className="flex h-9 min-w-0 items-center gap-2 rounded-full pr-2.5 pl-3 text-[12.5px] font-medium"
+              className="flex h-9 min-w-0 items-center gap-2 rounded-full pr-2.5 pl-3 text-[0.78125rem] font-medium"
               aria-expanded={false}
               aria-label={`${status}. Show controls`}
               onClick={() => (setBar(true), poke())}
@@ -369,7 +369,7 @@ function Viewer() {
                 <ChevronUp size={18} />
               </button>
               {displays.length > 1 && st.viewing && (
-                <button className="glass-btn min-[401px]:!inline-flex min-[401px]:!w-auto items-center gap-1.5 text-[12.5px] font-medium tabular-nums min-[401px]:px-3" onClick={nextDisplay}>
+                <button className="glass-btn min-[401px]:!inline-flex min-[401px]:!w-auto items-center gap-1.5 text-[0.78125rem] font-medium tabular-nums min-[401px]:px-3" onClick={nextDisplay}>
                   <Monitor size={17} aria-hidden />
                   <span className="max-[400px]:sr-only">
                     <span className="sr-only">Monitor </span>
@@ -461,7 +461,7 @@ function Viewer() {
       {showStats && st.viewing && rtc && <StatsOverlay s={stats} />}
       {padNotice && (
         <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+64px)] z-10 flex justify-center px-4" role="status">
-          <span className="glass max-w-[440px] rounded-[14px] px-4 py-2.5 text-center text-[13px] leading-snug">
+          <span className="glass max-w-[440px] rounded-[14px] px-4 py-2.5 text-center text-[0.8125rem] leading-snug">
             {st.pads === 'driver' ? `Controllers need the ViGEmBus driver on ${host}. Stream settings has the link.` : `Controllers work when ${host} runs Windows.`}
           </span>
         </div>
@@ -500,7 +500,7 @@ function Connected() {
   }, [])
   if (!show) return null
   return (
-    <motion.p className="glass rounded-full px-4 py-2 text-[14px]" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+    <motion.p className="glass rounded-full px-4 py-2 text-[0.875rem]" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
       Keyboard connected
     </motion.p>
   )
@@ -520,7 +520,7 @@ function Hint() {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
     >
-      <span className="rounded-full bg-raise-2/95 px-3.5 py-1.5 text-[12.5px] text-fog shadow-[0_0_0_1px_var(--color-rail-2)]">Turn your phone sideways for a bigger view</span>
+      <span className="rounded-full bg-raise-2/95 px-3.5 py-1.5 text-[0.78125rem] text-fog shadow-[0_0_0_1px_var(--color-rail-2)]">Turn your phone sideways for a bigger view</span>
     </motion.div>
   )
 }

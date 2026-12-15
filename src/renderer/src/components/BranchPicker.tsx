@@ -136,7 +136,7 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.18, ease }}
           >
-            <div className="flex items-start gap-2.5 px-3.5 py-3 text-[12.5px]">
+            <div className="flex items-start gap-2.5 px-3.5 py-3 text-[0.78125rem]">
               <AlertTriangle size={14} className="mt-0.5 flex-none text-flame" />
               <span className="flex-1 text-fog">{confirm.detail} Files on disk change under it.</span>
             </div>
@@ -153,12 +153,12 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
       </AnimatePresence>
 
       {refs && refs.sharing.length > 0 && !confirm && (
-        <div className="flex items-center gap-2.5 border-b border-rail px-3.5 py-2.5 text-[12px] text-fog">
+        <div className="flex items-center gap-2.5 border-b border-rail px-3.5 py-2.5 text-[0.75rem] text-fog">
           <FolderTree size={14} className="flex-none text-flame" />
           <span className="min-w-0 flex-1">
             {refs.sharing.map((n) => `@${n}`).join(', ')} {refs.sharing.length === 1 ? 'is' : 'are'} also editing this folder. Give this chat its own worktree to keep the changes apart.
           </span>
-          <button className="btn !h-7 flex-none !text-[12px]" onClick={() => ownWorktree(`${s.name}-${new Date().toISOString().slice(5, 10)}`)}>
+          <button className="btn !h-7 flex-none !text-[0.75rem]" onClick={() => ownWorktree(`${s.name}-${new Date().toISOString().slice(5, 10)}`)}>
             Own worktree
           </button>
         </div>
@@ -167,7 +167,7 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
       <Command.List className="min-h-0 flex-1 overflow-y-auto p-1.5" onPointerMove={() => moved || setMoved(true)}>
         {!refs && (
           <Command.Loading>
-            <div className="flex items-center gap-2 px-2.5 py-3 text-[12.5px] text-smoke">
+            <div className="flex items-center gap-2 px-2.5 py-3 text-[0.78125rem] text-smoke">
               <span className="spinner" /> Reading branches…
             </div>
           </Command.Loading>
@@ -188,10 +188,10 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
                     <FolderGit2 size={14} className={w.here ? 'text-flame' : 'text-smoke'} />
                     <span className="min-w-0 flex-1 truncate">
                       <span className="text-chalk">{base(w.path)}</span>
-                      <span className="ml-2 font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{w.branch ?? (w.detached ? `detached ${w.head ?? ''}` : '')}</span>
+                      <span className="ml-2 font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{w.branch ?? (w.detached ? `detached ${w.head ?? ''}` : '')}</span>
                     </span>
                     <StatusPills st={w.status} />
-                    {w.lines.length > 0 && <span className="max-w-[90px] truncate text-[11.5px] text-fog">{w.lines.map((n) => `@${n}`).join(' ')}</span>}
+                    {w.lines.length > 0 && <span className="max-w-[90px] truncate text-[0.71875rem] text-fog">{w.lines.map((n) => `@${n}`).join(' ')}</span>}
                     {w.here ? (
                       <span className="tag">Here</span>
                     ) : (
@@ -223,11 +223,11 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
                       className="branch-row group"
                     >
                       {current ? <Check size={14} className="text-flame" /> : <GitBranch size={14} className="text-smoke" />}
-                      <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-term)] text-[12.5px] text-chalk">{b.name}</span>
+                      <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">{b.name}</span>
                       {b.remote && <span className="tag">{b.remote.split('/')[0]}</span>}
                       {b.worktree && <StatusPills st={refs.worktrees.find((w) => w.path === b.worktree)?.status} />}
                       {b.worktree && !current && <span className="tag" title={b.worktree}>{base(b.worktree)}</span>}
-                      {b.at > 0 && <span className="w-[34px] text-right text-[11px] tabular-nums text-smoke">{ago(b.at)}</span>}
+                      {b.at > 0 && <span className="w-[34px] text-right text-[0.6875rem] tabular-nums text-smoke">{ago(b.at)}</span>}
                       {!current && !b.worktree && (
                         <button
                           className="branch-act"
@@ -250,26 +250,26 @@ export function BranchPickerBody({ s, onClose }: { s: SessionInfo; onClose: () =
                 <Command.Item value={`new:${query}`} onSelect={() => createBranch(query)} className="branch-row">
                   <GitBranchPlus size={14} className="text-flame" />
                   <span className="min-w-0 flex-1 truncate">
-                    Create <span className="font-[family-name:var(--font-term)] text-[12.5px] text-chalk">{query}</span> here
+                    Create <span className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">{query}</span> here
                   </span>
                 </Command.Item>
                 <Command.Item value={`newwt:${query}`} onSelect={() => ownWorktree(query)} className="branch-row">
                   <FolderTree size={14} className="text-flame" />
                   <span className="min-w-0 flex-1 truncate">
-                    Create <span className="font-[family-name:var(--font-term)] text-[12.5px] text-chalk">{query}</span> in a new worktree
+                    Create <span className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">{query}</span> in a new worktree
                   </span>
-                  <span className="text-[11px] text-smoke">{agent ? 'moves this chat' : 'moves this shell'}</span>
+                  <span className="text-[0.6875rem] text-smoke">{agent ? 'moves this chat' : 'moves this shell'}</span>
                 </Command.Item>
               </Command.Group>
             )}
-            {query && !worktrees.length && !branches.length && !valid && <div className="px-2.5 py-3 text-[12.5px] text-smoke">No branch matches “{query}”.</div>}
+            {query && !worktrees.length && !branches.length && !valid && <div className="px-2.5 py-3 text-[0.78125rem] text-smoke">No branch matches “{query}”.</div>}
           </>
         )}
       </Command.List>
 
       {refs && (
         <div className="border-t border-rail">
-          <div className="flex items-center gap-2.5 whitespace-nowrap px-3.5 py-2 text-[11.5px] text-smoke">
+          <div className="flex items-center gap-2.5 whitespace-nowrap px-3.5 py-2 text-[0.71875rem] text-smoke">
             <button
               className="flex min-w-0 items-center gap-2 hover:text-chalk disabled:hover:text-smoke"
               disabled={!focusWt?.status?.count && !carryTo}
@@ -310,7 +310,7 @@ function StatusPills({ st }: { st?: GitStatusInfo }) {
   const syncTitle = [st.ahead ? `${st.ahead} commit${st.ahead === 1 ? '' : 's'} not pushed` : '', st.behind ? `${st.behind} to pull` : ''].filter(Boolean).join(', ')
   if (!st.count)
     return (
-      <span className="flex flex-none items-center gap-1.5 text-[11px] text-smoke">
+      <span className="flex flex-none items-center gap-1.5 text-[0.6875rem] text-smoke">
         clean{sync && <span title={syncTitle} className="tabular-nums">{sync}</span>}
       </span>
     )
@@ -321,7 +321,7 @@ function StatusPills({ st }: { st?: GitStatusInfo }) {
       </span>
     )
   return (
-    <span className="flex flex-none items-center gap-1.5 text-[11px]">
+    <span className="flex flex-none items-center gap-1.5 text-[0.6875rem]">
       {pill(st.conflicts, 'conflict', 'git-d', 'Merge conflicts to resolve')}
       {pill(st.staged, 'staged', 'git-a', 'Added with git add, ready to commit')}
       {pill(st.unstaged, 'edited', 'git-m', 'Changed but not staged')}
@@ -356,12 +356,12 @@ function ChangeList({ st }: { st: GitStatusInfo }) {
         if (!files.length) return null
         return (
           <div key={g.key} className="mt-1">
-            <div className="px-2 pt-1 pb-0.5 text-[10.5px] font-medium tracking-wide text-smoke uppercase">{g.label}</div>
+            <div className="px-2 pt-1 pb-0.5 text-[0.65625rem] font-medium tracking-wide text-smoke uppercase">{g.label}</div>
             {files.map((c) => {
               const k = g.key === 'untracked' ? '?' : g.key === 'conflict' ? 'U' : (g.key === 'staged' ? c.s[0] : c.s[1]) || 'M'
               return (
-                <div key={g.key + c.path} className="flex h-6 items-center gap-2.5 px-2 text-[12px]" title={`${c.path} · ${k === '?' ? 'new' : (LETTER[k] ?? k)}`}>
-                  <span className={`w-3 flex-none text-center font-[family-name:var(--font-term)] text-[11px] git-${k === '?' ? 'new' : k.toLowerCase()}`}>{k === '?' ? '+' : k}</span>
+                <div key={g.key + c.path} className="flex h-6 items-center gap-2.5 px-2 text-[0.75rem]" title={`${c.path} · ${k === '?' ? 'new' : (LETTER[k] ?? k)}`}>
+                  <span className={`w-3 flex-none text-center font-[family-name:var(--font-term)] text-[0.6875rem] git-${k === '?' ? 'new' : k.toLowerCase()}`}>{k === '?' ? '+' : k}</span>
                   <span className="min-w-0 flex-1 truncate text-left font-[family-name:var(--font-term)] text-fog" dir="rtl">
                     <bdi>{c.path}</bdi>
                   </span>
@@ -371,7 +371,7 @@ function ChangeList({ st }: { st: GitStatusInfo }) {
           </div>
         )
       })}
-      {st.count > st.changes.length && <div className="px-2 pt-1 text-[11px] text-smoke">and {st.count - st.changes.length} more</div>}
+      {st.count > st.changes.length && <div className="px-2 pt-1 text-[0.6875rem] text-smoke">and {st.count - st.changes.length} more</div>}
     </div>
   )
 }

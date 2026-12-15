@@ -28,14 +28,14 @@ export function RestartComputer({ name, live, remote, compact }: { name: string;
 
   if (!asking)
     return (
-      <button className={compact ? 'flex h-8 w-full items-center gap-2 px-3 text-[12px] text-smoke hover:text-chalk' : 'btn'} onClick={() => setAsking(true)}>
+      <button className={compact ? 'flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk' : 'btn'} onClick={() => setAsking(true)}>
         <RotateCw size={13} aria-hidden /> Restart {compact ? `${name}…` : 'this computer…'}
       </button>
     )
   return (
     <div role="alertdialog" aria-label={`Restart ${name}?`} className={`rounded-[11px] bg-raise px-3 py-3 shadow-[inset_0_0_0_1px_var(--color-rail-2)] ${compact ? 'mx-1 my-1' : 'mt-2'}`}>
-      <p className="text-[13px] text-chalk">Restart {name}?</p>
-      <p className="mt-1 text-[12px] leading-relaxed text-fog">
+      <p className="text-[0.8125rem] text-chalk">Restart {name}?</p>
+      <p className="mt-1 text-[0.75rem] leading-relaxed text-fog">
         {live ? `${live} line${live === 1 ? ' is' : 's are'} running. ` : 'No lines are running. '}
         {live ? 'They stop now and pick up again when it’s back, if “Pick lines up after a crash or reboot” is on there. ' : ''}
         Unsaved work in other apps there may be lost.
@@ -65,7 +65,7 @@ export function RestartComputer({ name, live, remote, compact }: { name: string;
 export function OtherPin({ said, value, onChange, onEnter }: { said: string; value: string; onChange: (v: string) => void; onEnter: () => void }) {
   return (
     <label className="mt-3 block">
-      <span role="status" className="mb-1.5 block text-[12.5px] text-fog">
+      <span role="status" className="mb-1.5 block text-[0.78125rem] text-fog">
         {said}
       </span>
       <input
@@ -87,7 +87,7 @@ export function OtherPin({ said, value, onChange, onEnter }: { said: string; val
 export function WakeMachine({ m }: { m: MachineInfo }) {
   const [busy, setBusy] = useState(false)
   if (!m.wake) return null
-  if (!m.wake.via) return <p className="px-3 pb-2 text-[11.5px] leading-relaxed text-smoke">{m.wake.why}</p>
+  if (!m.wake.via) return <p className="px-3 pb-2 text-[0.71875rem] leading-relaxed text-smoke">{m.wake.why}</p>
   const wake = async (): Promise<void> => {
     setBusy(true)
     const r = await hub.ask((rid) => ({ t: 'wake', rid, name: m.name }))
@@ -95,7 +95,7 @@ export function WakeMachine({ m }: { m: MachineInfo }) {
     if (r?.message) toast(r.message)
   }
   return (
-    <button className="flex h-8 w-full items-center gap-2 px-3 text-[12px] text-smoke hover:text-chalk" disabled={busy} onClick={() => void wake()} title={`Sends a Wake-on-LAN packet from ${m.wake.via}`}>
+    <button className="flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk" disabled={busy} onClick={() => void wake()} title={`Sends a Wake-on-LAN packet from ${m.wake.via}`}>
       <Power size={13} aria-hidden /> {busy ? 'Waking…' : `Wake ${m.name}`}
     </button>
   )

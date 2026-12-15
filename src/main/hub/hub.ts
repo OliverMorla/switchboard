@@ -1322,6 +1322,8 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Compressed once each: a phone loads these over the network. */
   private zipped = new Map<string, Buffer>()
+  /** Whether an iPhone has asked for a launch image since the hub started: the check in docs/design.md. */
+  private launchAsked = false
 
   private serveStatic(req: http.IncomingMessage, url: URL, res: http.ServerResponse): void {
     let rel = decodeURIComponent(url.pathname)
@@ -1343,6 +1345,11 @@ export class Hub extends EventEmitter<HubEvents> {
     if (!file.startsWith(root + path.sep)) return void res.writeHead(404, this.headers).end()
     fs.readFile(file, (err, buf) => {
       if (err) return void res.writeHead(404, this.headers).end('Not found')
+      // Does iOS 26 still fetch apple-touch-startup-image? Said once, with nothing about who asked.
+      if (rel.startsWith('/launch/') && !this.launchAsked) {
+        this.launchAsked = true
+        diag.info('pwa', `An iPhone asked for a launch image (${path.basename(rel)}): iOS still uses them`)
+      }
       const asset = rel.startsWith('/assets/')
       const zip = asset && /\.(?:js|css)$/.test(rel) && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))
       res.writeHead(200, {

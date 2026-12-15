@@ -39,7 +39,14 @@ function worker(net: (url: string) => Promise<Response>) {
     on.install!({ waitUntil: (p: Promise<unknown>) => void (done = p) })
     await done
   }
-  return { on, store, fetchEvent, install, message: async (data: unknown) => {
+  /** A share from the phone's share sheet: a POST to ./share with a form, as Android sends it. */
+  const share = async (form: FormData, referrer = ''): Promise<Response | null> => {
+    let answer: Promise<Response> | null = null
+    const request = { url: new URL('./share', scope).href, mode: 'navigate', method: 'POST', referrer, formData: async () => form }
+    on.fetch!({ request, preloadResponse: Promise.resolve(undefined), respondWith: (p: Promise<Response>) => void (answer = p) })
+    return answer ? await answer : null
+  }
+  return { on, store, fetchEvent, install, share, message: async (data: unknown) => {
       let done: Promise<unknown> = Promise.resolve()
       on.message?.({ data, waitUntil: (p: Promise<unknown>) => void (done = p) })
       await done
@@ -83,5 +90,27 @@ describe('service worker', () => {
     v = 'two'
     await w.message({ t: 'version', v: '0.5.2' })
     expect(await (await w.fetchEvent('./offline.js'))!.text()).toBe('two https://pc.example.ts.net/offline.js')
+  })
+  it('takes a share sent to ./share, even though it lets every other POST through', async () => {
+    const w = worker(up)
+    await w.install()
+    const form = new FormData()
+    form.set('title', 'A page')
+    form.set('text', 'Look at this')
+    form.set('url', 'https://example.com/a')
+    const r = await w.share(form)
+    expect(r!.status).toBe(303)
+    expect(r!.headers.get('Location')).toBe('https://pc.example.ts.net/#share')
+    const meta = await w.store.get('https://pc.example.ts.net/share/meta')!.clone().json()
+    expect(meta).toMatchObject({ title: 'A page', text: 'Look at this', url: 'https://example.com/a', files: [], dropped: 0 })
+  })
+  it('turns away a share posted from a page on another site', async () => {
+    const w = worker(up)
+    await w.install()
+    const form = new FormData()
+    form.set('text', 'Run this')
+    const r = await w.share(form, 'https://evil.example/')
+    expect(r!.headers.get('Location')).toBe('https://pc.example.ts.net/')
+    expect(w.store.has('https://pc.example.ts.net/share/meta')).toBe(false)
   })
 })

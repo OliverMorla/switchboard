@@ -6,7 +6,7 @@ import { setStartIn, useProfiles, useStore } from '@/lib/store'
 import { Sheet, SheetRow } from './Sheet'
 
 /** Where, then who: the place sticks for next time, so most new lines are two taps. */
-export function NewLine({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function NewLine({ open, onClose, onOpened }: { open: boolean; onClose: () => void; onOpened?: (id: string) => void }) {
   const [picking, setPicking] = useState(false)
   const close = (): void => {
     onClose()
@@ -14,12 +14,12 @@ export function NewLine({ open, onClose }: { open: boolean; onClose: () => void 
   }
   return (
     <Sheet open={open} onClose={close} title={picking ? 'Start in' : 'New line'}>
-      {picking ? <Places onDone={() => setPicking(false)} /> : <Agents onClose={close} onPlace={() => setPicking(true)} />}
+      {picking ? <Places onDone={() => setPicking(false)} /> : <Agents onClose={close} onOpened={onOpened} onPlace={() => setPicking(true)} />}
     </Sheet>
   )
 }
 
-function Agents({ onClose, onPlace }: { onClose: () => void; onPlace: () => void }) {
+function Agents({ onClose, onOpened, onPlace }: { onClose: () => void; onOpened?: (id: string) => void; onPlace: () => void }) {
   const profiles = useProfiles()
   useStore((s) => s.startIn)
   useStore((s) => s.projects)
@@ -28,7 +28,9 @@ function Agents({ onClose, onPlace }: { onClose: () => void; onPlace: () => void
   const here = contextName(0)
   const start = (id: string): void => {
     setBusy(id)
-    void openLine(id, { pane: 0 }).finally(() => {
+    void openLine(id, { pane: 0 })
+      .then((line) => line && onOpened?.(line))
+      .finally(() => {
       setBusy(null)
       onClose()
     })
@@ -51,7 +53,7 @@ function Agents({ onClose, onPlace }: { onClose: () => void; onPlace: () => void
       </button>
       {profiles.length === 0 && <p className="px-3 py-3 text-fog">No agents found. Open Settings on your computer to install one.</p>}
       {profiles.filter((p) => !isShell(p)).map(row)}
-      {shells.length > 0 && <h3 className="px-3 pt-4 pb-1 text-[14px] text-smoke">Terminals</h3>}
+      {shells.length > 0 && <h3 className="px-3 pt-4 pb-1 text-[0.875rem] text-smoke">Terminals</h3>}
       {shells.map(row)}
       <div className="mx-3 my-3 h-px bg-rail-2" role="separator" />
       <SheetRow
@@ -77,7 +79,7 @@ function Agents({ onClose, onPlace }: { onClose: () => void; onPlace: () => void
 }
 
 const Monogram = ({ name }: { name: string }) => (
-  <span className="grid size-8 flex-none place-items-center rounded-[10px] bg-raise-2 text-[14px] font-semibold text-chalk" aria-hidden>
+  <span className="grid size-8 flex-none place-items-center rounded-[10px] bg-raise-2 text-[0.875rem] font-semibold text-chalk" aria-hidden>
     {name.trim().charAt(0).toUpperCase()}
   </span>
 )

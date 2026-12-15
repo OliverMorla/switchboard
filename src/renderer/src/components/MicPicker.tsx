@@ -71,10 +71,10 @@ export function MicPicker() {
     setTest({ on: false, heard: false, quiet: false })
   }
 
-  if (!window.isSecureContext) return <p className="text-[15px] leading-relaxed text-fog">The microphone needs HTTPS. Turn on “HTTPS through Tailscale” in Settings → Devices on your computer.</p>
-  if (!navigator.mediaDevices?.getUserMedia) return <p className="text-[15px] text-fog">This browser can’t use a microphone.</p>
+  if (!window.isSecureContext) return <p className="text-[0.9375rem] leading-relaxed text-fog">The microphone needs HTTPS. Turn on “HTTPS through Tailscale” in Settings → Devices on your computer.</p>
+  if (!navigator.mediaDevices?.getUserMedia) return <p className="text-[0.9375rem] text-fog">This browser can’t use a microphone.</p>
   return (
-    <div className="flex flex-col gap-3 text-[16px]">
+    <div className="flex flex-col gap-3 text-[1rem]">
       <label htmlFor="mic-pick" className="sr-only">
         Microphone
       </label>
@@ -103,7 +103,7 @@ export function MicPicker() {
       <span className={`block h-1.5 overflow-hidden rounded-full bg-raise-2 ${test.on ? '' : 'invisible'}`} aria-hidden>
         <span ref={bar} className="block h-full origin-left rounded-full bg-chalk" style={{ transform: 'scaleX(0)' }} />
       </span>
-      <p className="min-h-[1.5em] text-[15px] leading-normal text-fog" role="status">
+      <p className="min-h-[1.5em] text-[0.9375rem] leading-normal text-fog" role="status">
         {test.problem ?? (test.heard ? 'It hears you.' : test.quiet ? 'Nothing heard yet. Check that it isn’t muted, or pick another one.' : test.on ? 'Say something.' : '')}
       </p>
       {desktop && system && <Everywhere picked={list.find((m) => m.id === id)?.name ?? system} system={system} onChanged={(name) => setMics((m) => ({ ...m, system: name }))} />}
@@ -125,7 +125,7 @@ function Everywhere({ picked, system, onChanged }: { picked: string; system: str
     if (!error) onChanged(picked)
   }
   return (
-    <div className="flex flex-col items-start gap-3 border-t border-rail pt-4 text-[14px] leading-relaxed text-fog" role="status">
+    <div className="flex flex-col items-start gap-3 border-t border-rail pt-4 text-[0.875rem] leading-relaxed text-fog" role="status">
       <p>{same ? 'Claude Code’s voice mode and your other apps listen to this one too.' : `Claude Code’s voice mode and your other apps listen to ${system}, not this one.`}</p>
       {!same && (
         <button className="btn !h-9 !px-4" disabled={busy} onClick={() => void use()}>

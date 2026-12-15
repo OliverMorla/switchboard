@@ -18,6 +18,7 @@ import { Mark } from './Mark'
 import { NewLine } from './NewLine'
 import { about, QuestionOptions } from './Question'
 import { Sheet, SheetRow } from './Sheet'
+import { ShareSheet } from './Share'
 
 /** Every line on the computer, under its project, with the ones that need you on top. */
 export function Home({ open = null }: { open?: string | null }) {
@@ -73,8 +74,8 @@ export function Home({ open = null }: { open?: string | null }) {
             <Skeleton />
           ) : all.length === 0 ? (
             <div className="px-6 pt-10">
-              <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.015em]">No lines yet</h2>
-              <p className="mt-2 max-w-[34ch] text-[16px] leading-relaxed text-fog">Start an agent on your computer and talk to it from here.</p>
+              <h2 className="text-[length:min(1.25rem,36px)] leading-tight font-semibold tracking-[-0.015em]">No lines yet</h2>
+              <p className="mt-2 max-w-[34ch] text-[1rem] leading-relaxed text-fog">Start an agent on your computer and talk to it from here.</p>
               <button className="wide-btn mt-6 !justify-center" data-main onClick={() => setSheet('new')}>
                 New line
               </button>
@@ -83,7 +84,7 @@ export function Home({ open = null }: { open?: string | null }) {
             sections.map((g) => <Section key={g.key} g={g} plain={view.group === 'none'} open={!view.collapsed.includes(g.key)} collapsed={view.collapsed} here={open} onHold={setActing} />)
           )}
           {hidden > 0 && (
-            <button className="mx-4 mt-2 flex min-h-11 items-center gap-2.5 rounded-[12px] px-3 text-[15px] text-fog active:bg-raise" onClick={() => setRailView({ ended: true })}>
+            <button className="mx-4 mt-2 flex min-h-11 items-center gap-2.5 rounded-[12px] px-3 text-[0.9375rem] text-fog active:bg-raise" onClick={() => setRailView({ ended: true })}>
               <Eye size={17} aria-hidden /> Show {hidden} ended line{hidden === 1 ? '' : 's'}
             </button>
           )}
@@ -95,6 +96,7 @@ export function Home({ open = null }: { open?: string | null }) {
       <ViewSheet open={sheet === 'view'} onClose={() => setSheet(null)} />
       <MenuSheet open={sheet === 'menu'} onClose={() => setSheet(null)} onRefresh={refresh} />
       <LineActions id={acting} onClose={() => setActing(null)} />
+      <ShareSheet />
     </div>
   )
 }
@@ -110,8 +112,8 @@ function Header({ all, busy, onView, onMenu }: { all: SessionInfo[]; busy: boole
   return (
     <header className="flex items-start gap-1 pt-5 pr-3 pb-6 pl-6 split:pt-3 split:pb-3">
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[28px] leading-[1.15] font-semibold tracking-[-0.025em] split:text-[20px]">{host || 'Switchboard'}</h1>
-        <p className="mt-1 text-[16px] text-fog" role="status">
+        <h1 className="truncate text-[length:min(1.75rem,40px)] leading-[1.15] font-semibold tracking-[-0.025em] split:text-[length:min(1.25rem,36px)]">{host || 'Switchboard'}</h1>
+        <p className="mt-1 text-[1rem] text-fog" role="status">
           {said}
         </p>
       </div>
@@ -143,22 +145,22 @@ function Asking({ s }: { s: SessionInfo }) {
       aria-label={`@${s.name} needs you`}
     >
       <button className="block w-full text-left" onClick={() => showSession(s.id, 0)}>
-        <span className="flex items-center gap-2 text-[14px] leading-5 opacity-100">
+        <span className="flex items-center gap-2 text-[0.875rem] leading-[1.25rem] opacity-100">
           <span className="truncate font-medium">{s.title}</span>
           <span className="flex-none">@{s.name}</span>
           <ChevronRight size={16} className="ml-auto flex-none" aria-hidden />
         </span>
-        <span className="mt-2 block text-[18px] leading-snug font-semibold tracking-[-0.012em]">{menu?.question ?? s.gate ?? (s.limit ? `It ${limitLabel(s.limit)}` : '')}</span>
+        <span className="mt-2 block text-[1.125rem] leading-snug font-semibold tracking-[-0.012em]">{menu?.question ?? s.gate ?? (s.limit ? `It ${limitLabel(s.limit)}` : '')}</span>
       </button>
-      {what && <pre className="mt-3 line-clamp-8 font-[family-name:var(--font-term)] text-[13px] leading-[1.55] break-words whitespace-pre-wrap">{what}</pre>}
+      {what && <pre className="mt-3 line-clamp-8 font-[family-name:var(--font-term)] text-[0.8125rem] leading-[1.55] break-words whitespace-pre-wrap">{what}</pre>}
       {menu && !quick && (
-        <button className="mt-4 min-h-12 w-full rounded-[14px] bg-panel px-4 text-[16px] font-medium text-chalk" onClick={() => showSession(s.id, 0)}>
+        <button className="mt-4 min-h-12 w-full rounded-[14px] bg-panel px-4 text-[1rem] font-medium text-chalk" onClick={() => showSession(s.id, 0)}>
           Read and answer
         </button>
       )}
       {quick && <QuestionOptions s={s} menu={menu} inverted />}
       {!menu && s.limit && (s.limit.switchTo || s.limit.next) && (
-        <button className="mt-4 min-h-12 w-full rounded-[14px] bg-panel px-4 text-[16px] font-medium text-chalk" onClick={() => (s.limit!.switchTo ? hub.switchModel(s.id) : hub.continueTo(s.id, s.limit!.next!.name))}>
+        <button className="mt-4 min-h-12 w-full rounded-[14px] bg-panel px-4 text-[1rem] font-medium text-chalk" onClick={() => (s.limit!.switchTo ? hub.switchModel(s.id) : hub.continueTo(s.id, s.limit!.next!.name))}>
           {s.limit.switchTo ? `Switch to ${s.limit.switchTo.name.replace(/^Claude /, '')}` : `Continue in @${s.limit.next!.name}`}
         </button>
       )}
@@ -186,10 +188,10 @@ function Section({ g, plain, open, collapsed, here, onHold }: { g: RailSection; 
     <section aria-labelledby={id} className="pb-5">
       <div className="glassy sticky top-0 z-10 flex items-center pr-3 pl-6">
         <h2 className="min-w-0 flex-1">
-          <button id={id} className="flex min-h-11 w-full items-center gap-2 text-left text-[15px] font-medium text-fog" aria-expanded={open} onClick={() => toggleRailGroup(g.key)}>
+          <button id={id} className="flex min-h-11 w-full items-center gap-2 text-left text-[0.9375rem] font-medium text-fog" aria-expanded={open} onClick={() => toggleRailGroup(g.key)}>
             <span className="truncate">{g.label}</span>
             {g.side && (
-              <span className="flex-none rounded-[6px] bg-raise-2 px-1.5 py-0.5 text-[12px] leading-4 text-fog">
+              <span className="flex-none rounded-[6px] bg-raise-2 px-1.5 py-0.5 text-[0.75rem] leading-[1rem] text-fog">
                 <span aria-hidden>{SIDE_LABEL[g.side].tag}</span>
                 <span className="sr-only">{SIDE_LABEL[g.side].long}</span>
               </span>
@@ -275,17 +277,17 @@ function Row({ s, here, inGroup, depth, kids, folded, onHold }: { s: SessionInfo
       >
         <Mark s={s} />
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-[16px] leading-6 font-medium ${s.state === 'exited' ? 'text-fog' : 'text-chalk'}`}>{s.title}</span>
-          <span className="flex min-w-0 gap-2 text-[14px] leading-5 text-smoke">
+          <span className={`block truncate text-[1rem] leading-[1.5rem] font-medium ${s.state === 'exited' ? 'text-fog' : 'text-chalk'}`}>{s.title}</span>
+          <span className="flex min-w-0 gap-2 text-[0.875rem] leading-[1.25rem] text-smoke">
             <span className="max-w-[45%] flex-none truncate text-fog">@{s.name}</span>
             <span className="min-w-0 truncate">{!inGroup && s.project ? `${s.project.name}, ${doing.charAt(0).toLowerCase()}${doing.slice(1)}` : doing}</span>
           </span>
         </span>
         <span className="sr-only">{kindLabel(s.kind)}</span>
-        {s.state !== 'working' && !kids && <time className="flex-none text-[14px] text-smoke tabular-nums">{ago(s.lastActiveAt)}</time>}
+        {s.state !== 'working' && !kids && <time className="flex-none text-[0.875rem] text-smoke tabular-nums">{ago(s.lastActiveAt)}</time>}
       </button>
       {kids > 0 && (
-        <button className="mr-3 flex min-h-11 flex-none items-center gap-1 rounded-full px-3 text-[14px] text-fog tabular-nums active:bg-raise-2" aria-expanded={!folded} aria-label={`${folded ? 'Show' : 'Hide'} ${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`} onClick={() => toggleRailGroup(kidsKey(s.id))}>
+        <button className="mr-3 flex min-h-11 flex-none items-center gap-1 rounded-full px-3 text-[0.875rem] text-fog tabular-nums active:bg-raise-2" aria-expanded={!folded} aria-label={`${folded ? 'Show' : 'Hide'} ${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`} onClick={() => toggleRailGroup(kidsKey(s.id))}>
           {kids}
           <ChevronDown size={15} className={`transition-transform duration-200 ${folded ? '-rotate-90' : ''}`} aria-hidden />
         </button>
@@ -297,7 +299,7 @@ function Row({ s, here, inGroup, depth, kids, folded, onHold }: { s: SessionInfo
 /** The everyday places, under your thumb. */
 function Dock({ onNew }: { onNew: () => void }) {
   return (
-    <nav aria-label="Main" className="pointer-events-none absolute right-0 bottom-0 left-[env(safe-area-inset-left)] z-20 flex items-center justify-center gap-3 bg-gradient-to-t from-panel from-35% to-transparent px-4 pt-14 pb-[calc(16px+var(--safe-b))]">
+    <nav aria-label="Main" className="dock-bar pointer-events-none absolute right-0 bottom-0 left-[env(safe-area-inset-left)] z-20 flex items-center justify-center gap-3 bg-gradient-to-t from-panel from-35% to-transparent px-4 pt-14 pb-[calc(16px+var(--safe-b))]">
       <div className="dock glassy pointer-events-auto flex h-14 items-center gap-1 rounded-full px-1.5">
         <button className="tap" aria-label="Search lines, projects and actions" onClick={() => useStore.setState({ palette: 'all' })}>
           <Search size={21} />
@@ -309,8 +311,8 @@ function Dock({ onNew }: { onNew: () => void }) {
           <ActivityIcon size={21} />
         </button>
       </div>
-      <button className="dock pointer-events-auto flex h-14 items-center gap-2 rounded-full bg-flame pr-5 pl-4 text-[16px] font-medium whitespace-nowrap text-on-flame min-[360px]:pr-6 min-[360px]:pl-5 transition-transform duration-150 active:scale-[0.97] split:w-14 split:justify-center split:!p-0" onClick={onNew}>
-        <Plus size={20} aria-hidden /> <span className="split:sr-only">New line</span>
+      <button className="dock dock-new pointer-events-auto flex h-14 items-center gap-2 rounded-full bg-flame pr-5 pl-4 text-[1rem] font-medium whitespace-nowrap text-on-flame min-[360px]:pr-6 min-[360px]:pl-5 transition-transform duration-150 active:scale-[0.97] split:w-14 split:justify-center split:!p-0" onClick={onNew}>
+        <Plus size={20} aria-hidden /> <span className="dock-new-label split:sr-only">New line</span>
       </button>
     </nav>
   )
@@ -324,7 +326,7 @@ function ViewSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const tick = (on: boolean): React.ReactNode => <Check size={18} className={on ? 'text-chalk' : 'invisible'} aria-hidden />
   return (
     <Sheet open={open} onClose={onClose} title="Group and sort">
-      <h3 className="px-3 pb-1 text-[14px] text-smoke">Group by</h3>
+      <h3 className="px-3 pb-1 text-[0.875rem] text-smoke">Group by</h3>
       <div role="radiogroup" aria-label="Group by">
         {GROUPS.map(([k, label]) => (
           <SheetRow key={k} checked={view.group === k} icon={tick(view.group === k)} onClick={() => setRailView({ group: k })}>
@@ -332,7 +334,7 @@ function ViewSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
           </SheetRow>
         ))}
       </div>
-      <h3 className="px-3 pt-5 pb-1 text-[14px] text-smoke">Sort by</h3>
+      <h3 className="px-3 pt-5 pb-1 text-[0.875rem] text-smoke">Sort by</h3>
       <div role="radiogroup" aria-label="Sort by">
         {SORTS.map(([k, label]) => (
           <SheetRow key={k} checked={view.sort === k} icon={tick(view.sort === k)} onClick={() => setRailView({ sort: k })}>

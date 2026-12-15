@@ -169,9 +169,9 @@ export function Machines() {
       <AnimatePresence initial={false}>
         {open && (
           <motion.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease }}>
-            {error && <p className="px-3 pb-2 text-[12px] text-smoke">{error}</p>}
-            {list === null && !error && <p className="px-3 pb-2 text-[12px] text-smoke">Looking on your tailnet…</p>}
-            {list?.length === 0 && <p className="px-3 pb-2 text-[12px] text-smoke">No other computers on your tailnet.</p>}
+            {error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">{error}</p>}
+            {list === null && !error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">Looking on your tailnet…</p>}
+            {list?.length === 0 && <p className="px-3 pb-2 text-[0.75rem] text-smoke">No other computers on your tailnet.</p>}
             {list?.map((m) => {
               const Icon = osIcon(m.os)
               const pk = peeks[m.name]
@@ -214,8 +214,8 @@ export function Machines() {
                       <span className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ${live.length ? 'bg-success' : m.online ? 'bg-smoke' : 'bg-rail-2'}`} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className={`block truncate text-[13px] ${m.online ? 'text-chalk' : 'text-fog'}`}>{m.name}</span>
-                      <span className="block truncate text-[11.5px] text-smoke">{sub}</span>
+                      <span className={`block truncate text-[0.8125rem] ${m.online ? 'text-chalk' : 'text-fog'}`}>{m.name}</span>
+                      <span className="block truncate text-[0.71875rem] text-smoke">{sub}</span>
                     </span>
                     {m.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
                     {m.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
@@ -234,7 +234,7 @@ export function Machines() {
                     )}
                     {isOpen && (
                       <motion.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
-                        {lines.length === 0 && <p className="px-3 py-1.5 text-[12px] text-smoke">No lines there yet.</p>}
+                        {lines.length === 0 && <p className="px-3 py-1.5 text-[0.75rem] text-smoke">No lines there yet.</p>}
                         {lines
                           .slice()
                           .sort((a, b) => Number(running(b)) - Number(running(a)))
@@ -242,15 +242,15 @@ export function Machines() {
                           .map((l) => (
                             <button key={l.id} className="flex h-8 w-full items-center gap-2 rounded-[8px] px-3 text-left hover:bg-raise" onClick={() => void go(m, l.id)} title={`Open @${l.name} on ${m.name}`}>
                               <span className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: running(l) ? l.color : 'var(--color-rail-2)' }} />
-                              <span className="min-w-0 flex-1 truncate text-[12.5px] text-fog">{l.title || l.kind}</span>
-                              <span className="flex-none text-[11px] text-smoke">@{l.name}</span>
+                              <span className="min-w-0 flex-1 truncate text-[0.78125rem] text-fog">{l.title || l.kind}</span>
+                              <span className="flex-none text-[0.6875rem] text-smoke">@{l.name}</span>
                             </button>
                           ))}
-                        <button className="flex h-8 w-full items-center px-3 text-[12px] text-smoke hover:text-chalk" onClick={() => void go(m)}>
+                        <button className="flex h-8 w-full items-center px-3 text-[0.75rem] text-smoke hover:text-chalk" onClick={() => void go(m)}>
                           Switch to {m.name} →
                         </button>
                         {admin && pk?.state === 'ok' && (
-                          <button className="flex h-8 w-full items-center gap-2 px-3 text-[12px] text-smoke hover:text-chalk" onClick={() => setSendTo(m)}>
+                          <button className="flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk" onClick={() => setSendTo(m)}>
                             <PackagePlus size={13} aria-hidden /> Send my setup…
                           </button>
                         )}
@@ -295,7 +295,7 @@ function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Prom
         })
       }}
     >
-      <label htmlFor={id} className="text-[11.5px] text-smoke">
+      <label htmlFor={id} className="text-[0.71875rem] text-smoke">
         {name}’s PIN
       </label>
       <div className="flex gap-1.5">
@@ -316,7 +316,7 @@ function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Prom
           {busy ? '…' : 'Pair'}
         </button>
       </div>
-      <p id={`${id}-err`} role="alert" className="text-[11.5px] text-danger empty:hidden">
+      <p id={`${id}-err`} role="alert" className="text-[0.71875rem] text-danger empty:hidden">
         {error}
       </p>
     </form>

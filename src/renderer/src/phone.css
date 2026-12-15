@@ -69,17 +69,66 @@
     background: var(--color-raise-2) !important;
     box-shadow: none !important;
   }
-  /* 16px stops an iPhone from zooming into a field. */
+  /* 16px stops an iPhone from zooming into a field; more when the text size is larger. */
   input,
   textarea,
   select {
-    font-size: 16px !important;
+    font-size: max(16px, 1rem) !important;
   }
   button,
   a,
   [role='button'] {
     touch-action: manipulation;
     -webkit-touch-callout: none;
+  }
+}
+
+/* ── Text that follows the phone's text size ──
+   `1rem` is the system's text size: Android's Chrome scales `medium` itself (the text-scale meta tag), an
+   iPhone's comes from lib/textsize.ts as `--text-scale`. 16 px at the default, as far as 32 px. Everything
+   set in rem grows with it: text, line heights, and the few boxes that hold a line of text. Spacing,
+   corners and icons stay put, as in a native app: Tailwind's spacing scale is pinned to px here, so a
+   `px-4` is 16 px at any text size, the same as on the desktop. */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  html {
+    font-size: min(calc(100% * var(--text-scale, 1)), 32px);
+    --spacing: 4px;
+    --radius-xs: 2px;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 12px;
+    --radius-2xl: 16px;
+    --radius-3xl: 24px;
+  }
+  /* A word too long for its box (a tile's label at a large text size) breaks instead of running out of it. */
+  body {
+    overflow-wrap: break-word;
+  }
+}
+/* Controls made for the desktop (a 28 px button, a 32 px segmented control) grow when their text is taller
+   than they are: a min-height above the height wins. In Tailwind's base layer, so a control's own min-height
+   (a 52 px sheet row) still counts. At the default size the text fits and nothing moves. */
+@layer base {
+  @media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+    :is(button, [role='button'], [role='tab'], [role='tablist'], [role='radiogroup'], .field, .chip) {
+      min-height: max-content;
+    }
+  }
+}
+
+/* The computer's readings in the menu: four across while their numbers fit (172 px of text at the default size,
+   and three 16 px gaps), two by two when a larger text size doesn't. */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  @container (width < calc(48px + 10.75rem)) {
+    .res-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      row-gap: 12px;
+    }
+    /* A temperature goes under its percentage when the two don't fit side by side. */
+    .res-strip .tabular-nums {
+      flex-wrap: wrap;
+    }
   }
 }
 
@@ -91,7 +140,7 @@
   height: var(--app-h, 100%);
   overflow: hidden;
   background: var(--color-panel);
-  font-size: 16px;
+  font-size: 1rem;
   letter-spacing: -0.006em;
 }
 /* The list, and where the open line starts: on top of it, or beside it when the phone is sideways. */
@@ -104,7 +153,8 @@
 }
 @media (pointer: coarse) and (max-height: 500px) and (min-width: 640px) and (max-width: 1000px) {
   .phone {
-    --list-w: calc(env(safe-area-inset-left, 0px) + clamp(264px, 34vw, 336px));
+    /* Wider with a larger text size (in rem: 264–336 px at the default), never more than half the screen. */
+    --list-w: calc(env(safe-area-inset-left, 0px) + min(50vw, clamp(16.5rem, 34vw, 21rem)));
   }
   .phone-list {
     width: var(--list-w);
@@ -169,7 +219,7 @@ html[data-kb] {
   padding: 12px 16px;
   border-radius: 14px;
   text-align: left;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 500;
   line-height: 1.35;
   color: var(--color-chalk);
@@ -297,6 +347,27 @@ html[data-motion='off'] .shine {
     backdrop-filter: none;
   }
 }
+/* With a large text size on a narrow phone, "New line" no longer fits beside the three buttons: it becomes
+   the round + it is sideways. The query sees the bar inside its 16 px padding: 220 px is the dock without the
+   word (which is 4.06 times the text size) and 8 px either side; a phone 360 px or wider keeps 24 px. */
+.dock-bar {
+  container: dock / inline-size;
+}
+@container dock (width < calc(220px + 4.0625rem)) or ((width >= 328px) and (width < calc(252px + 4.0625rem))) {
+  .dock-new {
+    width: 56px;
+    justify-content: center;
+    padding: 0;
+  }
+  .dock-new-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .dock {
   box-shadow:
     0 0 0 1px var(--color-rail),
@@ -305,7 +376,7 @@ html[data-motion='off'] .shine {
 
 /* ── A reply, set for reading ── */
 .prose {
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.6;
   color: var(--color-chalk);
   overflow-wrap: anywhere;
@@ -325,10 +396,10 @@ html[data-motion='off'] .shine {
   margin-top: 0;
 }
 .prose > [data-h='1'] {
-  font-size: 20px;
+  font-size: 1.25rem;
 }
 .prose > [data-h='2'] {
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 .prose :is(ul, ol) {
   padding-left: 22px;
@@ -384,7 +455,7 @@ html[data-motion='off'] .shine {
   overscroll-behavior-x: contain;
   padding: 14px 16px;
   font-family: var(--font-term);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.6;
   -webkit-user-select: text;
   user-select: text;
@@ -399,7 +470,7 @@ html[data-motion='off'] .shine {
 .prose table {
   min-width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
 }
 .prose :is(th, td) {
@@ -428,7 +499,7 @@ html[data-motion='off'] .shine {
 .diff {
   overflow-x: auto;
   font-family: var(--font-term);
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   line-height: 1.65;
 }
 .diff > div {
@@ -488,7 +559,7 @@ html[data-motion='off'] .shine {
     border-radius: 12px;
     box-shadow: none;
     font-stretch: 100%;
-    font-size: 14px;
+    font-size: 0.875rem;
   }
 }
 
@@ -509,7 +580,7 @@ html[data-motion='off'] .shine {
     min-height: 48px;
     padding: 6px 6px 6px 16px;
     border-radius: 16px;
-    font-size: 15px;
+    font-size: 0.9375rem;
     line-height: 1.35;
   }
   .floats .update-bar {
@@ -547,7 +618,7 @@ html[data-motion='off'] .shine {
     height: 44px;
     padding: 0 16px;
     border-radius: 999px;
-    font-size: 16px;
+    font-size: 1rem;
   }
   .settings > div {
     zoom: 1.12;

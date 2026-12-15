@@ -119,7 +119,7 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
           onChange={(e) => setQ(e.target.value)}
           placeholder={`Conversations in ${s.project?.name ?? folder(s.cwd)}`}
           aria-label="Find a conversation"
-          className="h-11 min-w-0 flex-1 bg-transparent text-[14px] text-chalk outline-none placeholder:text-smoke"
+          className="h-11 min-w-0 flex-1 bg-transparent text-[0.875rem] text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
             if (e.key === 'Escape') (e.stopPropagation(), close())
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(rows - 1, i + 1)))
@@ -135,11 +135,11 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
       </div>
       <div ref={list} className="max-h-[min(380px,60vh)] overflow-y-auto p-1.5" aria-live="polite">
         {all === null ? (
-          <div className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-smoke">
+          <div className="flex items-center gap-2 px-3 py-4 text-[0.78125rem] text-smoke">
             <span className="spinner" /> Reading conversations…
           </div>
         ) : !all.length ? (
-          <p className="px-3 py-6 text-center text-[12.5px] leading-relaxed text-smoke">No Claude Code, Codex or OpenCode conversations in this project yet.</p>
+          <p className="px-3 py-6 text-center text-[0.78125rem] leading-relaxed text-smoke">No Claude Code, Codex or OpenCode conversations in this project yet.</p>
         ) : (
           <>
             {shown.map((c, i) => {
@@ -158,18 +158,18 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
                   <span className="agent-dot mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
-                      <span className="min-w-0 truncate text-[13px] text-chalk">{c.title}</span>
+                      <span className="min-w-0 truncate text-[0.8125rem] text-chalk">{c.title}</span>
                       {here && <span className="tag flex-none">this line</span>}
-                      <span className="ml-auto flex-none text-[11.5px] tabular-nums text-smoke">{ago(c.at)}</span>
+                      <span className="ml-auto flex-none text-[0.71875rem] tabular-nums text-smoke">{ago(c.at)}</span>
                     </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-smoke">
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.71875rem] text-smoke">
                       <span className="flex-none">{AGENT[c.agent] ?? c.agent}</span>
                       {c.branch && <span className="truncate font-[family-name:var(--font-term)] text-fog">{c.branch}</span>}
                       {twoSides && <span className="tag flex-none">{c.where === 'wsl' ? 'WSL' : 'Windows'}</span>}
                       {c.account && <span className="tag flex-none">{c.account}</span>}
                       <span className="ml-auto flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100">{here ? '' : inPlace(c) ? '↵ switch here · ⇧↵ new line' : '↵ new line'}</span>
                     </div>
-                    {(c.snippet || c.last) && <div className="mt-0.5 truncate text-[12px] text-fog">{c.snippet ?? `Last: ${c.last}`}</div>}
+                    {(c.snippet || c.last) && <div className="mt-0.5 truncate text-[0.75rem] text-fog">{c.snippet ?? `Last: ${c.last}`}</div>}
                   </div>
                   <button
                     className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100"
@@ -188,16 +188,16 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
             {canDeep && (
               <button data-i={shown.length} data-active={sel === shown.length} className="chat-row" onMouseMove={() => setSel(shown.length)} onClick={() => void searchInside()}>
                 <TextSearch size={15} className="mt-0.5 flex-none text-flame" />
-                <span className="text-[13px] text-fog">
+                <span className="text-[0.8125rem] text-fog">
                   Search inside these conversations for <span className="text-chalk">“{term}”</span>
                 </span>
               </button>
             )}
-            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-[12.5px] text-smoke">Nothing matches “{term}”.</p>}
+            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-[0.78125rem] text-smoke">Nothing matches “{term}”.</p>}
           </>
         )}
       </div>
-      <div className="flex items-center gap-2 border-t border-rail px-3.5 py-2 text-[11.5px] text-smoke">
+      <div className="flex items-center gap-2 border-t border-rail px-3.5 py-2 text-[0.71875rem] text-smoke">
         <span className="min-w-0 flex-1 truncate">Every agent’s chats in this project, Windows and WSL. Same agent and folder: switches this line.</span>
         <span className="flex-none">
           <kbd className="font-sans">⇧↵</kbd> beside
