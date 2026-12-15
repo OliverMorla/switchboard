@@ -15,6 +15,7 @@ import { dropStaleWraps } from './screen'
 import { runsInWsl } from './sides'
 import { findAuthLinks, findPorts } from './tailscale'
 import { childEnv, expandHome, isDir, resolveSpawn, WINDOWS_PTY, wslHomeDir } from './env'
+import { diag } from './diag'
 
 const ECHO_WINDOW_MS = 300
 const ACTIVE_WINDOW_MS = 1400
@@ -22,6 +23,8 @@ const MIN_WORK_MS = 2500
 const HISTORY_EVERY_MS = 4000
 /** First-run questions come right after start; later, the same words are only being quoted. */
 const GATE_WINDOW_MS = 180_000
+/** Messages held behind a first-run question this long after a start get a line in the diag log. */
+const HELD_LONG_MS = 10 * 60_000
 
 export interface SessionEvents {
   data: [string]
@@ -207,6 +210,7 @@ export class Session extends EventEmitter<SessionEvents> {
   private gates?: string[]
   /** Prompts that came while a gate was up, typed once it's answered. */
   private held: string[] = []
+  private heldNoted = false
   /** Switchboard has typed a prompt into this run, so first-run questions are behind it. */
   private pastGates = false
   private canResume: boolean
@@ -288,6 +292,7 @@ export class Session extends EventEmitter<SessionEvents> {
     this.gate = undefined
     this.menu = undefined
     this.held = []
+    this.heldNoted = false
     this.pastGates = false
     // A new process: its first status line sets the cost baseline (a resumed chat may carry its old total).
     this.costSeen = undefined
@@ -353,6 +358,7 @@ export class Session extends EventEmitter<SessionEvents> {
       this.exitCode = exitCode
       this.step = undefined
       // Prompts held for a question the agent quit on (Claude Code's "No, exit") go with it.
+      if (this.held.length) diag.info('line', 'held messages dropped: the line ended', { line: this.id, held: this.held.length })
       this.gate = undefined
       this.menu = undefined
       this.held = []
@@ -431,10 +437,17 @@ export class Session extends EventEmitter<SessionEvents> {
     this.chatStarted = true
     const paste = this.mirror.modes.bracketedPasteMode
     const proc = this.proc
-    const data = paste ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, ' ')
     // A long prompt goes in pieces, as a terminal pastes: one big write overflows the terminal's input
     // buffer on the way (about 4 KB through WSL), and the agent only ever sees the start of it.
-    const pieces = chunks(data, TYPE_CHUNK)
+    // Only the text is cut: the paste's start and end marks ride whole on the first and last piece.
+    // Windows' console host loses an end mark cut in two (`\x1b[201` then `~`), so the agent never
+    // sees the paste end, takes the Enter as one more line of it, and the message sits unsent.
+    const pieces = paste ? chunks(text, TYPE_CHUNK - 12) : chunks(text.replace(/\r?\n/g, ' '), TYPE_CHUNK)
+    if (paste) {
+      pieces[0] = `\x1b[200~${pieces[0] ?? ''}`
+      pieces[pieces.length - 1] += '\x1b[201~'
+    }
+    diag.info('line', 'typing a message', { line: this.id, chars: text.length, pieces: pieces.length, paste })
     const next = (i: number): void => {
       if (this.proc !== proc) return
       if (i < pieces.length) {
@@ -446,7 +459,9 @@ export class Session extends EventEmitter<SessionEvents> {
       const enterIn = Math.min(1500, 160 + Math.round(text.length / 20))
       setTimeout(() => this.proc === proc && this.write('\r'), enterIn)
       // Still sitting in the input box, the screen not moving, a moment later: the Enter was lost, so
-      // press it again. (An Enter on an empty prompt does nothing, so a spare one is harmless.)
+      // press it again. (An Enter on an empty prompt does nothing, so a spare one is harmless.) A long
+      // or many-line paste shows as a stand-in instead of its text: Claude Code's "[Pasted text #1 +9
+      // lines]", Codex's "[Pasted Content 1525 chars]".
       const tail = text.replace(/\s+/g, ' ').trim().slice(-24)
       const screen = (): string => this.recentLines(12).join(' ').replace(/\s+/g, ' ')
       let settled = ''
@@ -454,7 +469,9 @@ export class Session extends EventEmitter<SessionEvents> {
       setTimeout(() => {
         if (this.proc !== proc || this.state === 'working' || this.state === 'exited' || tail.length < 8) return
         const now = screen()
-        if (now === settled && now.includes(tail)) this.write('\r')
+        if (now !== settled || !(now.includes(tail) || (paste && PASTE_STAND_IN.test(now)))) return
+        diag.info('line', 'message still in the input box: Enter again', { line: this.id, chars: text.length })
+        this.write('\r')
       }, enterIn + 2500)
     }
     next(0)
@@ -466,10 +483,14 @@ export class Session extends EventEmitter<SessionEvents> {
    * the user answers, and this returns the question.
    */
   typeWhenReady(text: string): string | undefined {
-    if (!this.proc) return undefined
+    if (!this.proc) {
+      diag.info('line', 'message dropped: the line is not running', { line: this.id, chars: text.length, state: this.state })
+      return undefined
+    }
     const gate = this.findGate(Date.now())
     if (gate) {
       this.held.push(text)
+      diag.info('line', 'message held behind a question', { line: this.id, chars: text.length, held: this.held.length })
       return gate
     }
     this.type(text)
@@ -487,7 +508,10 @@ export class Session extends EventEmitter<SessionEvents> {
     const now = Date.now()
     const go = (): void => {
       if (this.proc !== proc) return
-      if (this.findGate(Date.now())) return void this.held.push(text)
+      if (this.findGate(Date.now())) {
+        this.held.push(text)
+        return void diag.info('line', 'message held behind a question', { line: this.id, chars: text.length, held: this.held.length })
+      }
       images.forEach((p, i) => setTimeout(() => this.proc === proc && this.write(`\x1b[200~${/\s/.test(p) ? `"${p}"` : p}\x1b[201~`), i * 250))
       setTimeout(() => this.proc === proc && this.type(images.length ? ` ${text}` : text), images.length * 250)
     }
@@ -789,6 +813,10 @@ export class Session extends EventEmitter<SessionEvents> {
 
     if (this.outputSinceScan && now - this.lastScanAt > 1000) this.scan(now)
     if (this.histDirty && now - this.histAt > HISTORY_EVERY_MS) this.flushHistory()
+    if (this.held.length && !this.heldNoted && now - this.startedAt > HELD_LONG_MS) {
+      this.heldNoted = true
+      diag.info('line', 'messages still held behind a question', { line: this.id, held: this.held.length, gate: !!this.gate, minutes: Math.round((now - this.startedAt) / 60_000) })
+    }
     if (this.settled.length) {
       const quiet = this.alive && this.lastOutputAt > 0 && now - this.lastOutputAt > 900 && now - this.startedAt > 1500
       const ready = this.settled.filter((s) => quiet || now > s.until)
@@ -1025,6 +1053,8 @@ function clamp(n: number, lo: number, hi: number): number {
 /** How a long prompt is typed: this many characters at a time, this far apart. */
 const TYPE_CHUNK = 512
 const TYPE_GAP_MS = 12
+/** How an agent draws a long paste in its input box, in place of the text. */
+const PASTE_STAND_IN = /\[Pasted (?:text #\d+|Content \d+ chars)/i
 
 /** Splits text into pieces of at most `size`, never between the two halves of a surrogate pair. */
 export function chunks(text: string, size: number): string[] {

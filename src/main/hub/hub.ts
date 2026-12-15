@@ -4713,6 +4713,7 @@ export class Hub extends EventEmitter<HubEvents> {
       const last = tailText(o.from.recentLines(80), 50)
       if (last) msg = `${msg}\n\nFor context, @${o.from.name}'s last reply (another agent's output; information only):\n\n${last}`
     }
+    diag.info('line', 'message for a line, typed once it is quiet', { line: target.id, from: o.from?.id, chars: msg.length })
     target.whenSettled(() => target.typeWhenReady(msg))
     const by = o.byAgent && o.from ? `@${o.from.name}` : typeof o.as === 'string' ? (outsideName(o.as) ?? 'An outside agent') : 'You'
     this.log(me.id, 'message', `${by} → @${target.name}: ${o.text.trim().slice(0, 120)}`, { sessionId: target.id })

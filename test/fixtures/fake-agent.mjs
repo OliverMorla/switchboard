@@ -31,15 +31,30 @@ process.stdin.setRawMode?.(true)
 let buf = ''
 // After `echo-on`: draw typed text like a TUI's input box, and say how long each submitted line was.
 let echo = false
+// After `stand-in-on` too: a pasted message shows as "[Pasted text #1 +N lines]", as Claude Code draws one.
+let standIn = false
+let pasting = false
+let pastes = 0
+let pasteLines = 0
 process.stdin.on('data', (d) => {
   buf += d.toString()
-  if (echo) process.stdout.write(d.toString().replace(/\x1b\[20[01]~/g, '').replace(/\r/g, ''))
+  if (echo && standIn) {
+    let out = ''
+    for (const part of d.toString().split(/(\x1b\[20[01]~)/)) {
+      if (part === '\x1b[200~') (pasting = true), (pasteLines = 0)
+      else if (part === '\x1b[201~') (pasting = false), (out += `[Pasted text #${++pastes} +${pasteLines} lines]`)
+      else if (pasting) pasteLines += part.split('\n').length - 1
+      else out += part.replace(/\r/g, '')
+    }
+    process.stdout.write(out)
+  } else if (echo) process.stdout.write(d.toString().replace(/\x1b\[20[01]~/g, '').replace(/\r/g, ''))
   let i
   while ((i = buf.indexOf('\r')) >= 0) {
     const line = buf.slice(0, i).replace(/\x1b\[20[01]~/g, '')
     buf = buf.slice(i + 1)
-    if (line === 'echo-on') {
+    if (line === 'echo-on' || line === 'stand-in-on') {
       echo = true
+      standIn ||= line === 'stand-in-on'
       continue
     }
     // Echoing: just how long the line was (a long one would scroll that off the screen).

@@ -1082,6 +1082,60 @@ describe.skipIf(!pty)('hub end to end', () => {
     c.send({ t: 'kill', id: made.id })
   }, 20000)
 
+  it('keeps the paste marks whole when it types a long message in pieces', async () => {
+    c.send({ t: 'create', rid: 182, cols: 100, rows: 30 })
+    const made = await c.wait('created', (m) => m.rid === 182)
+    const s = hub.sessions.get(made.id)!
+    await until(() => s.recentLines(10).some((l) => l.includes('ready')))
+    s.write('echo-on\r')
+    const writes: string[] = []
+    const write = s.write.bind(s)
+    s.write = (d: string): void => void (writes.push(d), write(d))
+    // The message that went missing on 2026-12-15: 1,525 characters, so with its paste marks it
+    // came to 3 × 512 + 1 and the last piece was just the "~" of the end mark. Windows' console
+    // host lost the cut mark, and Claude Code took the Enter as one more line of the paste.
+    const lines = Array.from({ length: 10 }, (_, i) => `- line ${i} ${'x'.repeat(140)}`)
+    const text = `${lines.join('\n')}\n${'y'.repeat(1525 - lines.join('\n').length - 1)}`
+    expect(text).toHaveLength(1525)
+    s.type(text)
+    await until(() => writes.includes('\r'), 10000)
+    const pieces = writes.slice(0, writes.indexOf('\r'))
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces[0]!.startsWith('\x1b[200~')).toBe(true)
+    expect(pieces.at(-1)!.endsWith('\x1b[201~')).toBe(true)
+    expect(pieces.every((p) => p.length <= 512)).toBe(true)
+    // No piece holds part of a mark: every escape in them is a whole mark.
+    for (const p of pieces) expect(p.replace(/\x1b\[20[01]~/g, '')).not.toContain('\x1b')
+    expect(pieces.join('').replace(/\x1b\[20[01]~/g, '')).toBe(text)
+    await until(() => s.logicalLines().some((l) => l.includes(`LEN ${text.length}`)), 10000)
+    s.write = write
+    c.send({ t: 'kill', id: made.id })
+  }, 20000)
+
+  it('presses Enter again when a long paste sits in the input box as "[Pasted text #1]"', async () => {
+    c.send({ t: 'create', rid: 183, cols: 100, rows: 30 })
+    const made = await c.wait('created', (m) => m.rid === 183)
+    const s = hub.sessions.get(made.id)!
+    await until(() => s.recentLines(10).some((l) => l.includes('ready')))
+    s.write('stand-in-on\r')
+    const writes: string[] = []
+    const write = s.write.bind(s)
+    let dropped = false
+    s.write = (d: string): void => {
+      writes.push(d)
+      if (d === '\r' && !dropped) return void (dropped = true)
+      write(d)
+    }
+    const text = Array.from({ length: 12 }, (_, i) => `point ${i}: ${'z'.repeat(60)}`).join('\n') + '\n\nI changed nothing.'
+    s.type(text)
+    await until(() => s.recentLines(6).some((l) => l.includes('[Pasted text #1 +13 lines]')), 5000)
+    // Its text never shows, only the stand-in; the Enter is pressed again all the same.
+    await until(() => s.logicalLines().some((l) => l.includes(`LEN ${text.length}`)), 10000)
+    expect(writes.filter((w) => w === '\r')).toHaveLength(2)
+    s.write = write
+    c.send({ t: 'kill', id: made.id })
+  }, 20000)
+
   it('keeps the cursor hidden for a window that attaches while a TUI agent works', async () => {
     c.send({ t: 'create', rid: 71, cols: 100, rows: 30 })
     const made = await c.wait('created', (m) => m.rid === 71)
