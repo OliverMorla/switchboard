@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
-import type { PersonInfo } from '../../shared/protocol'
+import type { MyPasskey, PersonInfo } from '../../shared/protocol'
+import type { PasskeyRecord } from './passkeys'
 
 export interface PersonRecord {
   id: string
@@ -9,6 +10,10 @@ export interface PersonRecord {
   createdAt: number
   shareHistory?: boolean
   pin?: { salt: string; hash: string }
+  /** Face ID, Touch ID and other passkeys, one per device. Only with a PIN, which stays the way back in. */
+  passkeys?: PasskeyRecord[]
+  /** The WebAuthn user handle for this profile: random, so it says nothing about the person. */
+  passkeyUser?: string
 }
 
 export const personInfo = (p: PersonRecord): PersonInfo => ({
@@ -17,8 +22,12 @@ export const personInfo = (p: PersonRecord): PersonInfo => ({
   color: p.color,
   hasPin: !!p.pin,
   admin: p.admin,
-  shareHistory: !!p.shareHistory
+  shareHistory: !!p.shareHistory,
+  passkeys: p.passkeys?.length ?? 0
 })
+
+/** The profile's own passkeys, for its Settings: never the keys, only what tells them apart. */
+export const myPasskeys = (p: PersonRecord): MyPasskey[] => (p.passkeys ?? []).map((k) => ({ id: k.id, device: k.device, addedAt: k.addedAt, usedAt: k.usedAt, synced: !!k.synced }))
 
 export const PIN_RE = /^\d{4,8}$/
 

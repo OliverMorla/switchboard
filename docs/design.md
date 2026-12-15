@@ -345,7 +345,7 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
   - projects and settings
   - agent sign-ins
 
-  Each agent gets its own config folder per profile (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …), so histories and logins never mix. A profile picker appears on launch, with an optional PIN per profile.
+  Each agent gets its own config folder per profile (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …), so histories and logins never mix. A profile picker appears on launch, with an optional PIN per profile. A profile with a PIN can add Face ID (a passkey) on each phone; see 8.2.
 - [x] **History you can search.** One searchable history per profile, covering every line's conversation and terminal output, kept on this computer. A combined view across profiles is something each profile owner opts into; it's never on by default.
 - [x] **Each person signs in with their own accounts.** Claude and ChatGPT/Codex consumer plans are for one person, so profiles never share one person's subscription login. For a family member: their own plan, a team plan, or an API key with a monthly spending cap on their profile.
 - [x] **Admin vs member.** The profile that installed Switchboard manages devices, remote access and profiles. Other profiles don't see its lines or history in Switchboard. That's tidiness, not a wall: all lines run as one computer user, who can read every file here.
@@ -420,6 +420,36 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 - **Secrets:** `.env` files open like any other. Their content is never in logs, the activity timeline, messages or the browser's storage; unsaved edits stay in memory. The timeline names each save, and each env file opened from another device.
 - **Saves** are made next to the file and swapped in, keep its permissions, line endings and encoding, and stop when the file changed since it was opened: you reload or overwrite.
 - **CodeMirror, not Monaco:** Monaco is about 80 MB and needs web workers the content policy would have to allow. CodeMirror loads when the editor is first opened, and each language when it's first needed.
+
+### 8.2 Face ID for a profile: passkeys, and what they do and don't protect
+
+**What it is.** A profile with a PIN can add a passkey (WebAuthn) per device, so the phone's Face ID or Touch ID opens the profile instead of the PIN. `src/main/hub/passkeys.ts` verifies with Node's own crypto, no new dependency.
+
+**How it's built, and why:**
+
+- **Relying party:** the hub's own Tailscale HTTPS name, exactly (`<machine>.<tailnet>.ts.net`, never the tailnet's name: `ts.net` is on the Public Suffix List, and a passkey for one computer shouldn't work on another). The origin checked is the full `https://<name>:<port>` that `tailscale serve` publishes. In *direct* or *local network* mode (plain HTTP) there is no secure context, so the hub offers no relying party and the page says why.
+- **Adding:** only someone signed in to the profile, who types the profile's PIN at that moment. The PIN buys one challenge, bound to that connection, valid for two minutes, used once. Attestation is `none`: who may add a key is the PIN's question, and an attacker who can't pass the PIN can't add one. Only ES256 (P-256) keys are taken. Credential ids must be new across every profile. Adding one notifies the managing profile like a pairing does.
+- **Signing in:** the page asks for a challenge before the tap, because Safari opens Face ID only from the tap itself and the tap doesn't carry over a WebSocket (it does over `fetch`, for 10 s). The challenge is random, single-use, two minutes, bound to the connection and the profile. The hub checks the type, the challenge, the exact origin, no cross-origin frame, the RP ID's hash, user present, user verified, the user handle when sent, the ES256 signature over `authenticatorData ‖ SHA-256(clientDataJSON)`, that the credential is one of *this* profile's, and the signature counter (refused unless it goes up whenever either side is non-zero; Apple's passkeys always say 0). Every refusal counts in the same lockout as a wrong PIN, and a locked profile refuses passkeys too.
+- **The PIN stays:** it can't be removed while passkeys exist. Changing it asks for the current PIN and removes every passkey. A passkey can fall back to the phone's own passcode, so it mustn't be enough to take the PIN over, and whoever learnt the old PIN could have added a passkey of their own. *Reset pairing* removes all passkeys: it's the button for a lost device, and a passkey belongs to a device. Removing a profile removes its record, passkeys included.
+- **Agents:** `sb` connections can't add, remove or use passkeys (`USER_ONLY`, and no challenges for them).
+- **Stored:** in the profile's record in `switchboard.json`: credential id, public key (SPKI), counter, device name, added, last used, and whether it may be synced. A random user handle per profile, so the passkey says nothing about the person. Nothing secret: the log gets only the kind of refusal, never keys, signatures or challenges.
+
+**What it protects against:**
+
+- Someone watching you type the PIN on your phone: you no longer type it there.
+- A stolen phone with Switchboard paired: they need your face or finger, or the phone's passcode, besides the phone.
+- Replays and relays: a captured answer is useless (single-use challenge bound to the connection), and another site can't ask your phone for a Switchboard passkey (RP ID and origin).
+- Guessing: the same lockout as PINs.
+
+**What it doesn't:**
+
+- **Profiles aren't a wall** (see the Profiles section in the README): anyone who can run a shell line can read `switchboard.json`, and with it everything else. A passkey doesn't change that.
+- **The phone's passcode:** iOS falls back to it when Face ID fails, so anyone who knows the phone's passcode and holds the phone opens the profile. That is why a passkey can't change or remove the PIN, or add another passkey.
+- **Synced passkeys:** a passkey in iCloud Keychain or Google Password Manager is on every device of that account. Settings says "also on your other devices"; anyone in that account can open the profile from those devices once paired.
+- **The pairing token** is still what lets a device connect at all. A passkey is only the profile's lock behind it.
+- **A compromised computer:** whoever controls the hub controls what it accepts.
+
+**Not checked on real hardware yet:** Face ID on an iPhone, in Safari and in the Home Screen app (Chrome with a virtual authenticator passes the whole flow), Touch ID and Android, and the Safari tap rule with a slow network.
 
 ## 9. Rules of the road (keep the system legitimate)
 

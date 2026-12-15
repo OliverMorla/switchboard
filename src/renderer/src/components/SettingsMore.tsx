@@ -11,6 +11,7 @@ import { setVoiceKey, toast, useStore, type VoiceKey } from '@/lib/store'
 import { Avatar } from './People'
 import { Field, Row, Section, Switch } from './ui'
 import { RestartComputer } from './Power'
+import { MyPasskeys } from './Passkeys'
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 
@@ -153,11 +154,31 @@ function NewPerson({ done }: { done: () => void }) {
 
 function MyProfile({ me }: { me: PersonInfo }) {
   const [pin, setPin] = useState('')
-  const ok = /^\d{4,8}$/.test(pin)
+  const [current, setCurrent] = useState('')
+  const keys = me.passkeys
+  // With passkeys, the current PIN too: a passkey alone mustn't be enough to take the PIN over.
+  const ok = /^\d{4,8}$/.test(pin) && (!keys || /^\d{4,8}$/.test(current))
+  const hint = !me.hasPin
+    ? 'Add 4 to 8 digits so others can’t open your profile.'
+    : keys
+      ? `Changing it asks for the current one, and removes ${keys === 1 ? 'the passkey on your device: add it' : `the passkeys on all ${keys} devices: add them`} again after. To remove the PIN, remove the passkeys first.`
+      : 'Asked for when you pick your profile.'
   return (
     <div className="mt-8 space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-      <Row label="PIN" hint={me.hasPin ? 'Asked for when you pick your profile.' : 'Add 4 to 8 digits so others can’t open your profile.'}>
-        <div className="flex items-center gap-2">
+      <Row label="PIN" hint={hint}>
+        <div className="flex flex-wrap items-center gap-2">
+          {!!keys && (
+            <input
+              className="field mono !w-[120px]"
+              inputMode="numeric"
+              autoComplete="current-password"
+              type="password"
+              aria-label="Current PIN"
+              placeholder="Current"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value.replace(/\D/g, '').slice(0, 8))}
+            />
+          )}
           <input
             className="field mono !w-[120px]"
             inputMode="numeric"
@@ -168,18 +189,19 @@ function MyProfile({ me }: { me: PersonInfo }) {
             value={pin}
             onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
           />
-          <button className="btn" disabled={!ok} onClick={() => (hub.setPin(pin), setPin(''))}>
+          <button className="btn" disabled={!ok} onClick={() => (hub.setPin(pin, keys ? current : undefined), setPin(''), setCurrent(''))}>
             {me.hasPin ? 'Change' : 'Set PIN'}
           </button>
-          {me.hasPin && (
+          {me.hasPin && !keys && (
             <button className="btn btn-ghost" onClick={() => hub.setPin(null)}>
               Remove
             </button>
           )}
         </div>
       </Row>
+      <MyPasskeys me={me} />
       <Row label="Share my history" hint="Others who also share can search your lines’ output, and you theirs. Off unless you turn it on.">
-        <Switch on={me.shareHistory} onChange={(v) => hub.savePerson({ id: me.id, name: me.name, color: me.color, shareHistory: v })} />
+        <Switch label="Share my history" on={me.shareHistory} onChange={(v) => hub.savePerson({ id: me.id, name: me.name, color: me.color, shareHistory: v })} />
       </Row>
     </div>
   )

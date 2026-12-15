@@ -882,6 +882,42 @@ export interface PersonInfo {
   admin: boolean
   /** Opted in to a combined history search with others who opted in. */
   shareHistory: boolean
+  /** How many devices can open it with a passkey (Face ID, Touch ID…) instead of the PIN. */
+  passkeys: number
+  /** Your own profile only: those devices. */
+  passkeyList?: MyPasskey[]
+}
+
+/** A passkey on your profile, as Settings lists it. */
+export interface MyPasskey {
+  id: string
+  device: string
+  addedAt: number
+  usedAt?: number
+  /** Copied to your other devices by their password manager (iCloud Keychain…). */
+  synced: boolean
+}
+
+/** What `navigator.credentials` needs, from the hub. Binary values are base64url. */
+export interface PasskeyOptions {
+  challenge: string
+  rpId: string
+  /** Milliseconds the hub will wait for the answer. */
+  timeout: number
+  /** Signing in: the profile's own passkeys. Adding: the ones not to make again. */
+  credentials: string[]
+  /** Adding only. */
+  user?: { id: string; name: string; displayName: string }
+  rpName?: string
+}
+
+/** What the browser's answer carries back, base64url. */
+export interface PasskeyAssertion {
+  id: string
+  authenticatorData: string
+  clientDataJSON: string
+  signature: string
+  userHandle?: string
 }
 
 /** Tailscale HTTPS, the tailnet address over HTTP, or the local network (no Tailscale). */
@@ -932,6 +968,11 @@ export interface HubInfo {
   push?: { publicKey: string }
   /** Devices on your Tailscale account can pair by typing a PIN. */
   pairPin?: boolean
+  /**
+   * The host passkeys work on (the hub's Tailscale HTTPS name), when they do. A page opened at
+   * another address, or over plain HTTP, can't use them.
+   */
+  passkeyRp?: string
   /** The desktop app is running on the hub machine (screen sharing, screenshots). */
   desktop: boolean
   /** Remote control of the screen works on this OS (view-only otherwise). */
@@ -1081,7 +1122,13 @@ export interface PadState {
 export type ClientMsg =
   /** `ticket` (from an earlier sign-in on this device) skips the PIN after a reconnect. */
   /** `line`: `sb` inside a line signs in as that line's owner, with the line's own key. */
-  | { t: 'signIn'; personId: string; pin?: string; ticket?: string; line?: { id: string; key: string } }
+  | { t: 'signIn'; personId: string; pin?: string; ticket?: string; line?: { id: string; key: string }; passkey?: PasskeyAssertion }
+  /** A challenge for signing in to this profile with a passkey, asked for before the tap (Safari needs the tap to call Face ID directly). */
+  | { t: 'passkeyChallenge'; personId: string }
+  /** Adding a passkey on this device: the profile's PIN, typed now. Answered with `passkeyCreate`. */
+  | { t: 'passkeyStart'; rid: number; pin: string }
+  | { t: 'passkeyAdd'; rid: number; credential: { id: string; attestationObject: string; clientDataJSON: string } }
+  | { t: 'passkeyRemove'; id: string }
   | { t: 'signOut' }
   /**
    * `model` / `effort` are passed to agents that take them at start (agents.yaml `model`, `effort`);
@@ -1205,7 +1252,7 @@ export type ClientMsg =
   | { t: 'openEditor'; projectId?: string; sessionId?: string; editorId?: string }
   | { t: 'savePerson'; person: { id?: string; name: string; color: string; shareHistory?: boolean } }
   | { t: 'removePerson'; personId: string }
-  | { t: 'setPin'; pin: string | null }
+  | { t: 'setPin'; pin: string | null; /** Asked for when the profile has passkeys. */ current?: string }
   | { t: 'setPairPin'; pin: string | null }
   | { t: 'pairRemote'; rid: number; url: string; pin: string }
   /** Count what "Send my setup to…" would send. */
@@ -1370,7 +1417,9 @@ export type HubMsg =
   | { t: 'notice'; message: string }
   | { t: 'error'; message: string; rid?: number }
   /** The PIN was wrong, or too many tries. */
-  | { t: 'signInFailed'; message: string; wait?: number }
+  | { t: 'signInFailed'; message: string; wait?: number; passkey?: boolean }
+  | { t: 'passkeyChallenge'; personId: string; options?: PasskeyOptions; error?: string }
+  | { t: 'passkeyCreate'; rid: number; options?: PasskeyOptions; error?: string }
   | { t: 'screen'; viewing: boolean; error?: string; control: boolean; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean }
   /** The shared computer's clipboard: text, or files to download. */
   | { t: 'screenClip'; text?: string; files?: ClipFile[] }

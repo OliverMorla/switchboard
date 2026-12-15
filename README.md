@@ -337,6 +337,13 @@ Every worktree (and every branch open in one) shows what's uncommitted there: **
 
 Several people can share one computer. Profiles keep things tidy between people who trust each other; they aren't a wall. Every line runs as the same Windows or Mac user, so anyone who can open a terminal here can read everything that user can, other profiles and their PINs included. People who shouldn't see each other's work need accounts of their own on the computer. Each profile has its own lines, projects, history and agent sign-ins (its own `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …, under `~/.switchboard/people/`), and an optional PIN. Personal Claude and ChatGPT plans are for one person, so each person signs in with their own account inside their lines. The first profile manages devices, remote access and other profiles. History search covers only your own lines unless both you and another person turn on "Share my history".
 
+**Face ID instead of the PIN:** on your phone, open Switchboard at its Tailscale address (the `https://…ts.net` link), sign in to your profile, then Settings → Profiles → *Add Face ID on this device*: type your PIN once, then confirm with Face ID. From then on the profile picker on that phone shows *Use Face ID* (*Use Touch ID*, *Use Windows Hello* or *Use passkey* elsewhere), with the PIN under it. It's a passkey (WebAuthn), kept by the phone, so the computer never sees your face or fingerprint; it stores only the passkey's public key, the device's name and when it was added and last used.
+
+- It needs a PIN on the profile, and the PIN stays: you can't remove it while passkeys exist, since it's the way in when a phone is lost.
+- It works only at the hub's Tailscale HTTPS address. Over plain HTTP (*Local network* or *direct* mode) the button doesn't show, and the PIN screen says why.
+- Settings → Profiles lists each device's passkey with *Remove*. Changing your PIN asks for the current one and removes every passkey (someone who learnt the old PIN could have added one), so add Face ID again afterwards. *Reset pairing* removes everyone's passkeys too, and removing a profile removes its passkeys with it.
+- A wrong passkey counts like a wrong PIN: five lock the profile for a while. Agents (`sb`) can't add or remove passkeys.
+
 **A second account of your own:** Settings → Setup → *Add account* next to the agent. It makes a line (`@claude-work`) with its own config folder and opens it so you sign in once. When the first account runs out, Switchboard offers (or, if you allow it, does) the hand-over to the other one before trying a different agent. Switchboard only starts the official CLIs; it never reads or copies logins.
 
 ## Phone

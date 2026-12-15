@@ -5,6 +5,7 @@ import type { PersonInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { isTouch } from '@/lib/platform'
 import { useStore } from '@/lib/store'
+import { PasskeySignIn } from './Passkeys'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -77,16 +78,18 @@ export function PeoplePicker() {
 }
 
 function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
-  const error = useStore((s) => s.pinError)
+  const pinError = useStore((s) => s.pinError)
+  const [passkeyError, setPasskeyError] = useState<string | null>(null)
+  const error = passkeyError ?? pinError
   const [digits, setDigits] = useState('')
   const [shake, setShake] = useState(0)
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!error) return
+    if (!pinError) return
     setShake((n) => n + 1)
     setDigits('')
-  }, [error])
+  }, [pinError])
 
   const submit = (v: string): void => {
     if (v.length >= 4) hub.signIn(person.id, v)
@@ -94,6 +97,7 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
   const push = (d: string): void => {
     const v = (digits + d).slice(0, 8)
     setDigits(v)
+    setPasskeyError(null)
     useStore.setState({ pinError: null })
   }
 
@@ -110,8 +114,9 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
       </button>
       <Avatar p={person} size={64} />
       <h1 className="mt-4 text-[20px] font-semibold tracking-[-0.02em]">{person.name}</h1>
-      <p className="mt-1 h-5 text-[13px]" role="alert" aria-live="assertive">
-        {error ? <span className="text-danger">{error}</span> : <span className="text-fog">Enter your PIN</span>}
+      <PasskeySignIn person={person} onError={setPasskeyError} />
+      <p className={`min-h-5 text-center leading-snug ${person.passkeys ? 'mt-4 text-[14px]' : 'mt-1 text-[13px]'}`} role="alert" aria-live="assertive">
+        {error ? <span className="text-danger">{error}</span> : <span className="text-fog">{person.passkeys ? 'Or enter your PIN' : 'Enter your PIN'}</span>}
       </p>
       <motion.div
         key={shake}
@@ -134,6 +139,7 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
         value={digits}
         onChange={(e) => {
           setDigits(e.target.value.replace(/\D/g, '').slice(0, 8))
+          setPasskeyError(null)
           useStore.setState({ pinError: null })
         }}
         onKeyDown={(e) => {

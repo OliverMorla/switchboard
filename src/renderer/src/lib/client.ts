@@ -19,6 +19,8 @@ import {
   type SetupSummary,
   type HistoryPage,
   type HubMsg,
+  type PasskeyAssertion,
+  type PasskeyOptions,
   type Profile,
   type ProjectRoot,
   type ProjectWhere,
@@ -477,6 +479,11 @@ class HubClient {
       case 'signInFailed':
         useStore.setState({ pinError: m.message })
         return
+      case 'passkeyChallenge':
+        useStore.setState({ passkeyOffer: { personId: m.personId, options: m.options, error: m.error, at: Date.now() } })
+        return
+      case 'passkeyCreate':
+        return this.settle(m.rid, { options: m.options, error: m.error })
       case 'screenCursor':
         return this.onCursor?.(m.x, m.y)
       case 'screenSignal':
@@ -532,7 +539,21 @@ class HubClient {
   }
   savePerson = (person: { id?: string; name: string; color: string; shareHistory?: boolean }): void => this.send({ t: 'savePerson', person })
   removePerson = (personId: string): void => this.send({ t: 'removePerson', personId })
-  setPin = (pin: string | null): void => this.send({ t: 'setPin', pin })
+  setPin = (pin: string | null, current?: string): void => this.send({ t: 'setPin', pin, current })
+
+  // ── Passkeys (Face ID) ─────────────────────────────────────────────────────
+
+  /** Asks the hub for a sign-in challenge now, so a tap can open Face ID right away. */
+  passkeyChallenge = (personId: string): void => this.send({ t: 'passkeyChallenge', personId })
+  signInPasskey(personId: string, passkey: PasskeyAssertion): void {
+    sessionStorage.setItem('sb.chose', personId)
+    useStore.setState({ pinError: null })
+    this.send({ t: 'signIn', personId, passkey })
+  }
+  passkeyStart = (pin: string): Promise<{ options?: PasskeyOptions; error?: string } | null> => this.request((rid) => ({ t: 'passkeyStart', rid, pin }))
+  passkeyAdd = (credential: { id: string; attestationObject: string; clientDataJSON: string }): Promise<{ options?: PasskeyOptions; error?: string } | null> =>
+    this.request((rid) => ({ t: 'passkeyAdd', rid, credential }))
+  passkeyRemove = (id: string): void => this.send({ t: 'passkeyRemove', id })
 
   // ── Terminals ──────────────────────────────────────────────────────────────
 

@@ -67,7 +67,8 @@ import { briefName, buildBrief, handoffDir, pickupMessage, toWslPath, writeBrief
 import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
 import { allocName, baseName, checkName } from './names'
-import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } from './people'
+import { Attempts, checkPin, hashPin, myPasskeys, personInfo, PIN_RE, type PersonRecord } from './people'
+import { b64u, Challenges, CHALLENGE_MS, deviceLabel, PasskeyError, relyingParty, verifyAssertion, verifyRegistration } from './passkeys'
 import { defaultRoots, keepKnown, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
@@ -165,6 +166,8 @@ export interface HubOptions {
   power?: Partial<PowerDeps>
   /** Tests: stands in for this computer's settings, programs and administrator prompt. */
   modeSys?: Sys
+  /** Tests: the HTTPS address passkeys belong to, standing in for `tailscale serve`'s. */
+  passkeyOrigin?: string
 }
 
 /** These programs get the processor after everything else, or normally again. */
@@ -216,7 +219,9 @@ const TICKET_MS = 12 * 3600_000
  * what is let in. An agent that goes looking can still read the pairing token, so this keeps honest
  * ones honest; it isn't a wall.
  */
-const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setOptions', 'setPin', 'setPairPin', 'resetPairing', 'adminShell', 'setRemote', 'saveProfiles', 'cpuSensor', 'restartComputer', 'sendSetup', 'shutdown'])
+const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setOptions', 'setPin', 'setPairPin', 'resetPairing', 'adminShell', 'setRemote', 'saveProfiles', 'cpuSensor', 'restartComputer', 'sendSetup', 'shutdown', 'passkeyStart', 'passkeyAdd', 'passkeyRemove'])
+/** Passkeys per profile: one per device is plenty, and the list stays readable. */
+const MAX_PASSKEYS = 10
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
 const LINES_END_MS = 6000
 
@@ -289,6 +294,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private removed: Removed
   private inbox: Inbox
   private attempts = new Attempts()
+  /** Passkey challenges, one per connection, used once. */
+  private passkeyChallenges = new Challenges<Client>()
   /** Wrong pairing PINs, for every device together (so trying from many devices doesn't help). */
   private pairAttempts = new Attempts()
   /** One-time pairing links sent through Telegram. */
@@ -1523,7 +1530,7 @@ export class Hub extends EventEmitter<HubEvents> {
       t: 'welcome',
       hub: this.info(c),
       people: this.peopleList(),
-      me: me ? personInfo(me) : null,
+      me: me ? this.meInfo(me) : null,
       agents: this.agents,
       profiles: space?.profiles ?? [],
       defaultProfileId: space?.defaultProfileId ?? '',
@@ -1644,6 +1651,14 @@ export class Hub extends EventEmitter<HubEvents> {
         const p = this.config.data.people.find((x) => x.id === m.personId) ?? fail('That profile was removed.')
         const t = typeof m.ticket === 'string' ? this.tickets.get(m.ticket) : undefined
         if (t && t.personId === p.id && Date.now() - t.at < TICKET_MS) return this.bind(c, p.id, m.ticket)
+        if (m.passkey !== undefined) {
+          // The same lockout as wrong PINs: a passkey is another way to say the same thing.
+          const wait = this.attempts.wait(p.id)
+          if (wait) return this.send(c, { t: 'signInFailed', message: `Too many tries. Wait ${Math.ceil(wait / 1000)} s.`, wait, passkey: true })
+          if (!this.passkeySignIn(c, p, m.passkey)) return
+          this.attempts.ok(p.id)
+          return this.bind(c, p.id)
+        }
         if (p.pin) {
           // Nobody typed anything, so it isn't a wrong guess: scripts asking without one mustn't lock you out.
           if (typeof m.pin !== 'string' || !m.pin) return this.send(c, { t: 'signInFailed', message: 'A PIN is needed.' })
@@ -1661,6 +1676,8 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'signOut':
         if (c.ticket) this.tickets.delete(c.ticket)
         return this.bind(c, null)
+      case 'passkeyChallenge':
+        return this.passkeyChallenge(c, m.personId)
       case 'focus':
         c.focusedId = typeof m.id === 'string' ? m.id : null
         c.visible = !!m.visible
@@ -2311,6 +2328,8 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         this.config.data.token = newToken()
         this.invites.clear()
+        // Passkeys belong to devices, and a reset is for a device you lost: everyone adds them again.
+        for (const p of this.config.data.people) p.passkeys = undefined
         // A phone you lost keeps nothing: no notifications to answer from, no sign-in for files.
         this.push.clear()
         {
@@ -2321,6 +2340,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.log('system', 'pairing.reset', 'Reset pairing: every other device has to pair again')
         for (const other of this.clients) if (other.remote) other.ws.close(CLOSE_UNAUTHORIZED, 'Pairing reset')
         await this.refreshRemoteLinks()
+        this.broadcastPeople()
         return this.broadcastHub()
       case 'scanProjects': {
         const age = Date.now() - this.projectsOf(me.id).scannedAt
@@ -2409,6 +2429,12 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'savePerson':
         return this.savePerson(c, me, m.person)
+      case 'passkeyStart':
+        return this.passkeyStart(c, me, num(m.rid, 0), m.pin)
+      case 'passkeyAdd':
+        return this.passkeyAdd(c, me, num(m.rid, 0), m.credential)
+      case 'passkeyRemove':
+        return this.passkeyRemove(c, me, m.id)
       case 'removePerson': {
         this.requireLocal(c)
         this.requireAdmin(c)
@@ -2426,13 +2452,31 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'setPin': {
         if (m.pin !== null && (typeof m.pin !== 'string' || !PIN_RE.test(m.pin))) fail('A PIN is 4 to 8 digits.')
+        const keys = me.passkeys?.length ?? 0
+        // The PIN is the way back in when a device with a passkey is lost: it can't go while they're there.
+        if (!m.pin && keys) fail('Remove your passkeys first. The PIN is the way in when a device is lost.')
+        if (keys && me.pin) {
+          // A passkey can fall back to the phone's own passcode, so it mustn't be enough to take the PIN over.
+          if (typeof m.current !== 'string' || !m.current) fail('Type your current PIN too.')
+          const wait = this.attempts.wait(me.id)
+          if (wait) fail(`Too many tries. Wait ${Math.ceil(wait / 1000)} s.`)
+          if (!checkPin(m.current!, me.pin)) {
+            this.attempts.fail(me.id)
+            this.log(me.id, 'signin.failed', `Wrong PIN for ${me.name}, changing the PIN`, { by: c.remote ? c : 'this computer' })
+            fail('Wrong current PIN.')
+          }
+          this.attempts.ok(me.id)
+          // Whoever knew the old PIN could have added a passkey of their own with it.
+          me.passkeys = undefined
+          this.log(me.id, 'passkey.remove', `Removed ${keys} passkey${keys === 1 ? '' : 's'} with the PIN change`, { by: c })
+        }
         me.pin = m.pin ? hashPin(m.pin) : undefined
         for (const [k, v] of this.tickets) if (v.personId === me.id && k !== c.ticket) this.tickets.delete(k)
         this.config.save()
         this.log(me.id, 'pin', m.pin ? 'Set a PIN' : 'Removed the PIN', { by: c })
         // Everywhere else it's asked for right away, not only the next time.
         if (m.pin) for (const other of [...this.clients]) if (other !== c && !other.cli && !other.desktop && other.personId === me.id) this.bind(other, null)
-        this.send(c, { t: 'notice', message: m.pin ? 'PIN set' : 'PIN removed' })
+        this.send(c, { t: 'notice', message: keys ? 'PIN changed. Add Face ID again on your devices.' : m.pin ? 'PIN set' : 'PIN removed' })
         return this.broadcastPeople()
       }
       case 'setAutoContinue':
@@ -4996,6 +5040,132 @@ export class Hub extends EventEmitter<HubEvents> {
     return this.config.data.people.map(personInfo)
   }
 
+  /** Your own profile, with the devices that open it by passkey. */
+  private meInfo(p: PersonRecord): PersonInfo {
+    return { ...personInfo(p), passkeyList: myPasskeys(p) }
+  }
+
+  // ── Passkeys (Face ID, Touch ID) ────────────────────────────────────────────
+
+  /** Where passkeys work: only the hub's own Tailscale HTTPS address (secure context, a stable name). */
+  private passkeyRp(): { rpId: string; origin: string } | undefined {
+    if (this.opts.passkeyOrigin) return relyingParty(this.opts.passkeyOrigin)
+    return this.remote.enabled && this.remote.mode === 'serve' ? relyingParty(this.remote.url) : undefined
+  }
+
+  /** A sign-in challenge, asked for before the tap: Safari only opens Face ID from the tap itself. */
+  private passkeyChallenge(c: Client, personId: unknown): void {
+    const id = typeof personId === 'string' ? personId : ''
+    const say = (error: string): void => this.send(c, { t: 'passkeyChallenge', personId: id, error })
+    const p = this.config.data.people.find((x) => x.id === id)
+    if (!p) return say('That profile was removed.')
+    if (c.cli || c.desktop) return say('Passkeys are for people, on their own devices.')
+    const rp = this.passkeyRp()
+    if (!rp) return say('Passkeys work only when Switchboard is opened at this computer’s Tailscale HTTPS address.')
+    if (!p.pin || !p.passkeys?.length) return say('This profile has no passkeys. Use the PIN.')
+    const { challenge } = this.passkeyChallenges.issue(c, 'get', p.id)
+    this.send(c, { t: 'passkeyChallenge', personId: p.id, options: { challenge, rpId: rp.rpId, timeout: CHALLENGE_MS, credentials: p.passkeys.map((k) => k.id) } })
+  }
+
+  /** Signing in with a passkey: true when it was this profile's, on this connection's challenge. */
+  private passkeySignIn(c: Client, p: PersonRecord, answer: unknown): boolean {
+    const by = c.remote ? c : 'this computer'
+    try {
+      // Used up whatever happens next, so an answer can't be tried twice.
+      const challenge = this.passkeyChallenges.take(c, 'get', p.id)
+      if (c.cli || c.desktop) throw new PasskeyError('not-a-person')
+      if (!p.pin || !p.passkeys?.length) throw new PasskeyError('none', 'This profile has no passkeys. Use the PIN.')
+      const rp = this.passkeyRp()
+      if (!rp) throw new PasskeyError('no-rp', 'Passkeys work only at this computer’s Tailscale HTTPS address. Use your PIN.')
+      const a = (answer && typeof answer === 'object' ? answer : {}) as Record<string, unknown>
+      // Only this profile's own passkeys count: someone else's, even a valid one, is a wrong try.
+      const key = p.passkeys.find((k) => typeof a.id === 'string' && k.id === a.id)
+      if (!key) throw new PasskeyError('unknown-credential', 'This device’s passkey isn’t on this profile. Use your PIN.')
+      const r = verifyAssertion(a as never, { challenge, ...rp }, key, p.passkeyUser)
+      key.signCount = r.signCount
+      key.usedAt = Date.now()
+      this.config.save()
+      this.log(p.id, 'signin.passkey', `Signed in to ${p.name} with a passkey on a ${key.device}`, { by })
+      return true
+    } catch (e) {
+      if (!(e instanceof PasskeyError)) throw e
+      this.attempts.fail(p.id)
+      diag.info('passkey', `refused for a sign-in: ${e.reason}`, { from: c.device })
+      this.log(p.id, 'signin.failed', `A passkey was refused for ${p.name}`, { by })
+      this.send(c, { t: 'signInFailed', message: e.message, passkey: true })
+      return false
+    }
+  }
+
+  /** Adding a passkey, first step: the profile's PIN, typed now, buys one challenge on this connection. */
+  private passkeyStart(c: Client, me: PersonRecord, rid: number, pin: unknown): void {
+    const say = (error: string): void => this.send(c, { t: 'passkeyCreate', rid, error })
+    const rp = this.passkeyRp()
+    if (!rp) return say('Face ID works only when Switchboard is opened at this computer’s Tailscale HTTPS address.')
+    if (!me.pin) return say('Set a PIN first. It stays the way in if this device is lost.')
+    if ((me.passkeys?.length ?? 0) >= MAX_PASSKEYS) return say(`A profile can have ${MAX_PASSKEYS} passkeys. Remove one first.`)
+    if (typeof pin !== 'string' || !pin) return say('Type your PIN.')
+    const wait = this.attempts.wait(me.id)
+    if (wait) return say(`Too many tries. Wait ${Math.ceil(wait / 1000)} s.`)
+    if (!checkPin(pin, me.pin)) {
+      this.attempts.fail(me.id)
+      this.log(me.id, 'signin.failed', `Wrong PIN for ${me.name}, adding a passkey`, { by: c.remote ? c : 'this computer' })
+      return say('Wrong PIN.')
+    }
+    this.attempts.ok(me.id)
+    if (!me.passkeyUser) {
+      me.passkeyUser = b64u(crypto.randomBytes(16))
+      this.config.save()
+    }
+    const host = os.hostname().replace(/\.local$/i, '')
+    const { challenge } = this.passkeyChallenges.issue(c, 'create', me.id)
+    this.send(c, {
+      t: 'passkeyCreate',
+      rid,
+      options: {
+        challenge,
+        rpId: rp.rpId,
+        rpName: `Switchboard on ${host}`,
+        timeout: CHALLENGE_MS,
+        credentials: (me.passkeys ?? []).map((k) => k.id),
+        user: { id: me.passkeyUser, name: `${me.name} on ${host}`, displayName: me.name }
+      }
+    })
+  }
+
+  /** Adding a passkey, second step: the new key, made for this connection's challenge. */
+  private passkeyAdd(c: Client, me: PersonRecord, rid: number, credential: unknown): void {
+    try {
+      const challenge = this.passkeyChallenges.take(c, 'create', me.id)
+      const rp = this.passkeyRp()
+      if (!rp || !me.pin) throw new PasskeyError('no-rp')
+      const k = verifyRegistration((credential && typeof credential === 'object' ? credential : {}) as never, { challenge, ...rp })
+      if (this.config.data.people.some((p) => p.passkeys?.some((x) => x.id === k.id))) throw new PasskeyError('duplicate', 'This device already has a passkey here.')
+      if ((me.passkeys?.length ?? 0) >= MAX_PASSKEYS) throw new PasskeyError('too-many', `A profile can have ${MAX_PASSKEYS} passkeys. Remove one first.`)
+      const device = deviceLabel(c.device)
+      ;(me.passkeys ??= []).push({ ...k, device, addedAt: Date.now() })
+      this.config.save()
+      this.log(me.id, 'passkey.add', `Added a passkey for ${me.name} on a ${device}`, { by: c.remote ? c : 'this computer' })
+      this.notify('security', `🔑 ${me.name} can now sign in with a passkey on a ${device}${c.who ? ` (${c.who})` : ''}.`)
+      this.send(c, { t: 'passkeyCreate', rid })
+      this.broadcastPeople()
+    } catch (e) {
+      if (!(e instanceof PasskeyError)) throw e
+      diag.info('passkey', `not added: ${e.reason}`, { from: c.device })
+      this.send(c, { t: 'passkeyCreate', rid, error: e.reason === 'no-challenge' || e.reason === 'expired' ? 'That took too long. Type your PIN again.' : e.message })
+    }
+  }
+
+  private passkeyRemove(c: Client, me: PersonRecord, id: unknown): void {
+    const k = me.passkeys?.find((x) => x.id === id)
+    if (!k) return this.send(c, { t: 'notice', message: 'That passkey was already removed.' })
+    me.passkeys = me.passkeys!.filter((x) => x !== k)
+    this.config.save()
+    this.log(me.id, 'passkey.remove', `Removed the passkey on a ${k.device}`, { by: c.remote ? c : 'this computer' })
+    this.send(c, { t: 'notice', message: `Removed the passkey on ${k.device}` })
+    this.broadcastPeople()
+  }
+
   private savePerson(c: Client, me: PersonRecord, raw: unknown): void {
     const r = (raw ?? {}) as { id?: unknown; name?: unknown; color?: unknown; shareHistory?: unknown }
     const name = typeof r.name === 'string' ? r.name.trim().slice(0, 32) : ''
@@ -5591,6 +5761,7 @@ export class Hub extends EventEmitter<HubEvents> {
       windowsPty: WINDOWS_PTY,
       push: { publicKey: this.push.publicKey },
       pairPin: !!this.config.data.pairPin,
+      passkeyRp: this.passkeyRp()?.rpId,
       desktop: !!this.desktopClient(),
       screenControl: process.platform === 'win32',
       autoContinue: this.config.data.autoContinue,
@@ -5642,7 +5813,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const people = this.peopleList()
     for (const c of this.clients) {
       const me = this.config.data.people.find((p) => p.id === c.personId)
-      this.send(c, { t: 'people', people, me: me ? personInfo(me) : null })
+      this.send(c, { t: 'people', people, me: me ? this.meInfo(me) : null })
     }
   }
 
