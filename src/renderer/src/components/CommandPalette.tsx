@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Command, defaultFilter } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -19,6 +19,7 @@ import { toggleLines, toggleRail } from './PanelControls'
 import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
 import { openRemoved } from './Removed'
+import { resumeAll } from './GroupMemory'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
@@ -316,12 +317,19 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                     {ed.id === editor?.id && <Kbd s={{ a: 'editor' }} />}
                   </Command.Item>
                 ))}
-                {focused.state !== 'exited' && (
-                  <Command.Item value="end line kill stop" onSelect={run(() => hub.kill(focused.id))}>
-                    <Power size={15} />
-                    <span className="flex-1">End line</span>
-                  </Command.Item>
-                )}
+                {focused.state !== 'exited' &&
+                  // An agent pauses: the same memory back, and a message or Enter picks it up again.
+                  (focused.resumable && (host?.api ?? 1) >= 4 ? (
+                    <Command.Item value="pause line end kill stop free memory" onSelect={run(() => hub.pause(focused.id))}>
+                      <Pause size={15} />
+                      <span className="flex-1">Pause line</span>
+                    </Command.Item>
+                  ) : (
+                    <Command.Item value="end line kill stop" onSelect={run(() => hub.kill(focused.id))}>
+                      <Power size={15} />
+                      <span className="flex-1">End line</span>
+                    </Command.Item>
+                  ))}
               </Command.Group>
             )}
 
@@ -351,6 +359,12 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <Command.Item value="pause idle lines now free memory ram optimize" onSelect={run(() => void hub.pauseIdle().then((r) => r?.message && toast(r.message)))}>
                   <Pause size={15} />
                   <span className="flex-1">Pause idle lines</span>
+                </Command.Item>
+              )}
+              {sessions.some((x) => x.paused) && (
+                <Command.Item value="resume paused lines start all open wake" onSelect={run(() => resumeAll(sessions.filter((x) => x.paused)))}>
+                  <Play size={15} />
+                  <span className="flex-1">Resume paused lines</span>
                 </Command.Item>
               )}
               {(host?.api ?? 1) >= 5 && (

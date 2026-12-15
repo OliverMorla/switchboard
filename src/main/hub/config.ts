@@ -51,10 +51,18 @@ export interface HubOptionsStored {
   handoffOnWarn: boolean
   catchMentions: boolean
   maxLive: number
-  /** Lines running when the hub went down unexpectedly pick up again on the next start. */
+  /**
+   * Lines running when the hub went down unexpectedly start again on the next start, one at a time.
+   * Off (the default since 0.5.3): they come back paused and start when opened or sent something.
+   * Starting them all at boot is what WSL broke on (Wsl/Service/E_UNEXPECTED).
+   */
   autoResume: boolean
-  /** Pause a line nobody has used, and that has nothing running, for this many hours (0 = never). */
-  pauseIdleHours: number
+  /** Someone picked autoResume since 0.5.3; before that it's off, whatever was stored. */
+  autoResumeChosen?: boolean
+  /** Pause a line nobody has used, and that has nothing running, after this many minutes (0 = never). */
+  pauseIdleMinutes: number
+  /** Before 0.5.3, in hours. Read once, to carry a choice over. */
+  pauseIdleHours?: number
   desktopControl: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
@@ -91,8 +99,8 @@ export const defaultOptions = (): HubOptionsStored => ({
   handoffOnWarn: true,
   catchMentions: true,
   maxLive: 0,
-  autoResume: true,
-  pauseIdleHours: 0,
+  autoResume: false,
+  pauseIdleMinutes: 5,
   desktopControl: false,
   handoffAt: 90,
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
@@ -106,9 +114,14 @@ export const defaultOptions = (): HubOptionsStored => ({
 /** Fill in options added since the config was written. */
 export function withOptions(o: Partial<HubOptionsStored> | undefined): HubOptionsStored {
   const d = defaultOptions()
+  const { pauseIdleHours: hours, ...rest } = o ?? {}
   return {
     ...d,
-    ...o,
+    ...rest,
+    // 0.5.3 starts lines paused after a restart: an older "on" (the old default) doesn't carry over.
+    autoResume: o?.autoResumeChosen === true && o.autoResume === true,
+    // Hours became minutes; an older "never" (the old default) becomes the new 5 minutes.
+    pauseIdleMinutes: typeof o?.pauseIdleMinutes === 'number' ? o.pauseIdleMinutes : hours ? hours * 60 : d.pauseIdleMinutes,
     // Before 0.2.3 approvals were on for everyone; only a choice the user made keeps them on.
     approvals: { ...d.approvals, ...o?.approvals, enabled: o?.approvals?.chosen === true && o.approvals.enabled === true, rules: { ...d.approvals.rules, ...o?.approvals?.rules } },
     research: { servers: { ...o?.research?.servers }, keys: { ...o?.research?.keys } },

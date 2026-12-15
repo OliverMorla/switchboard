@@ -962,7 +962,7 @@ const ops = {
       const r = await c.call({ t: 'children', id: s?.id }, ['children'], 60000)
       const list = ref && !s ? r.children.filter((x) => x.parent.id === ref || x.parent.name === lc(ref)) : r.children
       const iso = (t) => (t ? new Date(t).toISOString() : undefined)
-      const data = list.map((x) => ({ id: x.id, name: x.name, agent: x.kind, title: x.title, state: x.state === 'exited' ? 'ended' : (x.state ?? 'closed'), project: x.project, openedAt: iso(x.at), closedAt: iso(x.closedAt), chat: x.chat, parent: x.parent.name, parentId: x.parent.id }))
+      const data = list.map((x) => ({ id: x.id, name: x.name, agent: x.kind, title: x.title, state: x.paused ? 'paused' : x.state === 'exited' ? 'ended' : (x.state ?? 'closed'), project: x.project, openedAt: iso(x.at), closedAt: iso(x.closedAt), chat: x.chat, parent: x.parent.name, parentId: x.parent.id }))
       if (ref && !s && !list.length) return bad(`No line called @${ref} is open, and none is known to have opened others. See sb children --all.`)
       if (!data.length) return ok(s ? `@${s.name} hasn't opened any lines.` : 'No line has opened another one yet.', data)
       const when = (t) => (ago(t) === 'now' ? 'just now' : `${ago(t)} ago`)

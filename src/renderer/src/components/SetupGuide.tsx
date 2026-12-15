@@ -383,8 +383,8 @@ function Computer() {
           <Switch label="Start with the computer" on={login} onChange={(v) => void desktop!.loginItem(v).then(setLogin)} />
         </Row>
       )}
-      <Row label="Pick lines up after a restart" hint="Running lines start again with their conversation. Paused and ended ones don’t.">
-        <Switch label="Pick lines up after a restart" on={o?.autoResume ?? true} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
+      <Row label="Start lines again after a restart" hint="Off: they come back paused and start when you open them. On: they all start again, one at a time.">
+        <Switch label="Start lines again after a restart" on={o?.autoResume ?? false} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
       </Row>
       <PauseIdleRow />
       <Row label="Most lines at once" hint="New ones wait until you end or pause one.">

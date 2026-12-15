@@ -103,7 +103,7 @@ function Bar({ s }: { s: SessionInfo }) {
   return (
     <div className={`flex flex-none items-center gap-3 px-5 pt-3 ${ended ? 'pb-[calc(16px+var(--safe-b))]' : 'pb-2'}`} role="status">
       <p className="min-w-0 flex-1 text-[0.9375rem] leading-snug break-words hyphens-auto text-fog">
-        {ended ? (s.paused ? 'Paused. Its memory is free again.' : s.restored ? 'Stopped when Switchboard restarted' : 'This line has ended') : limit ? `@${s.name} ${limitLabel(limit)}` : `@${s.name} declined`}
+        {ended ? (s.paused ? (s.restored ? 'Paused when Switchboard restarted' : 'Paused. Its memory is free again.') : s.restored ? 'Stopped when Switchboard restarted' : 'This line has ended') : limit ? `@${s.name} ${limitLabel(limit)}` : `@${s.name} declined`}
       </p>
       {declined && (
         <button className="min-h-11 rounded-full px-3 text-[0.9375rem] text-fog" onClick={() => hub.dismissLimit(s.id)}>

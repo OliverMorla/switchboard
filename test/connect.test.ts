@@ -212,6 +212,20 @@ describe('ports, Telegram, options', () => {
     expect(withOptions(undefined).approvals.enabled).toBe(false)
     expect(withOptions({ approvals: { enabled: true, minutes: 5, chosen: true } } as never).approvals).toMatchObject({ enabled: true, minutes: 5 })
   })
+  it('starts lines paused after a restart unless someone picked otherwise since 0.5.3', () => {
+    // Before 0.5.3 "on" was the default, saved as if chosen: starting every line at boot is what WSL fell over on.
+    expect(withOptions(undefined).autoResume).toBe(false)
+    expect(withOptions({ autoResume: true } as never).autoResume).toBe(false)
+    expect(withOptions({ autoResume: true, autoResumeChosen: true } as never).autoResume).toBe(true)
+    expect(withOptions({ autoResume: false, autoResumeChosen: true } as never).autoResume).toBe(false)
+  })
+  it('pauses unused lines after 5 minutes, and carries an older choice in hours over', () => {
+    expect(withOptions(undefined).pauseIdleMinutes).toBe(5)
+    expect(withOptions({ pauseIdleHours: 0 } as never).pauseIdleMinutes).toBe(5)
+    expect(withOptions({ pauseIdleHours: 2 } as never).pauseIdleMinutes).toBe(120)
+    expect(withOptions({ pauseIdleHours: 2, pauseIdleMinutes: 0 } as never).pauseIdleMinutes).toBe(0)
+    expect('pauseIdleHours' in withOptions({ pauseIdleHours: 2 } as never)).toBe(false)
+  })
 })
 
 describe('sb mcp (stdio server)', () => {

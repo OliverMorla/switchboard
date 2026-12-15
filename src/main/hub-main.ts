@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { diag, errorText, watchSelf } from './hub/diag'
+import { diag, errorText, lastWords, watchSelf } from './hub/diag'
 import { AlreadyRunning, Hub } from './hub/hub'
 import { LAST_WORDS } from './hub-process'
 import { setHelperDir } from './winhelper'
@@ -50,8 +50,9 @@ function howItEnded(): void {
   }
   const file = path.join(dataDir!, 'logs', LAST_WORDS)
   try {
-    const text = fs.readFileSync(file, 'utf8').trim()
-    if (text) diag.error('hub', `the last one's engine said: ${text.slice(-4000)}`)
+    const { said, helper } = lastWords(fs.readFileSync(file, 'utf8'))
+    if (helper) diag.info('hub', `node-pty's console helper failed ${helper} time${helper === 1 ? '' : 's'} while lines closed (harmless)`)
+    if (said) diag.error('hub', `the last one's engine said: ${said.slice(-4000)}`)
     fs.truncateSync(file)
   } catch {
     /* nothing said */

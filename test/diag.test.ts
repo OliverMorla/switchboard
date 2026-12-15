@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ResourceInfo } from '@shared/protocol'
 import { installScript, removeScript, SENSOR, sensorTemp } from '../src/main/hub/cputemp'
-import { Diag, redact } from '../src/main/hub/diag'
+import { Diag, lastWords, redact } from '../src/main/hub/diag'
 import { lineCpu, parseProcs, parsePs } from '../src/main/hub/line-memory'
 import { Modes, type Sys } from '../src/main/hub/modes'
 import { buildInfo, parseWinSample, type CpuLooks } from '../src/main/hub/resources'
@@ -141,5 +141,38 @@ describe('the processor’s temperature on Windows', () => {
     // Twice as UTF-16 in base64 (once to ask, once to run), it has to fit Windows' command line.
     expect(ran.length * (8 / 3) ** 2).toBeLessThan(30_000)
     expect(fs.existsSync(/ReadAllBytes\('(.+?)'\)/.exec(ran)![1]!)).toBe(false)
+  })
+})
+
+describe('what the last hub said', () => {
+  // As found in hub-stderr.txt on Windows, 2026-12-15: node-pty's helper, not the hub.
+  const helper = `C:\\Users\\x\\AppData\\Local\\Programs\\Switchboard\\resources\\app.asar\\node_modules\\node-pty\\lib\\conpty_console_list_agent.js:13
+var consoleProcessList = getConsoleProcessList(shellPid);
+                         ^
+
+Error: AttachConsole failed
+    at Object.<anonymous> (C:\\x\\node-pty\\lib\\conpty_console_list_agent.js:13:26)
+    at Module._compile (node:internal/modules/cjs/loader:1937:14)
+
+Node.js v24.22.3
+`
+  const crash = `C:\\x\\out\\main\\hub.js:100
+    throw new Error('boom')
+    ^
+
+Error: boom
+    at main (C:\\x\\out\\main\\hub.js:100:11)
+
+Node.js v24.22.3
+`
+  it('leaves node-pty’s console helper out, and counts it', () => {
+    expect(lastWords(helper + helper)).toEqual({ said: '', helper: 2 })
+  })
+  it('keeps a real crash, whatever came around it', () => {
+    const r = lastWords(helper + crash + helper)
+    expect(r.helper).toBe(2)
+    expect(r.said).toContain('Error: boom')
+    expect(r.said).not.toContain('AttachConsole')
+    expect(lastWords('(node:1) Warning: something\n')).toEqual({ said: '(node:1) Warning: something', helper: 0 })
   })
 })

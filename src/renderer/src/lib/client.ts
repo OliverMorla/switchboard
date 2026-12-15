@@ -658,6 +658,12 @@ class HubClient {
   }
   restart = (id: string): void => this.send({ t: 'restart', id })
   resume = (id: string): void => this.send({ t: 'resume', id })
+  /** Start several again one at a time; an older hub gets them one by one from here. */
+  resumeMany = (ids: string[]): void => {
+    if (!ids.length) return
+    if ((useStore.getState().hub?.api ?? 1) >= 9) return this.send({ t: 'resumeMany', ids })
+    ids.forEach((id, i) => setTimeout(() => this.resume(id), i * 1500))
+  }
   remove = (id: string): void => this.send({ t: 'remove', id })
   rename = (id: string, title: string): void => this.send({ t: 'rename', id, title })
   setName = (id: string, name: string): void => this.send({ t: 'setName', id, name })

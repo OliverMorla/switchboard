@@ -319,9 +319,11 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
                     Pause line
                   </MenuItem>
                 )}
-                <MenuItem icon={<Power size={14} />} danger onClick={() => hub.kill(id)}>
-                  End line
-                </MenuItem>
+                {!(canPause && s.resumable) && (
+                  <MenuItem icon={<Power size={14} />} danger onClick={() => hub.kill(id)}>
+                    End line
+                  </MenuItem>
+                )}
               </>
             ) : (
               <MenuItem icon={<ListX size={14} />} hint={s.chatId && 'keeps the chat'} onClick={() => removeLines([s])}>
@@ -559,7 +561,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
         {s.ssh ? (
           s.exitCode === 255 || s.restored ? `Not connected to ${s.ssh.host}. It may be asleep or offline.` : `Signed out of ${s.ssh.host}`
         ) : s.paused ? (
-          'Paused. Its memory is free again.'
+          s.restored ? 'Paused when Switchboard restarted' : 'Paused. Its memory is free again.'
         ) : s.restored ? (
           'Stopped when Switchboard restarted'
         ) : (

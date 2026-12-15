@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, shell, Tray } from 'electron'
 import { BrowserPanel, clearPanelData, keepOut, type Rect } from './browser'
 import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
@@ -193,6 +193,8 @@ function createWindow(second = false): BrowserWindow {
     setTimeout(() => !w.isDestroyed() && w.webContents.reload(), crashes.length < 3 ? 0 : Math.min(60_000, 5000 * crashes.length))
   })
   w.on('unresponsive', () => diag.warn('window', 'stopped answering'))
+  // Windows ends the session (shut down, restart, sign out): what ends Switchboard next isn't a crash.
+  w.on('session-end', () => diag.info('power', 'Windows is ending the session'))
   w.on('responsive', () => diag.info('window', 'answers again'))
   w.webContents.on('did-fail-load', (_e, code, what, _url, main) => main && code !== -3 && diag.error('window', `couldn't load: ${what}`, { code }))
   w.webContents.on('console-message', (d) => d.level === 'error' && diag.error('window', d.message, { at: `${path.basename(d.sourceId)}:${d.lineNumber}` }))
@@ -477,6 +479,13 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()
+  // Sleep, wake and lock in the log. A gap in it with none of these, and no "quitting", means
+  // something ended Switchboard from outside (as on 2026-12-14, when we couldn't tell).
+  powerMonitor.on('suspend', () => diag.info('power', 'the computer is going to sleep'))
+  powerMonitor.on('resume', () => diag.info('power', 'the computer woke up'))
+  powerMonitor.on('lock-screen', () => diag.info('power', 'the screen locked'))
+  powerMonitor.on('unlock-screen', () => diag.info('power', 'the screen unlocked'))
+  powerMonitor.on('shutdown', () => diag.info('power', 'the computer is shutting down'))
   watchSelf('app', () => {
     // Memory of every process of the app, MB: the window, the graphics process, helpers.
     const kb = (type: string): number => Math.round(app.getAppMetrics().reduce((n, p) => n + (p.type === type ? p.memory.workingSetSize : 0), 0) / 1024)

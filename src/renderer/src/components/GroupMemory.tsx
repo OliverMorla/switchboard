@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ListX, MoreHorizontal, Pause, Play, Power } from 'lucide-react'
+import { ChevronDown, ListX, MoreHorizontal, Pause, Play, Power } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { endLines, removeLines } from '@/lib/lines'
@@ -17,37 +17,46 @@ export function pauseAll(list: SessionInfo[], freed?: number): void {
   for (const s of list) hub.pause(s.id)
   toast(`Paused ${list.length === 1 ? `@${list[0]!.name}` : count(list.length)}${freed ? `, freeing ${memText(freed)}` : ''}`, 'info', {
     label: 'Resume',
-    run: () => list.forEach((s) => hub.resume(s.id))
+    run: () => hub.resumeMany(list.map((s) => s.id))
   })
 }
 
+/** Start paused lines again, one at a time. */
+export function resumeAll(list: SessionInfo[]): void {
+  hub.resumeMany(list.map((s) => s.id))
+  toast(list.length === 1 ? `Resuming @${list[0]!.name}` : `Resuming ${count(list.length)}, one at a time`)
+}
+
+type Props = { label: string; items: SessionInfo[]; /** The list's own menu, for every line: always in view, and it can clear the list. */ quick?: boolean }
+
 /**
  * What a sidebar group's lines take in memory. It's also the group's menu: pause them to free that
- * memory and pick the conversations up later, end them, or clear ended ones from the list.
+ * memory and pick the conversations up later, resume them, end terminals, or clear the list.
  */
-export function GroupMemory({ label, items }: { label: string; items: SessionInfo[] }) {
+export function GroupMemory(p: Props) {
   const on = useStore((s) => s.ui.groupMemory)
-  return on ? <Reading label={label} items={items} /> : <Control label={label} items={items} />
+  return on ? <Reading {...p} /> : <Control {...p} />
 }
 
 /** Asks for readings only while the figure is wanted. */
-function Reading(p: { label: string; items: SessionInfo[] }) {
+function Reading(p: Props) {
   return <Control {...p} mem={useResources()?.lines} />
 }
 
-function Control({ label, items, mem }: { label: string; items: SessionInfo[]; mem?: Record<string, number> }) {
+function Control({ label, items, quick = false, mem }: Props & { mem?: Record<string, number> }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const [ask, setAsk] = useState(false)
+  const [ask, setAsk] = useState<'end' | 'remove' | null>(null)
+  const can = useCanPause()
   const button = useRef<HTMLButtonElement>(null)
   // The menu closes on pointer-down anywhere outside it, this button included: don't open it again on the click.
   const wasOpen = useRef(false)
   const close = useCallback(() => {
     setAt(null)
-    setAsk(false)
+    setAsk(null)
   }, [])
   const u = groupUse(items, mem)
   const text = u.mb === undefined ? null : memText(u.mb)
-  const name = text ? `${label}: ${text} of memory, ${count(u.live.length)} running. Pause or end them` : `Pause, end or clear lines in ${label}`
+  const name = text ? `${label}: ${text} of memory, ${count(u.live.length)} running. Pause, resume or remove them` : `Pause, resume or remove ${quick ? 'all lines' : `lines in ${label}`}`
 
   const open = (): void => {
     if (wasOpen.current) return
@@ -60,22 +69,27 @@ function Control({ label, items, mem }: { label: string; items: SessionInfo[]; m
       <button
         ref={button}
         className={`flex h-7 flex-none items-center rounded-[7px] text-[11.5px] tabular-nums transition-[opacity,color,background-color] hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100 aria-expanded:bg-raise-2 aria-expanded:text-chalk aria-expanded:opacity-100 ${
-          text ? 'px-1.5 text-fog' : 'w-7 justify-center text-smoke opacity-0 group-hover/h:opacity-100 [@media(hover:none)]:opacity-100'
+          text ? `px-1.5 text-fog${quick ? ' gap-0.5' : ''}` : quick ? 'w-7 justify-center text-smoke' : 'w-7 justify-center text-smoke opacity-0 group-hover/h:opacity-100 [@media(hover:none)]:opacity-100'
         }`}
         aria-haspopup="menu"
         aria-expanded={!!at}
         aria-label={name}
-        title={text ? `${text} of memory in use. Pause or end these lines` : 'Pause, end or clear these lines'}
+        title={text ? `${text} of memory in use. Pause, resume or remove these lines` : quick ? 'All lines: pause, resume or remove' : 'Pause, resume or remove these lines'}
         onPointerDown={() => (wasOpen.current = !!at)}
         onKeyDown={() => (wasOpen.current = !!at)}
         onClick={open}
       >
         {text ?? <MoreHorizontal size={14} aria-hidden />}
+        {text && quick && <ChevronDown size={12} className="ml-0.5" aria-hidden />}
       </button>
       {createPortal(
         <div className="fixed z-50 h-0" style={{ left: at?.x ?? 0, top: at?.y ?? 0, width: WIDTH }} onContextMenu={(e) => e.preventDefault()}>
           <Menu open={!!at} onClose={close} align="left" className="w-[264px]">
-            {ask ? <ConfirmEnd u={u} back={() => setAsk(false)} close={close} /> : <Items u={u} ask={() => setAsk(true)} text={text} />}
+            {ask ? (
+              <ConfirmEnd u={u} list={ask === 'end' ? (can ? u.shells : u.live) : undefined} remove={ask === 'remove'} back={() => setAsk(null)} close={close} />
+            ) : (
+              <Items u={u} ask={setAsk} text={text} quick={quick} />
+            )}
           </Menu>
         </div>,
         document.body
@@ -84,8 +98,12 @@ function Control({ label, items, mem }: { label: string; items: SessionInfo[]; m
   )
 }
 
-function Items({ u, ask, text }: { u: GroupUse; ask: () => void; text: string | null }) {
+function Items({ u, ask, text, quick }: { u: GroupUse; ask: (what: 'end' | 'remove') => void; text: string | null; quick: boolean }) {
   const can = useCanPause()
+  // Agents pause (same memory back, same place in the list, and a message wakes them); only
+  // terminals, which have no conversation to come back to, end.
+  const ending = can ? u.shells : u.live
+  const all = u.live.length + u.paused.length + u.ended.length
   return (
     <>
       <MenuHeading>{u.live.length ? `${count(u.live.length)} running${text ? `, ${text}` : ''}` : 'Nothing running'}</MenuHeading>
@@ -100,49 +118,58 @@ function Items({ u, ask, text }: { u: GroupUse; ask: () => void; text: string | 
         </MenuItem>
       )}
       {u.paused.length > 0 && (
-        <MenuItem icon={<Play size={14} />} onClick={() => u.paused.forEach((s) => hub.resume(s.id))}>
+        <MenuItem icon={<Play size={14} />} onClick={() => resumeAll(u.paused)}>
           Resume {count(u.paused.length, 'paused line')}
         </MenuItem>
       )}
-      {u.live.length > 0 && (
+      {ending.length > 0 && (
         // It asks first, in the same menu: keep it open.
         <span className="contents" onClick={(e) => e.stopPropagation()}>
-          <MenuItem icon={<Power size={14} />} onClick={ask}>
-            End {u.live.length === 1 ? 'line' : `all ${u.live.length} lines`}…
+          <MenuItem icon={<Power size={14} />} onClick={() => ask('end')}>
+            End {can ? count(ending.length, 'terminal') : ending.length === 1 ? 'line' : `all ${ending.length} lines`}…
           </MenuItem>
         </span>
       )}
+      {(u.ended.length > 0 || (quick && all > 0)) && <MenuDivider />}
       {u.ended.length > 0 && (
-        <>
-          {(u.live.length > 0 || u.paused.length > 0) && <MenuDivider />}
-          <MenuItem icon={<ListX size={14} />} onClick={() => removeLines(u.ended)}>
-            Remove {count(u.ended.length, 'ended line')}
+        <MenuItem icon={<ListX size={14} />} onClick={() => removeLines(u.ended)}>
+          Remove {count(u.ended.length, 'ended line')}
+        </MenuItem>
+      )}
+      {quick && all > u.ended.length && (
+        <span className="contents" onClick={(e) => e.stopPropagation()}>
+          <MenuItem icon={<ListX size={14} />} danger onClick={() => ask('remove')}>
+            Remove all {all} from the list…
           </MenuItem>
-        </>
+        </span>
       )}
     </>
   )
 }
 
 /** Asks before lines end, in the same menu: what they're doing, and what can be picked up later. */
-export function ConfirmEnd({ u, remove = false, back, close }: { u: GroupUse; remove?: boolean; back: () => void; close: () => void }) {
-  const list = u.live
-  const notes = [u.busy && `${u.busy === 1 ? 'One is' : `${u.busy} are`} working now.`, u.pausable.length && 'Agents can resume their conversation later.', u.terminals && 'What runs in a terminal stops for good.']
+export function ConfirmEnd({ u, list = u.live, remove = false, back, close }: { u: GroupUse; list?: SessionInfo[]; remove?: boolean; back: () => void; close: () => void }) {
+  const all = [...u.live, ...u.paused, ...u.ended]
+  const shells = list.filter((s) => !s.resumable).length
+  const busy = (remove ? u.live : list).filter((s) => s.state === 'working' || s.state === 'starting').length
+  const notes = remove
+    ? [busy && `${busy === 1 ? 'One is' : `${busy} are`} working now.`, 'Agents’ chats are kept in past chats.', u.terminals && 'What runs in a terminal stops for good.']
+    : [busy && `${busy === 1 ? 'One is' : `${busy} are`} working now.`, list.length > shells && 'Agents can resume their conversation later.', shells && 'What runs in a terminal stops for good.']
   const run = (): void => {
-    if (remove) removeLines([...u.live, ...u.paused, ...u.ended])
+    if (remove) removeLines(all)
     else endLines(list)
     close()
   }
   return (
     <div className="p-2" onClick={(e) => e.stopPropagation()}>
-      <p className="text-[13px] font-medium text-chalk">End {count(list.length)}{remove && ' and remove from the list'}?</p>
+      <p className="text-[13px] font-medium text-chalk">{remove ? `Remove ${count(all.length)} from the list?` : `End ${count(list.length, list.length === shells ? 'terminal' : 'line')}?`}</p>
       <p className="mt-1 text-[12px] leading-relaxed text-fog">{notes.filter(Boolean).join(' ')}</p>
       <div className="mt-3 flex justify-end gap-1.5">
         <button role="menuitem" className="btn btn-ghost !h-8" onClick={back}>
           Cancel
         </button>
         <button role="menuitem" autoFocus className="btn btn-danger !h-8" onClick={run}>
-          {remove ? 'End and remove' : 'End'}
+          {remove ? 'Remove' : 'End'}
         </button>
       </div>
     </div>

@@ -21,6 +21,8 @@ describe('a group’s memory', () => {
     expect(u.idleMb).toBe(300)
     expect(u.pausable.map((s) => s.id)).toEqual(['a', 'b'])
     expect([u.busy, u.terminals, u.paused.length, u.ended.length]).toEqual([1, 1, 1, 1])
+    // Agents pause; only terminals end.
+    expect(u.shells.map((s) => s.id)).toEqual(['sh'])
   })
 
   it('says nothing when nothing is running or known', () => {

@@ -130,9 +130,11 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
               Pause
             </SheetRow>
           )}
-          <SheetRow icon={<Power size={20} />} onClick={run(() => hub.kill(s.id))}>
-            End
-          </SheetRow>
+          {!(canPause && s.resumable) && (
+            <SheetRow icon={<Power size={20} />} onClick={run(() => hub.kill(s.id))}>
+              End
+            </SheetRow>
+          )}
         </>
       )}
       <SheetRow icon={<ListX size={20} />} hint={s.chatId && 'Keeps the chat'} onClick={run(() => removeLines([s]))}>

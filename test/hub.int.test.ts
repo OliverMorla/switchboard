@@ -1388,8 +1388,8 @@ describe.skipIf(!pty)('hub end to end', () => {
     await until(() => cl.recentLines(20).some((l) => l.includes('SCREEN: Desktop control is off')), 10000)
   }, 40000)
 
-  it('brings lines back after a restart, ready to resume', async () => {
-    // With "pick lines up after a crash or reboot" off; the next test turns it on.
+  it('brings lines back after a restart, paused, ready to resume', async () => {
+    // With "start lines again after a restart" off (the default since 0.5.3); the next test turns it on.
     c.send({ t: 'setOptions', options: { autoResume: false } })
     await c.wait('hub', (m) => m.hub.options.autoResume === false)
     const before = [...hub.sessions.values()].map((s) => ({ id: s.id, name: s.name, parent: s.parent }))
@@ -1407,14 +1407,17 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect(s.alive).toBe(false)
     expect(s.resumable).toBe(true)
     expect(s.shots.length).toBe(1)
+    // It was running: it comes back paused, so a message would wake it, and nothing started at boot.
+    expect(s.info().paused).toBe(true)
+    expect(back.some((x) => x.alive)).toBe(false)
 
     c = new Client(hub.port, 'tok')
     await c.open()
     await c.wait('welcome')
     c.send({ t: 'signIn', personId: adminId })
     await c.wait('welcome', (m) => m.me?.id === adminId)
-    // The stopped line says what Enter does, and Enter in it picks the conversation back up.
-    expect(s.recentLines(10).some((l) => l.includes('Switchboard restarted · this line stopped · press Enter to resume the conversation'))).toBe(true)
+    // The paused line says what Enter does, and Enter in it picks the conversation back up.
+    expect(s.recentLines(10).some((l) => l.includes('Switchboard restarted · this line is paused · press Enter to resume the conversation'))).toBe(true)
     c.send({ t: 'input', id: s.id, data: '\r' })
     await until(() => s.alive && s.recentLines(40).some((l) => l.includes('RESUMED')), 10000)
   }, 30000)
@@ -1573,7 +1576,7 @@ describe.skipIf(!pty)('hub end to end', () => {
 
     // Asked for by name: the same line, not a new one that knows nothing.
     const before = hub.sessions.size
-    type Inside = { deliver(me: unknown, o: { to: string; text: string; from: unknown; attach: boolean; byAgent: boolean }): Promise<{ id: string }>; config: { data: { people: unknown[]; options: { pauseIdleHours: number } } }; pauseStale(now: number): Promise<void> }
+    type Inside = { deliver(me: unknown, o: { to: string; text: string; from: unknown; attach: boolean; byAgent: boolean }): Promise<{ id: string }>; config: { data: { people: unknown[]; options: { pauseIdleMinutes: number } } }; pauseStale(now: number): Promise<void> }
     const inside = hub as unknown as Inside
     expect((await inside.deliver(inside.config.data.people[0], { to: '@napper', text: 'carry on', from: lead, attach: false, byAgent: true })).id).toBe(done.id)
     expect(hub.sessions.size).toBe(before)
@@ -1592,19 +1595,42 @@ describe.skipIf(!pty)('hub end to end', () => {
     lead.cwd = wasCwd
     expect(hub.sessions.size).toBe(before)
 
-    // On its own, after the hours picked; never when that's off.
+    // On its own, after the minutes picked; never when that's off.
     await until(() => !done.busyWith, 15000)
     const later = Date.now() + 3 * 3600_000
+    c.send({ t: 'setOptions', options: { pauseIdleMinutes: 0 } })
+    await until(() => inside.config.data.options.pauseIdleMinutes === 0)
     await inside.pauseStale(later)
     expect(done.alive).toBe(true)
-    c.send({ t: 'setOptions', options: { pauseIdleHours: 2 } })
-    await until(() => inside.config.data.options.pauseIdleHours === 2)
+    c.send({ t: 'setOptions', options: { pauseIdleMinutes: 120 } })
+    await until(() => inside.config.data.options.pauseIdleMinutes === 120)
     await inside.pauseStale(Date.now() + 3600_000)
     expect(done.alive).toBe(true)
+    // A finished line of yours that you haven't seen keeps calling you; a finished helper doesn't need to.
+    ;(done as unknown as { ring(): void }).ring()
+    expect(done.state).toBe('waiting')
+    await inside.pauseStale(later)
+    expect(done.alive).toBe(true)
+    done.parent = { id: lead.id, name: 'lead' }
     await inside.pauseStale(later)
     await until(() => !done.alive)
+    expect(done.info().paused).toBe(true)
     expect([draft.alive, shell.alive, lead.alive]).toEqual([true, true, true])
-    c.send({ t: 'setOptions', options: { pauseIdleHours: 0 } })
+    // The line that opened it sees it as paused, not gone.
+    c.send({ t: 'children', rid: 311, id: lead.id })
+    const kids = (await c.wait('children', (m) => m.rid === 311)).children
+    expect(kids.find((k) => k.id === done.id)).toMatchObject({ state: 'exited', paused: true })
+    // Several at once start one at a time, in turn.
+    draft.write('\x15')
+    await until(() => !draft.drafting)
+    c.send({ t: 'focus', id: null, visible: false })
+    await until(() => !lead.watched)
+    for (const x of [draft, lead]) x.pause()
+    await until(() => !draft.alive && !lead.alive)
+    c.send({ t: 'resumeMany', ids: [done.id, draft.id, lead.id] })
+    await until(() => done.alive && draft.alive && lead.alive, 15000)
+    expect(lead.info().paused).toBeUndefined()
+    c.send({ t: 'setOptions', options: { pauseIdleMinutes: 0 } })
     for (const s of [done, draft, shell, lead]) c.send({ t: 'remove', id: s.id })
     await until(() => !hub.sessions.has(lead.id))
   }, 90000)

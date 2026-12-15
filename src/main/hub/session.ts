@@ -531,6 +531,18 @@ export class Session extends EventEmitter<SessionEvents> {
     this.settled.push({ cb, until: Date.now() + timeout })
   }
 
+  /** Calls back once the program has printed something, has ended, or `ms` have gone by. */
+  whenOutput(ms: number, cb: () => void): void {
+    const until = Date.now() + ms
+    const check = (): void => void (this.lastOutputAt || !this.proc || Date.now() > until ? cb() : setTimeout(check, 250).unref())
+    check()
+  }
+
+  /** When it last printed something that wasn't the echo of what was typed. */
+  get lastWork(): number {
+    return this.lastWorkAt
+  }
+
   get size(): { cols: number; rows: number } {
     return { cols: this.cols, rows: this.rows }
   }
@@ -568,7 +580,7 @@ export class Session extends EventEmitter<SessionEvents> {
 
   /** Put back a screen saved before the hub restarted. */
   restoreScreen(data: string): void {
-    this.mirror.write(data + RESET_MODES + `\r\n\x1b[2m  Switchboard restarted · this line stopped · ${this.enterHint}\x1b[0m\r\n`, () => this.markHistory())
+    this.mirror.write(data + RESET_MODES + `\r\n\x1b[2m  Switchboard restarted · this line ${this.paused ? 'is paused' : 'stopped'} · ${this.enterHint}\x1b[0m\r\n`, () => this.markHistory())
   }
 
   /** Plain text of the visible screen. */

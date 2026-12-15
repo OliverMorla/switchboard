@@ -127,7 +127,7 @@ function Lines() {
         <div className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
           <h2 className="label">Lines</h2>
           <div className="group/h flex items-center">
-            {!grouped && total > 0 && <GroupMemory label="All lines" items={sections[0]?.items ?? []} />}
+            {total > 0 && <GroupMemory label="All lines" items={Object.values(sessions)} quick />}
             {total > 0 && <ViewMenu view={view} />}
           </div>
         </div>

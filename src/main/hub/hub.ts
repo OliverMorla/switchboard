@@ -222,6 +222,10 @@ const MAX_SHOTS = 40
 const TICKET_MS = 12 * 3600_000
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
 const LINES_END_MS = 6000
+/** How long a WSL line that's starting may stay silent before the next one in a batch starts anyway. */
+const WSL_SETTLE_MS = 10_000
+/** "5 min", "1 h", "1 day": Settings' idle-pause choices, in the activity log. */
+const idleText = (min: number): string => (min < 60 ? `${min} min` : min % 1440 === 0 ? `${min / 1440} day${min === 1440 ? '' : 's'}` : `${Math.round((min / 60) * 10) / 10} h`)
 
 /** A followed conversation: a transcript file, or an OpenCode database. */
 type LiveFeed = Pick<FeedFile, 'all' | 'poll' | 'earlier' | 'empty'>
@@ -1801,6 +1805,12 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'resume':
         if (s) this.resumeLine(s, c)
         return
+      case 'resumeMany': {
+        // Your own, in the order given, one at a time: a burst of starts is what WSL falls over on.
+        const ids = Array.isArray(m.ids) ? [...new Set(m.ids.filter((x): x is string => typeof x === 'string'))].slice(0, 200) : []
+        const list = ids.flatMap((id) => this.sessions.get(id) ?? []).filter((x) => x.personId === me.id && !x.alive)
+        return this.resumeInTurn(list, (x) => !x.alive, '', c)
+      }
       case 'remove':
         if (s) this.removeLine(s)
         return
@@ -2595,11 +2605,14 @@ export class Hub extends EventEmitter<HubEvents> {
         if (typeof n.maxLive === 'number') o.maxLive = Math.max(0, Math.min(64, Math.round(n.maxLive)))
         if (typeof n.autoResume === 'boolean') {
           o.autoResume = n.autoResume
-          this.log('system', 'lines', n.autoResume ? 'Lines pick up again after a crash or reboot' : 'Lines stay stopped after a crash or reboot', { by: c })
+          o.autoResumeChosen = true
+          this.log('system', 'lines', n.autoResume ? 'Lines start again, one at a time, after a crash or reboot' : 'Lines come back paused after a crash or reboot', { by: c })
         }
-        if (typeof n.pauseIdleHours === 'number') {
-          o.pauseIdleHours = Math.max(0, Math.min(168, Math.round(n.pauseIdleHours)))
-          this.log('system', 'lines', o.pauseIdleHours ? `Lines unused for ${o.pauseIdleHours} h pause on their own` : 'Lines no longer pause on their own', { by: c })
+        // Older clients still say hours.
+        const idle = typeof n.pauseIdleMinutes === 'number' ? n.pauseIdleMinutes : typeof (n as { pauseIdleHours?: unknown }).pauseIdleHours === 'number' ? (n as { pauseIdleHours: number }).pauseIdleHours * 60 : undefined
+        if (idle !== undefined && Number.isFinite(idle)) {
+          o.pauseIdleMinutes = Math.max(0, Math.min(10_080, Math.round(idle)))
+          this.log('system', 'lines', o.pauseIdleMinutes ? `Lines unused for ${idleText(o.pauseIdleMinutes)} pause on their own` : 'Lines no longer pause on their own', { by: c })
         }
         if (typeof n.quiet === 'boolean') {
           o.quiet = n.quiet
@@ -2764,7 +2777,7 @@ export class Hub extends EventEmitter<HubEvents> {
       pauseIdle: () => sort(pausable()),
       pauseDone: (ids) => sort(pausable().filter((s) => ids.includes(s.id))),
       // Only the ones still paused: you may have resumed or removed some since.
-      resume: (ids) => this.resumeInTurn(ids.flatMap((id) => this.sessions.get(id) ?? []).filter((s) => s.paused), (s) => s.paused, 'after gaming mode'),
+      resume: (ids) => this.resumeInTurn(ids.flatMap((id) => this.sessions.get(id) ?? []).filter((s) => s.paused), (s) => s.paused, ' after gaming mode'),
       calm: async (on) => giveWay(await this.resources.programs(), on),
       inWsl: () => [...this.sessions.values()].filter((s) => s.alive && s.inWsl).length,
       live: () => this.liveCount
@@ -3165,7 +3178,7 @@ export class Hub extends EventEmitter<HubEvents> {
         at: r.at,
         parent: { id: parent?.id ?? r.parent, name: parent?.name ?? r.parentName },
         ...(chat && { chat: r.chat }),
-        ...(live ? { state: live.state } : { closedAt: r.closedAt })
+        ...(live ? { state: live.state, ...(live.paused && !live.alive && { paused: true as const }) } : { closedAt: r.closedAt })
       }
     })
   }
@@ -3317,19 +3330,28 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   /**
-   * Pause lines nobody has used for the hours picked in Settings, if any. Only ones where nothing is
-   * lost: no work, question, background command, half-typed prompt or dev server, and not on screen.
+   * Pause lines nobody has used for the minutes picked in Settings (5 by default). Only ones where
+   * nothing is lost: no work, question, background command, half-typed prompt or dev server, and not
+   * on screen. A line of yours that finished while you were away keeps calling you until you've seen
+   * it; a helper's answer is for the line that opened it, so a finished helper pauses all the same.
    */
   private async pauseStale(now: number): Promise<void> {
-    const hours = this.config.data.options.pauseIdleHours
-    if (!hours) return
+    const minutes = this.config.data.options.pauseIdleMinutes
+    if (!minutes) return
     const open = new Set([...this.clients].filter((c) => !c.hidden).flatMap((c) => [...c.attached, ...c.pending.keys()]))
     const stale = (s: Session): boolean =>
-      s.alive && s.resumable && !s.watched && !open.has(s.id) && !s.drafting && !s.busyWith && now - Math.max(s.lastActiveAt, s.usedAt ?? 0, s.startedAt) > hours * 3600_000
+      s.alive &&
+      s.resumable &&
+      !s.watched &&
+      !open.has(s.id) &&
+      !s.drafting &&
+      !s.busyWith &&
+      !(s.state === 'waiting' && !s.parent) &&
+      now - Math.max(s.lastActiveAt, s.lastWork, s.usedAt ?? 0, s.startedAt) > minutes * 60_000
     for (const s of [...this.sessions.values()].filter(stale)) {
       if (s.ports.length && (await answering(s.ports))) continue
       if (!stale(s)) continue
-      this.log(s.personId, 'line.pause', `Paused @${s.name}, unused for ${hours} hour${hours === 1 ? '' : 's'}`, { sessionId: s.id })
+      this.log(s.personId, 'line.pause', `Paused @${s.name}, unused for ${idleText(minutes)}`, { sessionId: s.id })
       s.pause()
     }
   }
@@ -5302,17 +5324,22 @@ export class Hub extends EventEmitter<HubEvents> {
     }
   }
 
-  /** Lines from before the hub restarted come back ended, ready to resume. */
+  /**
+   * Lines from before the hub restarted come back in the list with nothing running. The ones that
+   * were running come back paused (a message or opening them starts them again), or, with "start
+   * lines again after a restart" on, wait in `toResume`.
+   */
   private restoreLines(): void {
+    const again = this.config.data.options.autoResume
     for (const r of this.store.load()) {
       if (!this.config.data.people.some((p) => p.id === r.personId)) continue
-      const s = this.restoreLine(r)
-      if (r.running === true) this.toResume.push(s)
+      const s = this.restoreLine(r, r.running === true && !again)
+      if (r.running === true && again) this.toResume.push(s)
     }
   }
 
   /** A saved line, back in the list: ended, with its last screen, ready to resume. */
-  private restoreLine(r: LineRecord): Session {
+  private restoreLine(r: LineRecord, pauseIt = false): Session {
     const s = this.makeSession({ id: r.id, personId: r.personId, name: r.name, base: r.base, project: r.project, cols: 120, rows: 32, createdAt: r.createdAt })
     s.title = r.title
     s.userTitle = r.userTitle
@@ -5325,7 +5352,7 @@ export class Hub extends EventEmitter<HubEvents> {
     s.chatId = typeof r.chatId === 'string' ? r.chatId : undefined
     s.chatStarted = r.chatStarted !== false
     s.state = 'exited'
-    s.paused = r.paused === true
+    s.paused = r.paused === true || (pauseIt && s.resumable)
     s.restored = true
     const screen = this.store.loadScreen(r.id)
     if (screen) s.restoreScreen(screen)
@@ -5411,31 +5438,36 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   /**
-   * Settings → Setup → "Pick lines up after a crash or reboot" (on by default): lines that were
+   * Settings → Performance → "Start lines again after a restart" (off by default): lines that were
    * running when the hub went down start again, their conversation resumed where the agent can,
    * like pressing Resume. Lines someone ended stay ended. One at a time, within the line limit.
    */
   private resumeRestored(): void {
-    const queue = this.config.data.options.autoResume ? this.toResume : []
+    const queue = this.toResume
     this.toResume = []
-    this.resumeInTurn(queue, (s) => s.restored, 'after Switchboard restarted')
+    this.resumeInTurn(queue, (s) => s.restored, ' after Switchboard restarted')
   }
 
-  /** Start these again one at a time, while `still` holds and the line limit allows. */
-  private resumeInTurn(queue: Session[], still: (s: Session) => boolean, when: string): void {
+  /**
+   * Start these again one at a time, while `still` holds and the line limit allows. A WSL line waits
+   * for the one before it to print something (WSL's service fell over on a burst of starts at boot).
+   */
+  private resumeInTurn(queue: Session[], still: (s: Session) => boolean, when: string, by?: Client): void {
     const next = (): void => {
       const s = queue.shift()
       if (!s || this.stopped) return
       const max = this.config.data.options.maxLive
+      let wait = 400
       if (this.sessions.get(s.id) === s && !s.alive && still(s) && !(max && this.liveCount >= max)) {
-        this.log(s.personId, 'line.start', s.resumable ? `Resumed @${s.name}’s conversation ${when}` : `Restarted @${s.name} ${when}`, { sessionId: s.id })
+        this.log(s.personId, 'line.start', s.resumable ? `Resumed @${s.name}’s conversation${when}` : `Restarted @${s.name}${when}`, { sessionId: s.id, by })
         try {
           s.restart(s.resumable)
+          if (s.inWsl) return void s.whenOutput(WSL_SETTLE_MS, () => setTimeout(next, 400).unref())
         } catch {
           /* it stays stopped, with its Resume button */
         }
-      }
-      setTimeout(next, 400).unref()
+      } else wait = 0
+      setTimeout(next, wait).unref()
     }
     next()
   }
@@ -5725,7 +5757,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 8,
+      api: 9,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -5765,7 +5797,7 @@ export class Hub extends EventEmitter<HubEvents> {
       catchMentions: o.catchMentions,
       maxLive: o.maxLive,
       autoResume: o.autoResume,
-      pauseIdleHours: o.pauseIdleHours,
+      pauseIdleMinutes: o.pauseIdleMinutes,
       desktopControl: o.desktopControl,
       handoffAt: o.handoffAt,
       approvals: { enabled: o.approvals.enabled, rules: o.approvals.rules, minutes: o.approvals.minutes },

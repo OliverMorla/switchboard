@@ -22,6 +22,8 @@ export interface GroupUse {
   busy: number
   /** Running lines without a conversation to come back to (terminals). */
   terminals: number
+  /** Those lines: the only ones that end rather than pause. */
+  shells: SessionInfo[]
   paused: SessionInfo[]
   ended: SessionInfo[]
 }
@@ -42,6 +44,7 @@ export function groupUse(items: SessionInfo[], mem?: Record<string, number>): Gr
     pausable,
     busy: live.filter(working).length,
     terminals: live.length - pausable.length,
+    shells: live.filter((s) => !s.resumable),
     paused: off.filter((s) => s.paused),
     ended: off.filter((s) => !s.paused)
   }

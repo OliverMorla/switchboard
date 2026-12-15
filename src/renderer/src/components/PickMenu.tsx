@@ -7,7 +7,7 @@ import { endLines, removeLines } from '@/lib/lines'
 import { clearPick, usePicked } from '@/lib/pick'
 import { useCanPause } from '@/lib/resources'
 import { useStore } from '@/lib/store'
-import { ConfirmEnd, count, pauseAll } from './GroupMemory'
+import { ConfirmEnd, count, pauseAll, resumeAll } from './GroupMemory'
 import { Menu, MenuHeading, MenuItem } from './Menu'
 
 const WIDTH = 264
@@ -19,7 +19,8 @@ export function PickMenu({ at, onClose }: { at: { x: number; y: number } | null;
   const can = useCanPause()
   const [ask, setAsk] = useState<'end' | 'remove' | null>(null)
   const u = groupUse(lines, mem)
-  // Nothing is lost by ending idle agents: they resume where they were. The rest asks first.
+  // Agents pause; only terminals end, and that asks first. So does clearing working lines away.
+  const ending = can ? u.shells : u.live
   const risky = u.busy > 0 || u.terminals > 0
   const close = (): void => {
     setAsk(null)
@@ -36,7 +37,7 @@ export function PickMenu({ at, onClose }: { at: { x: number; y: number } | null;
     <div className="fixed z-50 h-0 w-0" style={style} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       <Menu open={!!at} onClose={close} align="left" className="w-[264px]">
         {ask ? (
-          <ConfirmEnd u={u} remove={ask === 'remove'} back={() => setAsk(null)} close={done} />
+          <ConfirmEnd u={u} list={ask === 'end' ? ending : undefined} remove={ask === 'remove'} back={() => setAsk(null)} close={done} />
         ) : (
           <>
             <MenuHeading>
@@ -48,15 +49,15 @@ export function PickMenu({ at, onClose }: { at: { x: number; y: number } | null;
               </MenuItem>
             )}
             {u.paused.length > 0 && (
-              <MenuItem icon={<Play size={14} />} onClick={() => (u.paused.forEach((s) => hub.resume(s.id)), clearPick())}>
+              <MenuItem icon={<Play size={14} />} onClick={() => (resumeAll(u.paused), clearPick())}>
                 Resume {count(u.paused.length, 'paused line')}
               </MenuItem>
             )}
-            {u.live.length > 0 && (
-              <Stay when={risky}>
-                <MenuItem icon={<Power size={14} />} onClick={() => (risky ? setAsk('end') : (endLines(u.live), clearPick()))}>
-                  End {count(u.live.length)}
-                  {risky && '…'}
+            {ending.length > 0 && (
+              <Stay when={can || risky}>
+                <MenuItem icon={<Power size={14} />} onClick={() => (can || risky ? setAsk('end') : (endLines(ending), clearPick()))}>
+                  End {count(ending.length, can ? 'terminal' : 'line')}
+                  {(can || risky) && '…'}
                 </MenuItem>
               </Stay>
             )}

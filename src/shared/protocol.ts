@@ -94,10 +94,10 @@ export interface HubOptionsInfo {
   catchMentions: boolean
   /** Most lines that may run at once (0 = no limit); keeps a small PC responsive. */
   maxLive: number
-  /** Lines that were running when the hub went down (a crash, a reboot) start again on the next start. */
+  /** Lines that were running when the hub went down (a crash, a reboot) start again, one at a time. Off: they come back paused. */
   autoResume: boolean
-  /** Pause a line nobody has used, with nothing running in it, for this many hours (0 = never). It picks up again on Enter or a message. */
-  pauseIdleHours: number
+  /** Pause a line nobody has used, with nothing running in it, after this many minutes (0 = never). It picks up again on Enter or a message. */
+  pauseIdleMinutes: number
   /** Agents may take screenshots and use the mouse and keyboard (switchboard_desktop_* tools). */
   desktopControl: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
@@ -661,6 +661,8 @@ export interface ChildLine {
   closedAt?: number
   /** Still in the sidebar, and what it's doing. Left out once it's gone from there. */
   state?: SessionState
+  /** Paused: its program ended to free memory; a message starts it again with its conversation. */
+  paused?: true
   /** The line that opened it; its call sign when known. */
   parent: { id: string; name?: string }
 }
@@ -943,7 +945,7 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany). */
   api?: number
   /** Work or gaming mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1151,6 +1153,8 @@ export type ClientMsg =
   | { t: 'restart'; id: string }
   /** Start an ended line again, picking its conversation back up. */
   | { t: 'resume'; id: string }
+  /** Start these ended or paused lines again one at a time (a burst of WSL starts is what WSL falls over on). */
+  | { t: 'resumeMany'; ids: string[] }
   | { t: 'remove'; id: string }
   | { t: 'rename'; id: string; title: string }
   | { t: 'setName'; id: string; name: string; rid?: number }

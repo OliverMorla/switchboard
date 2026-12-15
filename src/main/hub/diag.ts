@@ -31,6 +31,18 @@ export const redact = (s: string): string => SECRETS.reduce((t, [re, to]) => t.r
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
 
+/**
+ * Sort what the last hub wrote to stderr. node-pty's console-list helper (forked on each Windows
+ * line's kill, with the hub's stderr) dies with "AttachConsole failed" when the console is gone;
+ * node-pty then waits 5 s and ends just the line's own program. Harmless, but it read like the
+ * hub's dying words. Each uncaught error Node prints ends with its "Node.js vX" line.
+ */
+export function lastWords(text: string): { said: string; helper: number } {
+  const blocks = text.split(/(?<=^Node\.js v[\d.]+[ \t]*)$/m)
+  const helper = blocks.filter((b) => b.includes('conpty_console_list_agent')).length
+  return { said: blocks.filter((b) => !b.includes('conpty_console_list_agent')).join('').trim(), helper }
+}
+
 export const errorText = (e: unknown): string => (e instanceof Error ? (e.stack ?? `${e.name}: ${e.message}`) : typeof e === 'string' ? e : JSON.stringify(e) ?? String(e))
 
 export class Diag {

@@ -564,20 +564,21 @@ export const SummonRow = () => <SystemKeyRow label="Bring Switchboard forward" h
 /** Voice typing in whatever app you're in (Windows, desktop app only). */
 export const DictateRow = () => <SystemKeyRow label="Dictate in any app" hint="Press it, talk, press it again. Windows types what you say, also outside Switchboard." name="Key for dictating in any app" options={DICTATE} ask={desktop?.dictateKey} />
 
-const IDLE_HOURS = [0, 1, 2, 4, 8, 24]
+const IDLE_MINUTES = [0, 5, 15, 30, 60, 120, 240, 480, 1440]
+const idleLabel = (n: number): string => (!n ? 'Never' : n < 60 ? `After ${n} minutes` : n === 60 ? 'After 1 hour' : n % 60 ? `After ${n} minutes` : `After ${n / 60} hours`)
 
 /** Pause lines nobody has used for a while. */
 export function PauseIdleRow() {
-  const v = useStore((s) => s.hub?.options.pauseIdleHours)
+  const v = useStore((s) => s.hub?.options.pauseIdleMinutes)
   const admin = useStore((s) => !!s.me?.admin)
   // An older hub doesn't know it.
   if (v === undefined) return null
   return (
-    <Row label="Pause unused lines" hint="Frees the memory an agent holds while it waits for you. Open the line and press Enter, or send it a message, and it carries on. Lines with a question or something still running stay on.">
-      <select aria-label="Pause unused lines" className="field !h-9 !w-[170px]" value={v} disabled={!admin} onChange={(e) => hub.setOptions({ pauseIdleHours: Number(e.target.value) })}>
-        {(IDLE_HOURS.includes(v) ? IDLE_HOURS : [...IDLE_HOURS, v]).map((n) => (
+    <Row label="Pause unused lines" hint="Frees the memory an agent holds while it waits. It stays in the list: press Enter in it, or send it a message, and it carries on. Lines that are working, asking something, running a server, or open on a screen stay on, and so does a finished line until you’ve seen it.">
+      <select aria-label="Pause unused lines" className="field !h-9 !w-[170px]" value={v} disabled={!admin} onChange={(e) => hub.setOptions({ pauseIdleMinutes: Number(e.target.value) })}>
+        {(IDLE_MINUTES.includes(v) ? IDLE_MINUTES : [...IDLE_MINUTES, v].sort((a, b) => a - b)).map((n) => (
           <option key={n} value={n}>
-            {n ? `After ${n} hour${n === 1 ? '' : 's'}` : 'Never'}
+            {idleLabel(n)}
           </option>
         ))}
       </select>

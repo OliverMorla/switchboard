@@ -167,9 +167,12 @@ export function LineContextMenu({
                 Pause line
               </MenuItem>
             )}
-            <MenuItem icon={<Power size={14} />} onClick={() => hub.kill(s.id)}>
-              End line
-            </MenuItem>
+            {/* An agent pauses instead: the same memory back, and it stays in reach. */}
+            {!canPause && (
+              <MenuItem icon={<Power size={14} />} onClick={() => hub.kill(s.id)}>
+                End line
+              </MenuItem>
+            )}
           </>
         )}
         <MenuItem
