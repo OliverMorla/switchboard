@@ -78,6 +78,7 @@ import { Session, type Launch, type LineRecord } from './session'
 import { recovered } from './safefile'
 import { installScript, removeScript, sensorInstalled, sensorSays, sensorTemp, setupResult } from './cputemp'
 import { diag } from './diag'
+import { WslTools, wslExe } from './wsl-tools'
 import { imageType, LineStore } from './store'
 import { PeerProbe, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
@@ -2024,6 +2025,17 @@ export class Hub extends EventEmitter<HubEvents> {
         const hosts = !c.remote && me.admin ? await this.sshHosts() : []
         return this.send(c, { t: 'machines', rid, ...r, machines: r.machines.map((x) => ({ ...x, ssh: hostFor(x, hosts) })) })
       }
+      case 'wslStatus':
+        // WSL is the computer's, and its menu can stop every line in it: the admin, sitting at it.
+        this.requireLocal(c)
+        this.requireAdmin(c)
+        return this.send(c, { t: 'wslStatus', rid: num(m.rid, 0), status: await this.wsl.status({ check: m.check === true, report: m.report === true }) })
+      case 'wslRestart':
+        this.requireLocal(c)
+        this.requireAdmin(c)
+        if (c.cli) fail('Only the user can restart WSL, from Switchboard itself. Agents run in it too.')
+        // Its errors are written for people (what WSL said, what to do next).
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.wsl.restart(m.start === true, { personId: me.id }).catch((e: Error) => fail(e.message)) })
       case 'sshHosts':
         return this.send(c, { t: 'sshHosts', rid: num(m.rid, 0), hosts: !c.remote && me.admin ? await this.sshHosts() : [] })
       case 'openSsh': {
@@ -5463,6 +5475,20 @@ export class Hub extends EventEmitter<HubEvents> {
     return path.join(this.opts.dataDir, `projects-cache-${personId}.json`)
   }
 
+  /** The WSL menu: status, restart and shutdown (wsl-tools.ts). */
+  private wsl = new WslTools({
+    run: wslExe,
+    available: wslAvailable,
+    lines: () => [...this.sessions.values()],
+    log: (person, kind, text, sessionId) => this.log(person, kind, text, sessionId ? { sessionId } : {}),
+    note: (text) => diag.info('wsl', text),
+    rescan: () => {
+      this.wslTries = 0
+      for (const id of this.projects.keys()) void this.scanProjects(id)
+    },
+    logTail: () => diag.tail(400)
+  })
+
   private wslTries = 0
   /** WSL didn't answer a scan: it may still be starting, so ask a few more times before troubling anyone. */
   private wslSilent(personId: string, why: string, first: boolean): void {
@@ -5471,7 +5497,7 @@ export class Hub extends EventEmitter<HubEvents> {
       setTimeout(() => !this.stopped && void this.scanProjects(personId), 15_000).unref()
       return
     }
-    if (this.wslTries === 4) this.toPerson(personId, { t: 'notice', message: 'WSL isn’t answering, so nothing new can start there. Settings → Projects says how to fix it.' })
+    if (this.wslTries === 4) this.toPerson(personId, { t: 'notice', message: 'WSL isn’t answering, so nothing new can start there. Settings → Projects says how to fix it.', action: 'wsl' })
   }
 
   async scanProjects(personId: string): Promise<void> {

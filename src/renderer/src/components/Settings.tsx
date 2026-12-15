@@ -16,6 +16,8 @@ import { ago, desktop, isDesktop, openOutside } from '@/lib/platform'
 import { useProjectList } from '@/lib/lines'
 import { setPreferredEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { effectiveFont, setFontSize, toast, useStore, type SettingsTab } from '@/lib/store'
+import { useCanWsl } from '@/lib/wsl'
+import { WslPanel } from './WslTools'
 import { Kbd } from './Kbd'
 import { LimitsTab, ResearchTab } from './SettingsLimits'
 import { PerformanceTab } from './Performance'
@@ -379,6 +381,7 @@ function ProjectsTab() {
   const home = useStore((s) => s.hub?.homeDir)
   const projects = useProjectList()
   const hasWsl = platform === 'win32'
+  const canWsl = useCanWsl()
   const caseless = platform === 'win32' || platform === 'darwin'
   const editors = useEditors()
   const editor = usePreferredEditor()
@@ -412,11 +415,16 @@ function ProjectsTab() {
         <div role="status" className="mb-4 space-y-2 rounded-[11px] bg-raise/60 px-4 py-3 text-[0.8125rem] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <p className="font-medium text-chalk">WSL isn’t answering</p>
           <p>Projects in WSL are shown as they were the last time it did, and new lines can’t start there.</p>
-          <p>
-            To fix it, restart the computer, or run <code className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">wsl --shutdown</code> in PowerShell. Both stop every line running in WSL; resume them
-            afterwards. Then press Rescan.
-          </p>
+          {canWsl ? (
+            <p>To fix it, restart WSL. Lines running in it stop; agents keep their conversation and come back paused.</p>
+          ) : (
+            <p>
+              To fix it, restart the computer, or run <code className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">wsl --shutdown</code> in PowerShell. Both stop every line running in WSL; resume them
+              afterwards. Then press Rescan.
+            </p>
+          )}
           <p className="break-words text-[0.78125rem] text-smoke">WSL said: {wslError}</p>
+          {canWsl && <WslPanel broken />}
         </div>
       )}
       <div className="space-y-2">
@@ -488,6 +496,8 @@ function ProjectsTab() {
         <p className="mb-3 max-w-[560px] text-[0.75rem] leading-relaxed text-smoke">For projects scattered across folders and drives. Pick the ones you want; nothing is added until you say so.</p>
         <FindProjects />
       </div>
+
+      {canWsl && !wslError && <WslPanel />}
 
       {editors.length > 0 && (
         <div className="mt-7">

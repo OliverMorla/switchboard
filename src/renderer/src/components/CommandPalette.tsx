@@ -19,6 +19,7 @@ import { toggleLines, toggleRail } from './PanelControls'
 import { ago, isMac, isTouch } from '@/lib/platform'
 import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, useProfiles, useSessions, useStore, type PaletteMode } from '@/lib/store'
 import { openRemoved } from './Removed'
+import { openWsl, useCanWsl } from '@/lib/wsl'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
@@ -66,6 +67,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const host = useStore((s) => s.hub)
   const modes = useHasModes()
   const sshHosts = useSshHosts()
+  const canWsl = useCanWsl()
   const repo = useRepo(focusedId ?? '', !!focusedId)
 
   // Refresh the project list when it's more than a minute old.
@@ -347,6 +349,18 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                     </span>
                   </Command.Item>
                 ))}
+              {canWsl && (
+                <>
+                  <Command.Item value="restart wsl linux ubuntu fix not answering broken catastrophic failure" onSelect={run(() => openWsl('restart'))}>
+                    <RotateCcw size={15} />
+                    <span className="flex-1">Restart WSL…</span>
+                  </Command.Item>
+                  <Command.Item value="wsl status linux ubuntu distro version shut down copy details debug" onSelect={run(() => openWsl())}>
+                    <SquareTerminal size={15} />
+                    <span className="flex-1">WSL status and tools</span>
+                  </Command.Item>
+                </>
+              )}
               {(host?.api ?? 1) >= 7 && (
                 <Command.Item value="pause idle lines now free memory ram optimize" onSelect={run(() => void hub.pauseIdle().then((r) => r?.message && toast(r.message)))}>
                   <Pause size={15} />
