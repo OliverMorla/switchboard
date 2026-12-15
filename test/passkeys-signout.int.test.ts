@@ -249,6 +249,7 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     again.send({ t: 'screenInput', e: { k: 'move', dx: 2, dy: 2 } })
     await pause(300)
     expect(desktop.msgs.filter((m) => m.t === 'screenInput').length).toBe(n)
+    desktop.ws.close()
   })
 
   it('a Face ID session can’t turn auto-continue on or add a model server', async () => {
@@ -281,4 +282,28 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     expect(baks.length).toBeGreaterThan(0)
     for (const f of baks) expect(fs.readFileSync(path.join(data, f), 'utf8')).not.toContain(bob)
   })
+
+  it('a reset of pairing has the desktop app forget every “Always allow” device, now or when it next connects', async () => {
+    const noDesktop = (): boolean => !(hub as unknown as { desktopClient(): unknown }).desktopClient()
+    await until(noDesktop)
+    const desktop = await dev('&role=desktop', {})
+    const pc = await signedIn({})
+    const all = desktop.next('screenForgetAll')
+    pc.send({ t: 'resetPairing' })
+    await all
+    expect(hub.config.data.screenForgetAll).toBeUndefined()
+
+    // With the desktop app closed, it waits (saved, so a restart of the hub keeps it) and comes when it connects.
+    desktop.ws.close()
+    await until(noDesktop)
+    const pc2 = await signedIn({})
+    const n = pc2.msgs.length
+    pc2.send({ t: 'resetPairing' })
+    await until(() => JSON.parse(fs.readFileSync(path.join(data, 'switchboard.json'), 'utf8')).screenForgetAll === true)
+    await until(() => pc2.msgs.slice(n).find((m) => m.t === 'hub' || m.t === 'welcome' || m.t === 'people'))
+    const back = new Dev('&role=desktop', {})
+    await until(() => back.msgs.find((m) => m.t === 'screenForgetAll'))
+    expect(hub.config.data.screenForgetAll).toBeUndefined()
+    // Two resets, each a few seconds of the hub refreshing its remote links.
+  }, 30000)
 })

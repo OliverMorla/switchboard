@@ -1437,6 +1437,8 @@ export type HubMsg =
   | { t: 'screenStop' }
   /** Stop always allowing this device: its passkey was removed, or the PIN changed. */
   | { t: 'screenForget'; id: string }
+  /** Pairing was reset: always allow no device. */
+  | { t: 'screenForgetAll' }
   | { t: 'screenPick'; display: string }
   | { t: 'screenInput'; e: ScreenInput }
   | { t: 'screenAck' }

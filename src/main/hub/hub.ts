@@ -2341,11 +2341,15 @@ export class Hub extends EventEmitter<HubEvents> {
         if (this.passkeys.forgetAll()) this.log('system', 'passkey.remove', 'Reset pairing removed every passkey')
         // A phone you lost keeps nothing: no notifications to answer from, no sign-in for files.
         this.push.clear()
+        // Nor can it see the screen unasked: the desktop app forgets every “Always allow” device (now, or when it connects).
+        this.screenAskers.forgetAll()
+        this.config.data.screenForgetAll = true
         {
           const here = new Set([...this.clients].filter((x) => !x.remote).map((x) => x.ticket))
           for (const k of this.tickets.keys()) if (!here.has(k)) this.tickets.delete(k)
         }
         this.config.saveClean()
+        this.flushScreenForgets()
         this.log('system', 'pairing.reset', 'Reset pairing: every other device has to pair again')
         for (const other of this.clients) if (other.remote) other.ws.close(CLOSE_UNAUTHORIZED, 'Pairing reset')
         await this.refreshRemoteLinks()
@@ -4977,7 +4981,13 @@ export class Hub extends EventEmitter<HubEvents> {
 
   private flushScreenForgets(): void {
     const d = this.desktopClient()
-    if (d) for (const id of this.screenAskers.take()) this.send(d, { t: 'screenForget', id })
+    if (!d) return
+    if (this.config.data.screenForgetAll) {
+      this.send(d, { t: 'screenForgetAll' })
+      delete this.config.data.screenForgetAll
+      this.config.save()
+    }
+    for (const id of this.screenAskers.take()) this.send(d, { t: 'screenForget', id })
   }
 
   private stopScreen(): void {
