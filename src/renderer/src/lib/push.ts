@@ -1,4 +1,5 @@
-import { uaDeviceName } from '@shared/kinds'
+import { useEffect } from 'react'
+import { asksYou, uaDeviceName } from '@shared/kinds'
 import { hub } from './client'
 import { isDesktop, isTouch } from './platform'
 import { useStore } from './store'
@@ -91,4 +92,17 @@ export async function resyncPush(): Promise<void> {
   if (!sub || !key) return
   if (!sameKey(sub, key)) return void enablePush()
   hub.pushSubscribe(sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } }, deviceName())
+}
+
+/**
+ * The number on the app's icon: lines that ask you something. A phone shows it once notifications are on
+ * (an iPhone, from the Home Screen); pushes set it while the app is closed (sw.js), this while it's open.
+ */
+export function useBadge(): void {
+  const n = useStore((s) => (s.me && s.conn === 'open' ? Object.values(s.sessions).filter(asksYou).length : -1))
+  useEffect(() => {
+    if (n < 0 || isDesktop || !('setAppBadge' in navigator)) return
+    if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') return
+    void (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {})
+  }, [n])
 }

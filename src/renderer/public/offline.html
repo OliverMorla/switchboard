@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Switchboard</title>
+    <style>
+      @font-face {
+        font-family: 'Inter Offline';
+        src: url('./offline-font.woff2') format('woff2');
+        font-weight: 100 900;
+        font-display: swap;
+      }
+      :root {
+        --bg: #ffffff;
+        --text: #0a0a0a;
+        --text-2: #404040;
+        --btn: #0a0a0a;
+        --on-btn: #ffffff;
+        --ring: #0a0a0a;
+        color-scheme: light;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not(.light) {
+          --bg: #000000;
+          --text: #fafafa;
+          --text-2: #d4d4d4;
+          --btn: #ffffff;
+          --on-btn: #000000;
+          --ring: #ffffff;
+          color-scheme: dark;
+        }
+      }
+      :root.dark {
+        --bg: #000000;
+        --text: #fafafa;
+        --text-2: #d4d4d4;
+        --btn: #ffffff;
+        --on-btn: #000000;
+        --ring: #ffffff;
+        color-scheme: dark;
+      }
+      html {
+        min-height: 100%;
+        background: var(--bg);
+      }
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+        box-sizing: border-box;
+        color: var(--text);
+        background: var(--bg);
+        font: 16px/1.55 'Inter Offline', 'Inter Variable', system-ui, -apple-system, sans-serif;
+        letter-spacing: -0.006em;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        display: flex;
+        width: 100%;
+        max-width: 34ch;
+        flex-direction: column;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        line-height: 1.15;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        text-wrap: balance;
+      }
+      p {
+        margin: 0;
+        color: var(--text-2);
+        text-wrap: pretty;
+      }
+      button {
+        min-height: 52px;
+        margin-top: 20px;
+        border: 0;
+        border-radius: 999px;
+        padding: 0 24px;
+        color: var(--on-btn);
+        background: var(--btn);
+        font: inherit;
+        font-weight: 500;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+        transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 3px;
+      }
+      button[aria-busy='true'] {
+        cursor: progress;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        button {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Can’t reach your computer</h1>
+      <p>Switchboard runs on your computer. Check that it’s on, that Switchboard is running there, and that this phone is online and on your tailnet.</p>
+      <button id="again" type="button">Try again</button>
+      <p id="said" role="status" aria-live="polite"></p>
+    </main>
+    <script src="./offline.js"></script>
+  </body>
+</html>

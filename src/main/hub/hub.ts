@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
 import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import { BASE_KINDS, kindMeta, slugName, uaDeviceName } from '../../shared/kinds'
+import { asksYou, BASE_KINDS, kindMeta, slugName, uaDeviceName } from '../../shared/kinds'
 import { composeMessage, isImageName } from '../../shared/say'
 import { cleanSettings, cleanSignal, isScreenInput } from '../../shared/stream'
 import {
@@ -4297,6 +4297,13 @@ export class Hub extends EventEmitter<HubEvents> {
 
   // ── Notifications ───────────────────────────────────────────────────────────
 
+  /** How many of a person's lines ask them something: the number on their phone's app icon. */
+  private asking(personId: string): number {
+    let n = 0
+    for (const s of this.sessions.values()) if (s.personId === personId && asksYou(s)) n++
+    return n
+  }
+
   /** Someone has this line on screen right now, so there's no need to ping them. */
   private seenNow(s: Session): boolean {
     for (const c of this.clients) if (c.personId === s.personId && c.visible && c.focusedId === s.id) return true
@@ -4321,7 +4328,7 @@ export class Hub extends EventEmitter<HubEvents> {
     void this.push
       .send(
         person,
-        { title, body: body.slice(0, 600), tag: a ? `appr:${appr}` : s ? `line:${s.id}` : kind, url: s ? `./#line=${s.id}` : './', approval: a ? { id: appr!, token: a.token } : undefined },
+        { title, body: body.slice(0, 600), tag: a ? `appr:${appr}` : s ? `line:${s.id}` : kind, url: s ? `./#line=${s.id}` : './', approval: a ? { id: appr!, token: a.token } : undefined, badge: this.asking(person) },
         kind === 'attention'
       )
       .catch(() => {})

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, Eye, History as HistoryIcon, ListFilter, Plus, Search, Menu as MenuIcon } from 'lucide-react'
+import { asksYou } from '@shared/kinds'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { useHalfMinute } from '@/lib/clock'
@@ -29,7 +30,7 @@ export function Home({ open = null }: { open?: string | null }) {
   const sections = useMemo(() => sectionsOf({ sessions, railView: view, agents }), [sessions, view, agents])
   const all = Object.values(sessions)
   // Only what can be answered or decided gets a card; a line that merely finished keeps its ringing dot.
-  const asking = all.filter((s) => s.state !== 'exited' && (s.menu || s.gate || (s.limit && !s.limit.warn)))
+  const asking = all.filter(asksYou)
   const hidden = view.ended ? 0 : all.filter((s) => s.state === 'exited' && !s.paused).length
   // "2m" under a line goes stale.
   useHalfMinute()

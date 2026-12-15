@@ -5,6 +5,7 @@ import { openInEditor } from '@/lib/editors'
 import { later } from '@/lib/later'
 import { lineContext, openBranchPicker, openGeneral, openLine } from '@/lib/lines'
 import { usePhone } from '@/lib/phone'
+import { useBadge } from '@/lib/push'
 import { togglePanelFocus, useBrowser, watchPanel } from '@/lib/browser'
 import { mayLeave, toggleEditor } from '@/lib/editor'
 import { useView } from '@/lib/view'
@@ -36,6 +37,7 @@ export function App() {
   useUpdates()
   useFocusReporting()
   usePushToTalk()
+  useBadge()
 
   if (conn === 'unpaired') return <Pairing stale />
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { covered, screenFit } from '../src/renderer/src/lib/viewport'
+import { asksYou } from '../src/shared/kinds'
 
 describe('covered', () => {
   it('measures nothing while the whole page shows, so the app follows the page as it grows', () => {
@@ -25,5 +26,16 @@ describe('screenFit', () => {
     expect(screenFit({ width: 440, height: 956 }, { w: 440, h: 894 })).toEqual({ screen: { w: 440, h: 956 }, app: { w: 440, h: 894 }, short: 62 })
     expect(screenFit({ width: 440, height: 956 }, { w: 956, h: 440 }).short).toBe(0)
     expect(screenFit({ width: 956, height: 440 }, { w: 440, h: 956 }).short).toBe(0)
+  })
+})
+
+describe('asksYou', () => {
+  it('counts questions, steps to allow and no quota left, on lines still running', () => {
+    expect(asksYou({ state: 'waiting', menu: { question: 'Allow?' } })).toBe(true)
+    expect(asksYou({ state: 'working', gate: 'Push to main?' })).toBe(true)
+    expect(asksYou({ state: 'idle', limit: { warn: false } })).toBe(true)
+    expect(asksYou({ state: 'idle', limit: { warn: true } })).toBe(false)
+    expect(asksYou({ state: 'waiting' })).toBe(false)
+    expect(asksYou({ state: 'exited', menu: { question: 'Allow?' } })).toBe(false)
   })
 })

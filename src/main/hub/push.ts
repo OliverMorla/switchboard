@@ -85,6 +85,8 @@ export interface PushMessage {
   url?: string
   /** An approval: Allow/Deny where the phone shows buttons; `token` answers it once. */
   approval?: { id: string; token: string }
+  /** Lines that ask this person something, for the number on the app's icon. */
+  badge?: number
 }
 
 interface Stored {

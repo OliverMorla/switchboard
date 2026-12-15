@@ -1,4 +1,4 @@
-import type { AgentDef, AgentKind } from './protocol'
+import type { AgentDef, AgentKind, SessionState } from './protocol'
 
 /** Kinds that aren't agents from agents.yaml. */
 export const BASE_KINDS: Record<string, { label: string; color: string; agent: boolean }> = {
@@ -52,3 +52,9 @@ export function uaDeviceName(ua: string, touch = false): string {
   if (/Linux/.test(ua)) return 'Linux computer'
   return 'A device'
 }
+
+/**
+ * A line that asks you something you can answer: a question, a step to allow, or no quota left. The
+ * phone's "Needs you" cards and the number on the app's icon count these.
+ */
+export const asksYou = (s: { state: SessionState; menu?: unknown; gate?: string; limit?: { warn?: boolean } }): boolean => s.state !== 'exited' && !!(s.menu || s.gate || (s.limit && !s.limit.warn))

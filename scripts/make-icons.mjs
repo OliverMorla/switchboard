@@ -17,3 +17,8 @@ render(logoSvg, 'src/renderer/public/icon-192.png', 192)
 render(logoSvg, 'src/renderer/public/icon-512.png', 512)
 render(logoSvg, 'src/renderer/public/apple-touch-icon.png', 180)
 render(logoSvg, 'src/renderer/public/favicon.png', 64)
+// Android crops a phone's icon to its own shape: black to the edges, the mark well inside the safe circle.
+const S = 1254
+const big = S * 1.1
+const maskable = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><rect width="${S}" height="${S}" fill="#000"/><image href="data:image/png;base64,${logo}" x="${(S - big) / 2}" y="${(S - big) / 2}" width="${big}" height="${big}"/></svg>`
+render(maskable, 'src/renderer/public/icon-maskable-512.png', 512)
