@@ -14,7 +14,7 @@ import { useCanPause } from '@/lib/resources'
 import { setAgents, useCanSsh } from '@/lib/ssh'
 import { showSession, splitPane, toast, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
-import { Menu, MenuDivider, MenuItem } from './Menu'
+import { Menu, MenuDivider, MenuItem, useLastAt } from './Menu'
 
 const WIDTH = 280
 /** About how tall the menu is with every item (18 rows, 4 dividers, padding). */
@@ -58,9 +58,10 @@ export function LineContextMenu({
 
   // Like a desktop context menu: down from the pointer, moved up just enough to fit on screen (and
   // scrolling only when the window is shorter than the menu); never past the right edge.
-  const top = at ? Math.max(8, Math.min(at.y, window.innerHeight - TALL - 8)) : 0
-  const style = at
-    ? ({ left: Math.min(at.x, window.innerWidth - WIDTH - 8), top: top - 6, '--menu-max': `${window.innerHeight - top - 8}px` } as React.CSSProperties)
+  const pos = useLastAt(at)
+  const top = pos ? Math.max(8, Math.min(pos.y, window.innerHeight - TALL - 8)) : 0
+  const style = pos
+    ? ({ left: Math.min(pos.x, window.innerWidth - WIDTH - 8), top: top - 6, '--menu-max': `${window.innerHeight - top - 8}px` } as React.CSSProperties)
     : undefined
 
   return createPortal(

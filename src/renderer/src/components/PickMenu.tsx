@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ListX, MoreHorizontal, Pause, Play, Power, X } from 'lucide-react'
 import { hub } from '@/lib/client'
@@ -8,7 +8,7 @@ import { clearPick, usePicked } from '@/lib/pick'
 import { useCanPause } from '@/lib/resources'
 import { useStore } from '@/lib/store'
 import { ConfirmEnd, count, pauseAll, resumeAll } from './GroupMemory'
-import { Menu, MenuHeading, MenuItem } from './Menu'
+import { Menu, MenuHeading, MenuItem, useLastAt } from './Menu'
 
 const WIDTH = 264
 
@@ -31,7 +31,8 @@ export function PickMenu({ at, onClose }: { at: { x: number; y: number } | null;
     clearPick()
   }
   const tall = 220
-  const style = at ? { left: Math.max(8, Math.min(at.x, window.innerWidth - WIDTH - 8)), top: Math.max(8, Math.min(at.y, window.innerHeight - tall)) - 6 } : undefined
+  const pos = useLastAt(at)
+  const style = pos ? { left: Math.max(8, Math.min(pos.x, window.innerWidth - WIDTH - 8)), top: Math.max(8, Math.min(pos.y, window.innerHeight - tall)) - 6 } : undefined
 
   return createPortal(
     <div className="fixed z-50 h-0 w-0" style={style} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
@@ -86,6 +87,8 @@ const Stay = ({ when, children }: { when: boolean; children: React.ReactNode }) 
 export function PickBar() {
   const n = useStore((s) => s.picked.length)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  // The menu closes on pointer-down anywhere outside it, this button included: don't open it again on the click.
+  const wasOpen = useRef(false)
   return (
     <div className="sticky top-0 z-10 flex items-center gap-1 bg-panel py-1 pr-1 pl-3">
       <h2 className="flex-1 text-[12px] font-medium text-chalk" role="status">
@@ -95,7 +98,10 @@ export function PickBar() {
         className="flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[12px] text-fog transition-colors hover:bg-raise hover:text-chalk aria-expanded:bg-raise aria-expanded:text-chalk"
         aria-haspopup="menu"
         aria-expanded={!!at}
+        onPointerDown={() => (wasOpen.current = !!at)}
+        onKeyDown={() => (wasOpen.current = !!at)}
         onClick={(e) => {
+          if (wasOpen.current) return
           const r = e.currentTarget.getBoundingClientRect()
           setAt({ x: r.right - WIDTH, y: r.bottom + 6 })
         }}

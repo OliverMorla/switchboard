@@ -1,7 +1,17 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 
 const ITEM = '[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]'
+
+/**
+ * Where a menu drawn at a point was last opened. `at` turns null the moment the menu closes, but the
+ * menu still fades out for a moment: without this it would fade out at the window's top-left corner.
+ */
+export function useLastAt<T>(at: T | null): T | null {
+  const [last, setLast] = useState(at)
+  if (at && at !== last) setLast(at)
+  return at ?? last
+}
 
 /** A dropdown anchored to its trigger. Arrow keys move between items; Escape closes it. */
 export function Menu({

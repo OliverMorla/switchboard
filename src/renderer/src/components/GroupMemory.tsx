@@ -7,7 +7,7 @@ import { endLines, removeLines } from '@/lib/lines'
 import { groupUse, memText, type GroupUse } from '@/lib/groupMemory'
 import { useCanPause, useResources } from '@/lib/resources'
 import { toast, useStore } from '@/lib/store'
-import { Menu, MenuDivider, MenuHeading, MenuItem } from './Menu'
+import { Menu, MenuDivider, MenuHeading, MenuItem, useLastAt } from './Menu'
 
 const WIDTH = 264
 export const count = (n: number, what = 'line'): string => `${n} ${what}${n === 1 ? '' : 's'}`
@@ -45,6 +45,7 @@ function Reading(p: Props) {
 
 function Control({ label, items, quick = false, mem }: Props & { mem?: Record<string, number> }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const pos = useLastAt(at)
   const [ask, setAsk] = useState<'end' | 'remove' | null>(null)
   const can = useCanPause()
   const button = useRef<HTMLButtonElement>(null)
@@ -83,7 +84,7 @@ function Control({ label, items, quick = false, mem }: Props & { mem?: Record<st
         {text && quick && <ChevronDown size={12} className="ml-0.5" aria-hidden />}
       </button>
       {createPortal(
-        <div className="fixed z-50 h-0" style={{ left: at?.x ?? 0, top: at?.y ?? 0, width: WIDTH }} onContextMenu={(e) => e.preventDefault()}>
+        <div className="fixed z-50 h-0" style={{ left: pos?.x ?? 0, top: pos?.y ?? 0, width: WIDTH }} onContextMenu={(e) => e.preventDefault()}>
           <Menu open={!!at} onClose={close} align="left" className="w-[264px]">
             {ask ? (
               <ConfirmEnd u={u} list={ask === 'end' ? (can ? u.shells : u.live) : undefined} remove={ask === 'remove'} back={() => setAsk(null)} close={close} />
