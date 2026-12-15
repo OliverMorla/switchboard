@@ -98,7 +98,7 @@ import { FileProblem, Files, type FilePlace } from './files-edit'
 import { isEnvFile } from '../../shared/files'
 import { repoPage, type RepoPage } from '../../shared/repo'
 import { cleanFileName, ClipFiles, freeName, MAX_ATTACHMENT, MAX_UPLOAD } from './transfer'
-import { FeedFile, uploadId, type FeedUpdate } from './feed'
+import { CHAT_FIRST, FeedFile, lastOf, uploadId, type FeedUpdate } from './feed'
 import { closedText, hostFor, parseSshConfig, sshProfile } from './ssh'
 import { cleanSpeechUrl, defaultSpeech, MAX_AUDIO, speechInfo, speechReady, transcribe } from './speech'
 import { hostPublic } from '../host'
@@ -302,7 +302,8 @@ export class Hub extends EventEmitter<HubEvents> {
   /** What the Files and links panel found in each line: the only files served from `/file/`. */
   private found = new Map<string, Map<string, Openable>>()
   /** Conversations being followed by a chat view, by line. */
-  private feeds = new Map<string, { clients: Set<Client>; feed?: LiveFeed; chatId?: string; busy: boolean; next: number; told?: boolean }>()
+  /** `shown`: how many entries each device asked for (CHAT_FIRST until it wants earlier ones). */
+  private feeds = new Map<string, { clients: Set<Client>; shown: Map<Client, number>; feed?: LiveFeed; chatId?: string; busy: boolean; next: number; told?: boolean }>()
   /** Sign-in tickets, so a device that reconnects isn't asked for the PIN again. */
   private tickets = new Map<string, { personId: string; at: number }>()
   private gitBusy = new Set<string>()
@@ -712,25 +713,34 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** A device opened a line's chat: send what there is, then every change. */
   private watchChat(c: Client, s: Session, earlier: boolean): void {
-    const w = this.feeds.get(s.id) ?? this.feeds.set(s.id, { clients: new Set(), busy: false, next: 0 }).get(s.id)!
+    const w = this.feeds.get(s.id) ?? this.feeds.set(s.id, { clients: new Set(), shown: new Map(), busy: false, next: 0 }).get(s.id)!
     w.clients.add(c)
     if (!['claude', 'codex', 'opencode'].includes(s.base.kind)) return this.send(c, { t: 'chatFeed', id: s.id, status: 'unsupported', reset: true, items: [], more: false })
     w.next = 0
     w.told = false
-    if (earlier && w.feed) w.feed.earlier()
-    else if (w.feed) return this.sendFeed([c], s, w.feed.all())
+    const had = w.shown.get(c) ?? CHAT_FIRST
+    w.shown.set(c, earlier ? had * 4 : CHAT_FIRST)
+    if (w.feed && !earlier) return this.sendFeed([c], s, w.feed.all())
+    if (w.feed) {
+      // Earlier entries already read go first; only then is more of the file read.
+      const all = w.feed.all()
+      if (all.items.length > had) return this.sendFeed([c], s, all)
+      w.feed.earlier()
+    }
     void this.pollChat(s)
   }
 
   private unwatchChat(c: Client, id?: string): void {
     for (const [k, w] of id ? ([[id, this.feeds.get(id)]] as const) : this.feeds) {
       w?.clients.delete(c)
+      w?.shown.delete(c)
       if (w && !w.clients.size) this.feeds.delete(k)
     }
   }
 
   private sendFeed(to: Iterable<Client>, s: Session, u: FeedUpdate): void {
-    for (const c of to) this.send(c, { t: 'chatFeed', id: s.id, status: u.reset && !u.items.length ? 'empty' : 'ok', ...u })
+    const shown = this.feeds.get(s.id)?.shown
+    for (const c of to) this.send(c, { t: 'chatFeed', id: s.id, status: u.reset && !u.items.length ? 'empty' : 'ok', ...lastOf(u, shown?.get(c) ?? CHAT_FIRST) })
   }
 
   private async pollChat(s: Session): Promise<void> {

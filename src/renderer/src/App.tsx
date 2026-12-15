@@ -49,9 +49,8 @@ export function App() {
           <Approvals />
         </>
       )}
-      <UpdateBar />
       <SigninHint />
-      <Toasts />
+      <Floats />
     </MotionConfig>
   )
 }
@@ -112,25 +111,23 @@ function UpdateBar() {
   if (!update || !show) return null
   const later = (): void => useStore.setState({ update: null })
   return (
-    <div className="pointer-events-none fixed right-[var(--panel-w)] bottom-4 left-0 z-50 flex justify-center px-3">
-      <motion.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
-        <span className="h-1.5 w-1.5 flex-none rounded-full bg-flame shadow-[0_0_8px_var(--color-flame)]" />
-        {update.kind === 'reload' ? (
-          <span>Switchboard {update.version} is running on the computer. Reload to use it.</span>
-        ) : (
-          <span>
-            Switchboard {update.version} is ready.{' '}
-            <span className="text-fog">{busy ? `${busy} line${busy === 1 ? ' is' : 's are'} working; they keep running.` : 'Your lines keep running.'}</span>
-          </span>
-        )}
-        <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={later}>
-          Later
-        </button>
-        <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
-          {update.kind === 'reload' ? 'Reload' : 'Restart now'}
-        </button>
-      </motion.div>
-    </div>
+    <motion.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
+      <span className="h-1.5 w-1.5 flex-none rounded-full bg-flame shadow-[0_0_8px_var(--color-flame)] phone:hidden" />
+      {update.kind === 'reload' ? (
+        <span className="phone:basis-full phone:pr-2">Switchboard {update.version} is running on the computer. Reload to use it.</span>
+      ) : (
+        <span className="phone:basis-full phone:pr-2">
+          Switchboard {update.version} is ready.{' '}
+          <span className="text-fog">{busy ? `${busy} line${busy === 1 ? ' is' : 's are'} working; they keep running.` : 'Your lines keep running.'}</span>
+        </span>
+      )}
+      <button className="btn btn-ghost !h-7 !text-[12.5px] phone:ml-auto phone:!h-11 phone:!text-[15px]" onClick={later}>
+        Later
+      </button>
+      <button className="btn btn-primary !h-7 !text-[12.5px] phone:!h-11 phone:!text-[15px]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
+        {update.kind === 'reload' ? 'Reload' : 'Restart now'}
+      </button>
+    </motion.div>
   )
 }
 
@@ -292,14 +289,20 @@ function useFocusReporting(): void {
   }, [focusedId, windowFocused, hidden, conn])
 }
 
+/** What floats over the bottom of the window, one above the other: short notes, and a new version waiting. */
+function Floats() {
+  return (
+    <div className="floats pointer-events-none fixed right-[var(--panel-w)] bottom-5 left-0 z-[60] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)]">
+      <Toasts />
+      <UpdateBar />
+    </div>
+  )
+}
+
 function Toasts() {
   const toasts = useStore((s) => s.toasts)
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="pointer-events-none fixed right-[var(--panel-w)] bottom-5 left-0 z-[60] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)]"
-    >
+    <div role="status" aria-live="polite" className="flex w-full flex-col items-center gap-2">
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div
@@ -309,7 +312,7 @@ function Toasts() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
             transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
-            className={`pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
+            className={`toast pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
           >
             <span>{t.text}</span>
             {t.action && (

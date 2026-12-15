@@ -394,6 +394,18 @@ export interface FeedUpdate {
   more: boolean
 }
 
+/**
+ * Entries a device is sent when it opens a chat or comes back: about 60 rows on screen take far fewer, and
+ * a long conversation was the better part of a megabyte each time. "Show earlier" asks for four times as many.
+ */
+export const CHAT_FIRST = 400
+
+/** The newest `n` entries of a whole-conversation update; new and changed entries go as they are. */
+export function lastOf(u: FeedUpdate, n: number): FeedUpdate {
+  if (!u.reset || u.items.length <= n) return u
+  return { reset: true, items: u.items.slice(-n), more: true }
+}
+
 /** Follows a transcript file as the agent appends to it. Poll it; it reads only what's new. */
 export class FeedFile {
   private feed: ChatFeed

@@ -198,7 +198,7 @@ export function Machines() {
                 <div key={m.name}>
                   <div className="flex items-center gap-0.5">
                   <button
-                    className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise ${m.online ? '' : 'opacity-55'}`}
+                    className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise`}
                     title={m.dnsName}
                     aria-expanded={m.switchboard ? isOpen || expanded === `pin:${m.name}` : undefined}
                     onClick={() =>
@@ -214,7 +214,7 @@ export function Machines() {
                       <span className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ${live.length ? 'bg-success' : m.online ? 'bg-smoke' : 'bg-rail-2'}`} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] text-chalk">{m.name}</span>
+                      <span className={`block truncate text-[13px] ${m.online ? 'text-chalk' : 'text-fog'}`}>{m.name}</span>
                       <span className="block truncate text-[11.5px] text-smoke">{sub}</span>
                     </span>
                     {m.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}

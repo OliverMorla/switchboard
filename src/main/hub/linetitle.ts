@@ -12,7 +12,22 @@ const TAGGED = /\[(?:main|sub)\] - ([^:]*)(?::\s*(.+))?$/
 /** A title without that prefix, for the sidebar and past chats; '' when there's nothing but the prefix. */
 export function plainTitle(title: string): string {
   const m = TAGGED.exec(title)
-  return m ? (m[2] ?? '').trim() : title
+  return quietTopic(m ? (m[2] ?? '').trim() : title)
+}
+
+/**
+ * A topic without what says nothing about the line: Switchboard's own "Message from @claude, another agent
+ * (not the user; …):" in front of a message another line sent (also when it was cut off before the colon),
+ * and the "[Image #1]" a pasted picture leaves in a prompt. The same is in resources/cli/sb.mjs.
+ */
+export function quietTopic(t: string): string {
+  return t
+    .replace(/^\s*(?:Message|Question|Answer) from [^(:]*\((?:not the user|information)[^)]*\)[^:]*:\s*/i, '')
+    .replace(/^\s*(?:Message|Question|Answer) from [^:]*(?:another|an) ag[^:]*$/i, '')
+    .replace(/\[?Image #\d+\]\s*/gi, '')
+    .replace(/\s*\[?Imag?e?\s*#?\d*…$/i, '…')
+    .replace(/^…$/, '')
+    .trim()
 }
 
 export interface LineTitle {

@@ -1425,9 +1425,26 @@ function remoteControlOn(cwd) {
   return false
 }
 
+/**
+ * A topic without what says nothing about the line: Switchboard's own "Message from @claude, another agent
+ * (not the user; …):" in front of a message another line sent, and "[Image #1]" from a pasted picture.
+ * The same is in src/main/hub/linetitle.ts.
+ */
+function quietTopic(t) {
+  return t
+    .replace(/^\s*(?:Message|Question|Answer) from [^(:]*\((?:not the user|information)[^)]*\)[^:]*:\s*/i, '')
+    .replace(/^\s*(?:Message|Question|Answer) from [^:]*(?:another|an) ag[^:]*$/i, '')
+    .replace(/\[?Image #\d+\]\s*/gi, '')
+    .replace(/\s*\[?Imag?e?\s*#?\d*…$/i, '…')
+    .replace(/^…$/, '')
+    .trim()
+}
+
 /** A few words for what a message asks: its first sentence, without "okay so can you please". */
 function topicOf(prompt) {
-  if (typeof prompt !== 'string' || /^\s*[/!<]/.test(prompt)) return ''
+  if (typeof prompt !== 'string') return ''
+  prompt = quietTopic(prompt)
+  if (/^\s*[/!<]/.test(prompt)) return ''
   let t = prompt.replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/https?:\/\/\S+/g, 'link').replace(/\s+/g, ' ').trim()
   for (let was = ''; was !== t; ) {
     was = t
@@ -1454,7 +1471,7 @@ async function titleHook(file) {
   if (!remoteControlOn(j.cwd)) return
   const had = typeof j.session_title === 'string' ? j.session_title : ''
   const ours = /^\[(?:main|sub)\] - [^:]*(?::\s*(.*))?$/.exec(had)
-  const topic = t.title || (ours ? ours[1] : had) || topicOf(j.prompt)
+  const topic = t.title || quietTopic(ours ? (ours[1] ?? '') : had) || topicOf(j.prompt)
   const want = `[${t.role}] - ${t.place}${topic ? `: ${topic}` : ''}`
   if (want === had) return
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: j.hook_event_name, sessionTitle: want } }))

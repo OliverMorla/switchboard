@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { ChatFeed, describeTool, FeedFile, toolName, uploadId } from '../src/main/hub/feed'
+import { CHAT_FIRST, ChatFeed, describeTool, FeedFile, lastOf, toolName, uploadId } from '../src/main/hub/feed'
 import { screenMenu } from '../src/main/hub/menu'
 import { cleanSpeechUrl, defaultSpeech, speechInfo, transcribe } from '../src/main/hub/speech'
 import { composeMessage, splitMessage } from '../src/shared/say'
@@ -286,5 +286,21 @@ describe('speech to text', () => {
     expect((sent!.form.get('file') as File).name).toBe('speech.m4a')
     const no = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch
     await expect(transcribe({ ...defaultSpeech(), key: 'k' }, Buffer.from('x'), 'audio/webm', no)).rejects.toThrow(/didn’t accept the key/)
+  })
+})
+
+describe('lastOf', () => {
+  const items = (n: number) => Array.from({ length: n }, (_, id) => ({ id, k: 'agent' as const, text: `reply ${id}` }))
+  it('sends the newest entries of a long conversation, and says there are more', () => {
+    const u = lastOf({ reset: true, items: items(2038), more: false }, CHAT_FIRST)
+    expect(u.items).toHaveLength(CHAT_FIRST)
+    expect(u.items[0]!.id).toBe(2038 - CHAT_FIRST)
+    expect(u.more).toBe(true)
+  })
+  it('leaves short conversations and new entries alone', () => {
+    const short = { reset: true, items: items(12), more: false }
+    expect(lastOf(short, CHAT_FIRST)).toBe(short)
+    const fresh = { reset: false, items: items(900), more: false }
+    expect(lastOf(fresh, CHAT_FIRST)).toBe(fresh)
   })
 })

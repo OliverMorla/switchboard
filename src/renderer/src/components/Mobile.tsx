@@ -18,7 +18,7 @@ export function Mobile() {
   const split = useSplit()
   const under = there && !split
   return (
-    <div className="phone">
+    <div className="phone" data-line={there || split || undefined}>
       <motion.div className="phone-list" initial={false} animate={{ x: under ? '-22%' : 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.4 }} inert={under}>
         <Home open={split ? open : null} />
       </motion.div>
