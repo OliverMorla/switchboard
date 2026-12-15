@@ -148,6 +148,14 @@ export interface MemoryInfo {
   wslPending?: boolean
   /** Why the Windows cap isn't working, when it isn't. */
   problem?: string
+  /**
+   * Windows lines and WSL share one budget, GB (hub API 10): WSL may grow to all of it, and lines on
+   * Windows get what WSL leaves (`windowsGb` follows). 0: two caps of their own. Left out without WSL.
+   */
+  sharedGb?: number
+  sharedDefaultGb?: number
+  /** What WSL's virtual machine holds of this computer's memory now, GB, as Windows counts it. */
+  wslHeldGb?: number
 }
 
 /** Is there memory for another line: yes, only just, or not really. */
@@ -224,8 +232,13 @@ export interface SystemSpecs {
   tips: { title: string; text: string }[]
 }
 
-/** `normal`: the computer's own settings, as they were before a mode changed any. */
-export type PerfMode = 'normal' | 'work' | 'game'
+/**
+ * `normal`: the computer's own settings, as they were before a mode changed any. `focus`: coding and
+ * gaming at once, so lines keep working while everything else you don't need closes (hub API 10).
+ */
+export type PerfMode = 'normal' | 'work' | 'game' | 'focus'
+/** A mode that changes something. */
+export type PerfOn = Exclude<PerfMode, 'normal'>
 
 /** One thing a mode does, and whether you want it to. */
 export interface PerfItem {
@@ -242,12 +255,15 @@ export interface PerfItem {
   failed?: boolean
 }
 
-/** A program open now that gaming mode can close. */
+/** A program open now that gaming or focus mode can close. */
 export interface PerfApp {
   id: string
   name: string
   mb: number
+  /** Gaming mode closes it. */
   on: boolean
+  /** Focus mode closes it (hub API 10). */
+  focus?: boolean
 }
 
 export interface PerfState {
@@ -256,6 +272,8 @@ export interface PerfState {
   since?: number
   work: PerfItem[]
   game: PerfItem[]
+  /** Hub API 10. */
+  focus?: PerfItem[]
   apps: PerfApp[]
   /** Changes a mode made that couldn't be put back yet (permission was refused). */
   left: string[]
@@ -975,9 +993,9 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany). */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share. */
   api?: number
-  /** Work or gaming mode, when one is on; `modeSetUp` once someone has looked at what they do. */
+  /** Work, gaming or focus mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
   modeSetUp?: boolean
   hostname: string
@@ -1265,7 +1283,7 @@ export type ClientMsg =
   | { t: 'cpuSensor'; rid: number; on: boolean }
   | { t: 'perf'; rid: number }
   /** Switch modes, or change what one does: `items` by id, `apps` the programs to close. */
-  | { t: 'setPerf'; rid: number; mode?: PerfMode; which?: 'work' | 'game'; items?: Record<string, boolean>; apps?: string[] }
+  | { t: 'setPerf'; rid: number; mode?: PerfMode; which?: PerfOn; items?: Record<string, boolean>; apps?: string[] }
   /** The web page of the git remote a line's folder has. */
   | { t: 'repo'; rid: number; id: string }
   /** A line's folder, as a path programs on the hub computer can open (WSL's through its Windows share). */
@@ -1357,7 +1375,7 @@ export type ClientMsg =
   /** The memory caps on agents, and what they use now. */
   | { t: 'memory'; rid: number }
   /** Change a memory cap, in GB (0 = none). Answers with the new state. */
-  | { t: 'setMemory'; rid: number; windowsGb?: number; wslGb?: number }
+  | { t: 'setMemory'; rid: number; windowsGb?: number; wslGb?: number; sharedGb?: number }
   /** How busy the computer is now (hub API 3). */
   | { t: 'resources'; rid: number; busy?: boolean }
   /** Keep sending it every few seconds (`resources` without a rid), until turned off or disconnected. */

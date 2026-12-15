@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Copy, ShieldCheck } from 'lucide-react'
-import type { PerfItem, PerfState, SystemSpecs } from '@shared/protocol'
+import type { PerfItem, PerfOn, PerfState, SystemSpecs } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { memText } from '@/lib/groupMemory'
-import { changeMode, loadModes, MODE_NAME, useHasModes, useModes } from '@/lib/modes'
+import { changeMode, loadModes, MODE_NAME, useHasModes, useModes, useModesOn } from '@/lib/modes'
 import { toast, useStore } from '@/lib/store'
 import { MODE_ICON } from './ModeSwitch'
 import { PauseIdleRow } from './SettingsMore'
 import { Row, Section, Switch } from './ui'
 
-const ABOUT = {
+const ABOUT: Record<PerfOn, string> = {
   game: 'Clears the way for a game. It helps most when the processor or memory is what holds a game back, and does little when the graphics card already runs flat out.',
+  focus: 'Coding and gaming at once. Agents keep working, behind the game, and what you don’t need closes: the browser, chat apps, NordVPN and Parsec.',
   work: 'For agents that run while you’re away. Lines that gaming mode paused carry on.'
 }
 
-function Item({ item, which, busy }: { item: PerfItem; which: 'work' | 'game'; busy: boolean }) {
+function Item({ item, which, busy }: { item: PerfItem; which: PerfOn; busy: boolean }) {
   return (
     <li className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
@@ -34,21 +35,22 @@ function Item({ item, which, busy }: { item: PerfItem; which: 'work' | 'game'; b
   )
 }
 
-/** Programs that are open now; the ticked ones close when gaming starts. */
-function Apps({ state, busy }: { state: PerfState; busy: boolean }) {
+/** Programs that are open now; the ticked ones close when gaming or focus mode starts. */
+function Apps({ state, which, busy }: { state: PerfState; which: 'game' | 'focus'; busy: boolean }) {
   const [all, setAll] = useState(false)
   if (!state.apps.length) return null
-  const shown = all ? state.apps : state.apps.filter((a, i) => i < 6 || a.on)
-  const toggle = (id: string, on: boolean): void => void changeMode({ which: 'game', apps: [...state.apps.filter((a) => (a.id === id ? on : a.on)).map((a) => a.id)] })
+  const ticked = (a: PerfState['apps'][number]): boolean => (which === 'focus' ? !!a.focus : a.on)
+  const shown = all ? state.apps : state.apps.filter((a, i) => i < 6 || ticked(a))
+  const toggle = (id: string, on: boolean): void => void changeMode({ which, apps: [...state.apps.filter((a) => (a.id === id ? on : ticked(a))).map((a) => a.id)] })
   return (
     <fieldset className="mt-7" disabled={busy}>
       <legend className="text-[0.8125rem] text-chalk">Close these programs</legend>
-      <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">Open now, largest first. The ones you tick close when gaming mode starts and open again afterwards. Any with unsaved work can still ask first.</p>
+      <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">Open now, largest first. The ones you tick close when {MODE_NAME[which].toLowerCase()} mode starts and open again afterwards. Any with unsaved work can still ask first; one that’s only in the tray is ended.</p>
       <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
         {shown.map((a) => (
           <li key={a.id}>
             <label className="flex min-h-9 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-[0.8125rem] text-chalk hover:bg-raise phone:min-h-11">
-              <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--color-flame)]" checked={a.on} onChange={(e) => toggle(a.id, e.target.checked)} />
+              <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--color-flame)]" checked={ticked(a)} onChange={(e) => toggle(a.id, e.target.checked)} />
               <span className="min-w-0 flex-1 truncate">{a.name}</span>
               <span className="flex-none text-[0.75rem] text-fog tabular-nums">{memText(a.mb)}</span>
             </label>
@@ -69,17 +71,18 @@ function Modes() {
   const remote = useStore((s) => !s.hub?.local)
   const host = useStore((s) => s.hub?.hostname ?? 'the computer')
   const { state, busy } = useModes()
-  const [which, setWhich] = useState<'work' | 'game'>(mode === 'work' ? 'work' : 'game')
+  const offered = useModesOn()
+  const [which, setWhich] = useState<PerfOn>(mode === 'normal' ? 'game' : mode)
   // Again when the mode changes elsewhere (the sidebar, another device).
   useEffect(() => void loadModes(), [mode])
   const on = mode === which
   const items = state?.[which] ?? []
   const asks = items.some((i) => i.admin && i.on)
   return (
-    <Section title="Modes" hint="Changes this computer until you switch back, restarts included. Every setting’s old value is kept and put back afterwards. Security, updates, sound and networking are never touched.">
+    <Section title="Modes" hint="Changes this computer until you switch back, restarts included. Every setting’s old value is kept and put back afterwards. Security, updates and sound are never touched, and networking only by focus mode closing NordVPN.">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex h-9 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Mode to look at">
-          {(['game', 'work'] as const).map((m) => {
+          {offered.map((m) => {
             const Icon = MODE_ICON[m]
             return (
               <button key={m} aria-pressed={which === m} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[0.8125rem] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
@@ -118,7 +121,7 @@ function Modes() {
               <Item key={i.id} item={i} which={which} busy={busy} />
             ))}
           </ul>
-          {which === 'game' && <Apps state={state} busy={busy} />}
+          {(which === 'game' || which === 'focus') && <Apps key={which} state={state} which={which} busy={busy} />}
         </>
       )}
     </Section>

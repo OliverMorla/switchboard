@@ -85,6 +85,16 @@ export interface HubOptionsStored {
    * .wslconfig), or the user picked one. After that only the user changes it.
    */
   wslMemorySet?: boolean
+  /**
+   * Lines on Windows and WSL share one budget, GB (memory.ts, sharedWindowsLimit); 0: two caps of
+   * their own, as above. Left out: this computer's default (sharedDefaultFor) on a PC with WSL.
+   */
+  memorySharedGb?: number
+  /**
+   * The shared budget has been written to .wslconfig once. Switching it on for everyone replaced a
+   * WSL size people had picked before, on purpose (the owner asked for it, 2026-12-15).
+   */
+  memorySharedSet?: boolean
   research: ResearchStored
   /** Speech to text for voice mode; the key stays on this computer. */
   voice: SpeechStored

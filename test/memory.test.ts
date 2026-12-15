@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough, Writable } from 'node:stream'
-import { AgentMemoryCap, applyWslDefault, MEMORY_HELPER, parseHelperLine, parseMeminfo, parseSize, setWslMemory, windowsDefaultFor, withWslMemory, wslCapGb, wslDefaultFor, wslMemoryOf, wslPending } from '../src/main/hub/memory'
+import { AgentMemoryCap, applyWslDefault, ensureReclaim, MEMORY_HELPER, parseHelperLine, parseMeminfo, parseSize, setWslMemory, sharedDefaultFor, sharedWindowsLimit, windowsDefaultFor, withReclaim, withWslMemory, wslCapGb, wslDefaultFor, wslMemoryOf, wslPending } from '../src/main/hub/memory'
 import { withOptions } from '../src/main/hub/config'
 import { programSource } from '../src/main/winhelper'
 
@@ -61,6 +61,45 @@ describe('.wslconfig memory', () => {
       [7.8, 4, 0]
     ]
     for (const [total, win, wsl] of table) expect([total, windowsDefaultFor(total), wslDefaultFor(total)]).toEqual([total, win, wsl])
+  })
+
+  it('shares three quarters of the memory between Windows lines and WSL', () => {
+    const table: [number, number][] = [
+      [127.2, 96],
+      [61.4, 48],
+      [47.3, 32],
+      [31.4, 24],
+      [15.3, 12],
+      [7.8, 4]
+    ]
+    for (const [total, shared] of table) expect([total, sharedDefaultFor(total)]).toEqual([total, shared])
+  })
+
+  it('gives lines on Windows what WSL leaves of the budget, never less than 4 GB', () => {
+    expect(sharedWindowsLimit(48, 0)).toBe(48)
+    expect(sharedWindowsLimit(48, 12.3)).toBe(35.5)
+    expect(sharedWindowsLimit(48, 45)).toBe(4)
+    expect(sharedWindowsLimit(48, 60)).toBe(4)
+    expect(sharedWindowsLimit(48, -1)).toBe(48)
+    expect(sharedWindowsLimit(0, 10)).toBe(0)
+  })
+
+  it('asks WSL to give back its cache, once, and keeps anyone’s own choice', () => {
+    expect(withReclaim('[wsl2]\nmemory=32GB\n')).toBe('[wsl2]\nmemory=32GB\n\n[experimental]\nautoMemoryReclaim=dropCache\n')
+    expect(withReclaim('')).toBe('[experimental]\nautoMemoryReclaim=dropCache\n')
+    expect(withReclaim('[experimental]\r\nsparseVhd=true\r\n\r\n[wsl2]\r\nmemory=8GB')).toBe('[experimental]\r\nsparseVhd=true\r\nautoMemoryReclaim=dropCache\r\n\r\n[wsl2]\r\nmemory=8GB')
+    const mine = '[experimental]\nautoMemoryReclaim=gradual\n'
+    expect(withReclaim(mine)).toBe(mine)
+    expect(withReclaim(withReclaim('[wsl2]\n'))).toBe(withReclaim('[wsl2]\n'))
+    // In [wsl2] it means nothing to WSL, so it doesn't count.
+    expect(withReclaim('[wsl2]\nautoMemoryReclaim=gradual\n')).toContain('[experimental]\nautoMemoryReclaim=dropCache')
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-reclaim-')), '.wslconfig')
+    fs.writeFileSync(file, '[wsl2]\nmemory=32GB\nnetworkingMode=mirrored\n')
+    setWslMemory(48, file)
+    expect(ensureReclaim(file)).toBe(true)
+    expect(ensureReclaim(file)).toBe(false)
+    expect(fs.readFileSync(file, 'utf8')).toBe('[wsl2]\nmemory=48GB\nnetworkingMode=mirrored\n\n[experimental]\nautoMemoryReclaim=dropCache\n')
+    fs.rmSync(path.dirname(file), { recursive: true, force: true })
   })
 
   it('keeps a cap someone picked, “no cap” included, and only fills in what was never picked', () => {
@@ -145,6 +184,14 @@ describe('the Windows memory helper', () => {
     // A hard limit on the whole job's commit, never kill-on-close: agents outlive a helper crash.
     expect(MEMORY_HELPER.source).toContain('JOB_MEMORY = 0x200')
     expect(MEMORY_HELPER.source).not.toMatch(/KILL_ON_JOB_CLOSE|0x2000\b/)
+  })
+
+  it('reads what WSL holds', () => {
+    expect(parseHelperLine('wsl 12884901888')).toEqual({ k: 'wsl', bytes: 12884901888 })
+    expect(parseHelperLine('wsl 0')).toEqual({ k: 'wsl', bytes: 0 })
+    expect(parseHelperLine('wsl x')).toBeNull()
+    expect(MEMORY_HELPER.source).toContain('case "wsl": SbMem.Say(SbMem.Wsl())')
+    expect(MEMORY_HELPER.ps).toContain("'wsl' { [SbMem]::Say([SbMem]::Wsl()) }")
   })
 
   it('reads its replies', () => {

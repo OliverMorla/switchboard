@@ -37,14 +37,15 @@ export function parseSize(v: string): number | null {
 const SECTION = /^\s*\[([^\]]*)\]\s*$/
 const MEMORY = /^\s*memory\s*=\s*(.*?)\s*(?:[#;].*)?$/i
 
-/** Where `[wsl2]` starts and ends in .wslconfig's lines, or null when it has none. */
-function wsl2Section(lines: string[]): { start: number; end: number } | null {
-  const start = lines.findIndex((l) => SECTION.exec(l)?.[1]?.trim().toLowerCase() === 'wsl2')
+/** Where a section (`[wsl2]`) starts and ends in .wslconfig's lines, or null when it has none. */
+function sectionOf(lines: string[], name: string): { start: number; end: number } | null {
+  const start = lines.findIndex((l) => SECTION.exec(l)?.[1]?.trim().toLowerCase() === name)
   if (start < 0) return null
   let end = start + 1
   while (end < lines.length && !SECTION.test(lines[end]!)) end++
   return { start, end }
 }
+const wsl2Section = (lines: string[]): { start: number; end: number } | null => sectionOf(lines, 'wsl2')
 
 /** The `[wsl2] memory=` in .wslconfig, in GB: 0 when it isn't set (WSL then takes half the computer's). */
 export function wslMemoryOf(text: string): number {
@@ -83,6 +84,30 @@ export function withWslMemory(text: string, gb: number): string {
   // No [wsl2] yet: add it at the end, after a blank line if the file has anything.
   while (lines.length && lines[lines.length - 1] === '') lines.pop()
   return [...lines, ...(lines.length ? [''] : []), '[wsl2]', value, ''].join(eol)
+}
+
+const RECLAIM = /^\s*autoMemoryReclaim\s*=/i
+
+/**
+ * .wslconfig with `[experimental] autoMemoryReclaim=dropCache`, unless it already says how WSL
+ * gives memory back (whatever it says: that's someone's choice). dropCache is WSL's own default
+ * today (learn.microsoft.com/windows/wsl/wsl-config); written down, it stays so if that changes.
+ * Memory WSL only keeps as cache then goes back to Windows when WSL is idle, which is what the
+ * shared budget counts.
+ */
+export function withReclaim(text: string): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.length ? text.split(/\r?\n/) : []
+  const s = sectionOf(lines, 'experimental')
+  if (s) {
+    if (lines.slice(s.start + 1, s.end).some((l) => RECLAIM.test(l))) return text
+    // Right after its last setting, before any blank lines that end the section.
+    let at = s.end
+    while (at > s.start + 1 && !lines[at - 1]!.trim()) at--
+    return [...lines.slice(0, at), 'autoMemoryReclaim=dropCache', ...lines.slice(at)].join(eol)
+  }
+  while (lines.length && lines[lines.length - 1] === '') lines.pop()
+  return [...lines, ...(lines.length ? [''] : []), '[experimental]', 'autoMemoryReclaim=dropCache', ''].join(eol)
 }
 
 /**
@@ -151,6 +176,29 @@ export function windowsDefaultFor(totalGb: number): number {
 export const wslDefaultFor = (totalGb: number): number => (installedGb(totalGb) >= WSL_DEFAULT_GB * 2 ? WSL_DEFAULT_GB : 0)
 
 /**
+ * The shared budget, for a PC with WSL: lines on Windows and WSL together get three quarters of the
+ * memory it was sold with, on the steps Settings offers (48 GB of 64, 24 of 32, 12 of 16, 96 of 128).
+ */
+export function sharedDefaultFor(totalGb: number): number {
+  const want = installedGb(totalGb) * 0.75
+  return Math.max(4, ...MEMORY_STEPS.filter((n) => n > 0 && n <= want))
+}
+
+/** Lines on Windows always get at least this much of a shared budget, GB, however much WSL holds. */
+export const SHARED_FLOOR_GB = 4
+
+/**
+ * The cap on lines on Windows under a shared budget: what WSL leaves of it now, in half-GB steps.
+ * WSL can't be made smaller while it runs, so it's Windows' side that gives way; with the floor the
+ * two can pass the budget by at most that much.
+ */
+export function sharedWindowsLimit(sharedGb: number, wslHeldGb: number): number {
+  if (!(sharedGb > 0)) return 0
+  const left = Math.floor((sharedGb - Math.max(0, wslHeldGb || 0)) * 2) / 2
+  return Math.min(sharedGb, Math.max(SHARED_FLOOR_GB, left))
+}
+
+/**
  * Give WSL Switchboard's default size when .wslconfig says nothing about memory. Never touches a
  * line that's there, even one WSL itself can't read. Returns the size written, 0 when nothing changed.
  */
@@ -163,9 +211,18 @@ export function applyWslDefault(totalGb: number, file = wslconfigFile()): number
 
 /** Write .wslconfig's memory line, keeping the rest of the file (and its encoding). */
 export function setWslMemory(gb: number, file = wslconfigFile()): void {
+  editConfig(file, (t) => withWslMemory(t, gb))
+}
+
+/** Ask WSL to give back what it only keeps as cache, unless .wslconfig already says. True: written. */
+export function ensureReclaim(file = wslconfigFile()): boolean {
+  return editConfig(file, withReclaim)
+}
+
+function editConfig(file: string, edit: (text: string) => string): boolean {
   const { text, encoding } = readConfig(file)
-  const after = withWslMemory(text, gb)
-  if (after === text) return
+  const after = edit(text)
+  if (after === text) return false
   // A linked .wslconfig (kept with someone's dotfiles) stays a link: write what it points to.
   let real = file
   try {
@@ -176,6 +233,7 @@ export function setWslMemory(gb: number, file = wslconfigFile()): void {
   const tmp = `${real}.switchboard.tmp`
   fs.writeFileSync(tmp, after, encoding)
   fs.renameSync(tmp, real)
+  return true
 }
 
 const run = (cmd: string, args: string[]): Promise<string | null> =>
@@ -355,6 +413,14 @@ public static class SbMem {
     }
   }
 
+  // "wsl <bytes>": what WSL's virtual machine holds of this computer's memory, as Task Manager shows it.
+  public static string Wsl() {
+    long held = 0;
+    foreach (string n in new string[] { "vmmemWSL", "vmmem" })
+      foreach (var p in System.Diagnostics.Process.GetProcessesByName(n)) { try { held += p.WorkingSet64; } catch { } p.Dispose(); }
+    return "wsl " + held;
+  }
+
   // "usage <committed bytes now> <peak> <processes>"
   public static string Usage() {
     var x = new EXT();
@@ -385,6 +451,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'limit' { [SbMem]::Say('limit ' + [SbMem]::Limit([UInt64]$p[1])) }
       'add' { [SbMem]::Add([int]$p[1]) }
       'usage' { [SbMem]::Say([SbMem]::Usage()) }
+      'wsl' { [SbMem]::Say([SbMem]::Wsl()) }
     }
   } catch { [SbMem]::Say('err ' + $_.Exception.Message) }
 }
@@ -402,6 +469,7 @@ public static class Program {
           case "limit": SbMem.Say("limit " + SbMem.Limit(ulong.Parse(p[1], inv))); break;
           case "add": SbMem.Add(int.Parse(p[1], inv)); break;
           case "usage": SbMem.Say(SbMem.Usage()); break;
+          case "wsl": SbMem.Say(SbMem.Wsl()); break;
         }
       } catch (System.Exception e) { SbMem.Say("err " + e.Message); }
     }
@@ -412,13 +480,17 @@ public static class Program {
 export const MEMORY_HELPER: WinHelper = { file: 'Switchboard Memory', title: 'Switchboard memory cap', source: CS + MAIN, ps: LOOP }
 
 /** Turn one of the helper's lines into what it means. */
-export function parseHelperLine(line: string): { k: 'ready' | 'limit'; ok: boolean; err?: string } | { k: 'usage'; used: number; peak: number; count: number } | { k: 'err'; err: string } | null {
+export function parseHelperLine(line: string): { k: 'ready' | 'limit'; ok: boolean; err?: string } | { k: 'usage'; used: number; peak: number; count: number } | { k: 'wsl'; bytes: number } | { k: 'err'; err: string } | null {
   const [k, ...rest] = line.trim().split(' ')
   // "limit ok", or "limit err <Windows error code>".
   if (k === 'ready' || k === 'limit') return rest[0] === 'ok' ? { k, ok: true } : { k, ok: false, err: (rest[0] === 'err' ? rest.slice(1) : rest).join(' ') }
   if (k === 'usage') {
     const [used, peak, count] = rest.map(Number)
     return [used, peak, count].every((n) => Number.isFinite(n)) ? { k, used: used!, peak: peak!, count: count! } : null
+  }
+  if (k === 'wsl') {
+    const bytes = Number(rest[0])
+    return Number.isFinite(bytes) && bytes >= 0 ? { k, bytes } : null
   }
   if (k === 'err') return { k, err: rest.join(' ') }
   return null
@@ -433,6 +505,7 @@ export class AgentMemoryCap {
   private again?: NodeJS.Timeout
   private startedAt = 0
   private usageWaiters: ((u: { used: number; peak: number; count: number } | null) => void)[] = []
+  private wslWaiters: ((bytes: number | null) => void)[] = []
   /** What went wrong last, for Settings. Cleared when the limit takes. */
   problem?: string
 
@@ -473,6 +546,7 @@ export class AgentMemoryCap {
         this.buf = this.buf.slice(nl + 1)
         if (!r) continue
         if (r.k === 'usage') this.usageWaiters.shift()?.({ used: r.used, peak: r.peak, count: r.count })
+        else if (r.k === 'wsl') this.wslWaiters.shift()?.(r.bytes)
         else if (r.k === 'err') this.problem = r.err
         else if (!r.ok) this.problem = r.k === 'ready' ? `Windows wouldn’t make the job object (${r.err}).` : `Windows wouldn’t set the limit (${r.err}).`
         else if (r.k === 'limit') this.problem = undefined
@@ -482,6 +556,7 @@ export class AgentMemoryCap {
       if (this.proc !== p) return
       this.proc = null
       for (const w of this.usageWaiters.splice(0)) w(null)
+      for (const w of this.wslWaiters.splice(0)) w(null)
       // It went by itself (a crash, Task Manager) while a cap is on: lines started from now on
       // would be outside it. Start it again, slowly when it keeps dying.
       if (this.closed || !this.bytes) return
@@ -527,17 +602,27 @@ export class AgentMemoryCap {
 
   /** What the lines in the job use now, in bytes. */
   usage(): Promise<{ used: number; peak: number; count: number } | null> {
+    return this.ask('usage', this.usageWaiters)
+  }
+
+  /** What WSL's virtual machine holds now, bytes (0 while it's stopped); null without a helper. */
+  wslHeld(): Promise<number | null> {
+    return this.ask('wsl', this.wslWaiters)
+  }
+
+  /** The helper answers in order, so each kind of question has its own queue. */
+  private ask<T>(cmd: string, waiters: ((v: T | null) => void)[]): Promise<T | null> {
     const h = this.proc && this.proc.exitCode === null ? this.proc : null
     if (!h) return Promise.resolve(null)
     return new Promise((resolve) => {
       const t = setTimeout(() => {
-        const i = this.usageWaiters.indexOf(done)
-        if (i >= 0) this.usageWaiters.splice(i, 1)
+        const i = waiters.indexOf(done)
+        if (i >= 0) waiters.splice(i, 1)
         resolve(null)
       }, 4000)
-      const done = (u: { used: number; peak: number; count: number } | null): void => (clearTimeout(t), resolve(u))
-      this.usageWaiters.push(done)
-      h.stdin.write('usage\n')
+      const done = (v: T | null): void => (clearTimeout(t), resolve(v))
+      waiters.push(done)
+      h.stdin.write(`${cmd}\n`)
     })
   }
 
@@ -551,12 +636,12 @@ export class AgentMemoryCap {
   }
 }
 
-/** Everything Settings shows about memory caps. */
-export async function memoryInfo(cap: AgentMemoryCap): Promise<MemoryInfo> {
+/** Everything Settings shows about memory caps. `sharedGb`: the shared budget's size (0: two caps). */
+export async function memoryInfo(cap: AgentMemoryCap, sharedGb = 0): Promise<MemoryInfo> {
   const totalGb = round1(os.totalmem() / GiB)
   if (!cap.supported) return { supported: false, totalGb, windowsGb: 0, wslGb: null }
   const wsl = await hasWsl()
-  const [u, now] = await Promise.all([cap.usage(), wsl ? wslNowGb() : Promise.resolve(undefined)])
+  const [u, now, held] = await Promise.all([cap.usage(), wsl ? wslNowGb() : Promise.resolve(undefined), wsl ? cap.wslHeld() : Promise.resolve(null)])
   const wslGb = wsl ? wslCapGb() : null
   return {
     supported: true,
@@ -568,6 +653,8 @@ export async function memoryInfo(cap: AgentMemoryCap): Promise<MemoryInfo> {
     wslGb,
     ...(now !== undefined ? { wslNowGb: now } : {}),
     wslPending: wslGb !== null && wslPending(wslGb, now, totalGb),
+    ...(wsl ? { sharedGb, sharedDefaultGb: sharedDefaultFor(totalGb) } : {}),
+    ...(held !== null ? { wslHeldGb: round1(held / GiB) } : {}),
     ...(cap.problem ? { problem: cap.problem } : {})
   }
 }

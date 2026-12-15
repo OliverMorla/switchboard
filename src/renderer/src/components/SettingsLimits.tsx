@@ -125,6 +125,19 @@ function BudgetSection() {
 }
 
 const gb = (n: number): string => `${Number.isInteger(n) ? n : n.toFixed(1)} GB`
+const round1 = (n: number): number => Math.round(n * 10) / 10
+
+/** The shared budget's state now, in a sentence. */
+function sharedNow(m: MemoryInfo): string {
+  const held = m.wslHeldGb !== undefined ? `WSL holds ${gb(m.wslHeldGb)} now, so lines on Windows may take ${gb(m.windowsGb)}` : `Lines on Windows may take ${gb(m.windowsGb)} now`
+  const used = m.windowsUsedGb !== undefined && m.windowsProcesses ? ` and use ${gb(m.windowsUsedGb)}` : ''
+  return `${held}${used}.${m.wslPending ? ` WSL still has its old size (${gb(m.wslNowGb ?? 0)}); its part applies once WSL restarts.` : ''}`
+}
+
+/** Windows lines and WSL together, or "Separate caps" (0). */
+function SharedSelect({ m, disabled, onChange }: { m: MemoryInfo; disabled: boolean; onChange: (v: number) => void }) {
+  return <CapSelect label="Memory for agents, Windows and WSL together" value={m.sharedGb ?? 0} start={m.sharedDefaultGb} total={m.totalGb} none="Separate caps" disabled={disabled} onChange={onChange} />
+}
 
 /** Caps to offer: the steps up to this computer's memory, plus the current one if it's in between. */
 function capChoices(total: number, current: number): number[] {
@@ -147,8 +160,14 @@ function CapSelect({ label, value, start, total, none, disabled, onChange }: { l
   )
 }
 
-/** What the two caps leave for everything else, in one sentence. */
+/** What the two caps (or the shared budget) leave for everything else, in one sentence. */
 function leftover(m: MemoryInfo): string {
+  if (m.sharedGb) {
+    const free = m.totalGb - m.sharedGb
+    return free > 0.5
+      ? `Agents can use about ${gb(m.sharedGb)} together, so about ${gb(round1(free))} of this computer’s ${gb(m.totalGb)} stays free for games and everything else.`
+      : `Agents can use all of this computer’s ${gb(m.totalGb)}. Pick a smaller budget to keep room for games.`
+  }
   const wsl = m.wslGb === null ? 0 : m.wslGb || m.totalGb / 2
   if (!m.windowsGb) return 'Lines on Windows have no cap, so together with WSL agents can still fill this computer’s memory.'
   const most = m.windowsGb + wsl
@@ -223,6 +242,19 @@ export function WindowsCapRow() {
   const [busy, setBusy] = useState(false)
   useEffect(() => void hub.memory().then((r) => r && setM(r)), [])
   if (!m?.supported) return null
+  const save = (caps: { windowsGb?: number; sharedGb?: number }): void => {
+    setBusy(true)
+    void hub.setMemory(caps).then((r) => {
+      setBusy(false)
+      if (r) setM(r)
+    })
+  }
+  if (m.sharedGb)
+    return (
+      <Row label="Memory for agents" hint="One budget for lines on Windows and WSL together, so games keep their room.">
+        <SharedSelect m={m} disabled={!admin || busy} onChange={(v) => save({ sharedGb: v })} />
+      </Row>
+    )
   return (
     <Row label="Memory for lines on Windows" hint="A hard limit for all of them together, so games keep their room.">
       <CapSelect
@@ -232,13 +264,7 @@ export function WindowsCapRow() {
         total={m.totalGb}
         none="No cap"
         disabled={!admin || busy}
-        onChange={(v) => {
-          setBusy(true)
-          void hub.setMemory({ windowsGb: v }).then((r) => {
-            setBusy(false)
-            if (r) setM(r)
-          })
-        }}
+        onChange={(v) => save({ windowsGb: v })}
       />
     </Row>
   )
@@ -258,7 +284,7 @@ function MemorySection() {
       clearInterval(t)
     }
   }, [])
-  const set = (caps: { windowsGb?: number; wslGb?: number }): void => {
+  const set = (caps: { windowsGb?: number; wslGb?: number; sharedGb?: number }): void => {
     setBusy(true)
     void hub.setMemory(caps).then((r) => {
       setBusy(false)
@@ -288,13 +314,27 @@ function MemorySection() {
       }
     >
       <div className="flex flex-col gap-5">
-        <Row
-          label="Lines on Windows"
-          hint={`Every line Switchboard runs on Windows, together with the tools they start. Applies right away, also to running lines.${used ? ` ${used}` : ''}`}
-        >
-          <CapSelect label="Memory cap for lines on Windows" value={m.windowsGb} start={m.windowsDefaultGb} total={m.totalGb} none="No cap" disabled={!admin || busy} onChange={(v) => set({ windowsGb: v })} />
-        </Row>
-        {m.wslGb !== null && (
+        {m.sharedGb !== undefined && (
+          <Row
+            label="Windows and WSL together"
+            hint={
+              m.sharedGb
+                ? `One budget for both. WSL can grow to all of it, and lines on Windows get what WSL leaves (at least 4 GB), looked at every 10 seconds. ${sharedNow(m)}`
+                : 'Pick a size to give lines on Windows and WSL one budget instead of the two caps below.'
+            }
+          >
+            <SharedSelect m={m} disabled={!admin || busy} onChange={(v) => set({ sharedGb: v })} />
+          </Row>
+        )}
+        {!m.sharedGb && (
+          <Row
+            label="Lines on Windows"
+            hint={`Every line Switchboard runs on Windows, together with the tools they start. Applies right away, also to running lines.${used ? ` ${used}` : ''}`}
+          >
+            <CapSelect label="Memory cap for lines on Windows" value={m.windowsGb} start={m.windowsDefaultGb} total={m.totalGb} none="No cap" disabled={!admin || busy} onChange={(v) => set({ windowsGb: v })} />
+          </Row>
+        )}
+        {m.wslGb !== null && !m.sharedGb && (
           <Row
             label="WSL"
             hint={

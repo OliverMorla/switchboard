@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Awake, bestPlan, macApps, Modes, parsePlans, servicesScript, windowsApps, type Lines, type Sys } from '../src/main/hub/modes'
+import { Awake, bestPlan, macApps, Modes, parsePlans, servicesScript, vendorsScript, windowsApps, type Lines, type Sys } from '../src/main/hub/modes'
 
 const dirs: string[] = []
 const tmp = (): string => {
@@ -27,6 +27,13 @@ class Pc implements Sys {
   running = new Set(['WSearch', 'SysMain', 'DiagTrack'])
   apps = ['chrome', 'Discord']
   stubborn = new Set<string>()
+  /** Open, but only in the tray: no window to close. */
+  tray = new Set<string>()
+  /** NordVPN's and Parsec's own programs, running now. */
+  vendorApps: string[] = []
+  net = true
+  /** NordVPN's kill switch: no internet while its service is stopped. */
+  killSwitch = false
   prompts: string[] = []
   answer: 'yes' | 'no' | 'late' = 'yes'
   ran: string[] = []
@@ -38,6 +45,16 @@ class Pc implements Sys {
     }
   }
   wait = async (): Promise<void> => {}
+  online = async (): Promise<boolean> => this.net && !(this.killSwitch && !this.running.has('nordvpn-service'))
+  /** NordVPN and Parsec installed, their services running. */
+  withVendors(): this {
+    for (const [n, start] of [['nordvpn-service', 2], ['nordsec-threatprotection-service', 2], ['NordUpdaterService', 3], ['Parsec', 2]] as const) {
+      this.reg.set(`${SVC(n)}|Start`, start)
+      this.running.add(n)
+    }
+    this.vendorApps = ['NordVPN', 'parsecd']
+    return this
+  }
   async run(cmd: string, args: string[]): Promise<{ ok: boolean; out: string }> {
     this.ran.push(`${cmd} ${args.join(' ').slice(0, 120)}`)
     const ok = (out = ''): { ok: boolean; out: string } => ({ ok: true, out })
@@ -57,27 +74,40 @@ class Pc implements Sys {
       return ok([[BAL, 'Ausbalanciert'], [HIGH, 'Höchstleistung']].map(([id, n]) => `Power Scheme GUID: ${id}  (${n})${id === this.plan ? ' *' : ''}`).join('\r\n'))
     }
     if (cmd === 'sc.exe') return ok(`        STATE              : ${this.running.has(args[1]!) ? '4  RUNNING' : '1  STOPPED'}`)
-    if (cmd === 'taskkill.exe') return (this.apps = this.apps.filter((a) => `${a.toLowerCase()}.exe` !== args[1] || this.stubborn.has(a))), ok()
-    if (cmd === 'powershell.exe') return ok(JSON.stringify(this.apps.map((a, i) => ({ path: `C:\\Apps\\${a}.exe`, exe: a, name: a, window: true, mb: 900 - i, pids: [10 + i] }))))
+    if (cmd === 'taskkill.exe') {
+      const force = args[0] === '/F'
+      const id = args[args.indexOf('/IM') + 1]
+      return (this.apps = this.apps.filter((a) => `${a.toLowerCase()}.exe` !== id || (!force && (this.stubborn.has(a) || this.tray.has(a))))), ok()
+    }
+    if (cmd === 'powershell.exe') {
+      const text = Buffer.from(args[args.length - 1]!, 'base64').toString('utf16le')
+      if (text.includes('Get-Process -Name NordVPN')) return ok(JSON.stringify(this.vendorApps.map((a) => ({ name: a, path: `C:\\Program Files\\${a}\\${a}.exe` }))))
+      return ok(JSON.stringify(this.apps.map((a, i) => ({ path: `C:\\Apps\\${a}.exe`, exe: a, name: a, window: !this.tray.has(a), mb: 900 - i, pids: [10 + i] }))))
+    }
     return ok()
   }
   async elevate(script: string): Promise<'yes' | 'no' | 'late'> {
     this.prompts.push(script)
-    if (this.answer === 'yes')
-      for (const m of script.matchAll(/sc\.exe config (\w+) start= ([\w-]+)/g)) {
+    if (this.answer === 'yes') {
+      const quit = /Stop-Process -Name ([\w,]+)/.exec(script)?.[1]?.split(',') ?? []
+      this.vendorApps = this.vendorApps.filter((a) => !quit.includes(a))
+      for (const m of script.matchAll(/sc\.exe config ([\w-]+) start= ([\w-]+)/g)) {
         this.reg.set(`${SVC(m[1]!)}|Start`, m[2] === 'disabled' ? 4 : m[2] === 'demand' ? 3 : 2)
         if (m[2] === 'disabled') this.running.delete(m[1]!)
       }
-    for (const m of script.matchAll(/Start-Service -Name (\w+)/g)) if (this.answer === 'yes') this.running.add(m[1]!)
+      for (const m of script.matchAll(/Start-Service -Name ([\w-]+)/g)) this.running.add(m[1]!)
+    }
     return this.answer
   }
   async launch(file: string): Promise<boolean> {
     this.launched.push(file)
-    this.apps.push(/([^\\]+)\.exe$/.exec(file)![1]!)
+    const name = /([^\\]+)\.exe$/.exec(file)![1]!
+    if (file.includes('Program Files')) this.vendorApps.push(name)
+    else this.apps.push(name)
     return true
   }
   look(): unknown {
-    return { reg: Object.fromEntries([...this.reg].sort()), plan: this.plan, running: [...this.running].sort(), apps: [...this.apps].sort() }
+    return { reg: Object.fromEntries([...this.reg].sort()), plan: this.plan, running: [...this.running].sort(), apps: [...this.apps].sort(), vendorApps: [...this.vendorApps].sort() }
   }
 }
 
@@ -260,7 +290,100 @@ describe('gaming mode on Windows', () => {
   })
 })
 
+describe('focus mode on Windows', () => {
+  const VENDOR = ['NordUpdaterService', 'Parsec', 'nordsec-threatprotection-service', 'nordvpn-service']
+
+  it('keeps lines working, closes the browser, chat apps, NordVPN and Parsec behind one prompt, and puts it all back', async () => {
+    const { m, pc, lines } = make(tmp(), new Pc().withVendors())
+    pc.apps = ['chrome', 'Discord', 'Telegram', 'Code']
+    pc.tray.add('Telegram')
+    const before = JSON.stringify(pc.look())
+    expect(await m.set({ mode: 'focus' })).toBe('Focus mode is on: closed chrome, Discord, Telegram.')
+    expect(lines.paused).toEqual([])
+    expect(lines.calmed).toEqual([true])
+    expect(pc.plan).toBe(HIGH)
+    expect(pc.prompts).toHaveLength(1)
+    expect(pc.prompts[0]).toContain('Stop-Process -Name NordVPN,parsecd -Force')
+    for (const n of VENDOR) expect([n, pc.running.has(n), pc.reg.get(`${SVC(n)}|Start`)]).toEqual([n, false, 4])
+    expect(pc.vendorApps).toEqual([])
+    expect(pc.apps).toEqual(['Code'])
+    // Only the one in the tray was ended; the rest were asked.
+    const kills = pc.ran.filter((r) => r.startsWith('taskkill'))
+    expect(kills.filter((r) => r.includes('/F'))).toEqual(['taskkill.exe /F /IM telegram.exe'])
+
+    expect(await m.set({ mode: 'normal' })).toBe('Back to your own settings.')
+    expect(pc.prompts).toHaveLength(2)
+    expect(pc.launched).toContain('C:\\Program Files\\NordVPN\\NordVPN.exe')
+    // parsecd comes back with its service: in the real world, not in this pretend one.
+    pc.vendorApps.push('parsecd')
+    expect(JSON.stringify(pc.look())).toBe(before)
+    expect(lines.calmed).toEqual([true, false])
+    expect((await m.state()).left).toEqual([])
+  })
+
+  it('puts NordVPN straight back when the internet goes with it', async () => {
+    const { m, pc } = make(tmp(), new Pc().withVendors())
+    pc.killSwitch = true
+    const said = await m.set({ mode: 'focus' })
+    expect(said).toContain('Without NordVPN this PC lost the internet, so it’s back on.')
+    expect(pc.prompts).toHaveLength(2)
+    for (const n of VENDOR) expect(pc.running.has(n)).toBe(true)
+    expect(await pc.online()).toBe(true)
+    expect((await m.state()).focus!.find((i) => i.id === 'vendors')).toMatchObject({ failed: true })
+    // Nothing of it left to put back.
+    await m.set({ mode: 'normal' })
+    expect(pc.prompts).toHaveLength(3)
+    expect(pc.prompts[2]).not.toContain('nordvpn-service')
+  })
+
+  it('leaves NordVPN alone when the internet was already gone', async () => {
+    const { m, pc } = make(tmp(), new Pc().withVendors())
+    pc.net = false
+    expect(await m.set({ mode: 'focus' })).not.toContain('lost the internet')
+    expect(pc.running.has('nordvpn-service')).toBe(false)
+  })
+
+  it('says so when neither is on the PC', async () => {
+    const { m } = make(tmp())
+    await m.set({ mode: 'focus' })
+    expect((await m.state()).focus!.find((i) => i.id === 'vendors')!.note).toBe('Neither is on this PC.')
+  })
+
+  it('has its own programs to close, and keeps a pick that isn’t open', async () => {
+    const { m, pc } = make(tmp())
+    pc.apps = ['chrome', 'Discord', 'Spotify']
+    await m.set({ which: 'focus', apps: ['spotify.exe'] })
+    let st = await m.state()
+    expect(st.apps.filter((a) => a.focus).map((a) => a.id)).toEqual(['spotify.exe'])
+    expect(st.apps.filter((a) => a.on)).toEqual([])
+    pc.apps = ['chrome']
+    await m.set({ which: 'focus', apps: ['chrome.exe'] })
+    pc.apps = ['chrome', 'Spotify']
+    st = await m.state()
+    expect(st.apps.filter((a) => a.focus).map((a) => a.id).sort()).toEqual(['chrome.exe', 'spotify.exe'])
+  })
+
+  it('moving from gaming to focus opens again what focus leaves open', async () => {
+    const { m, pc } = make(tmp())
+    pc.apps = ['chrome', 'Spotify']
+    await m.set({ which: 'game', apps: ['chrome.exe', 'spotify.exe'] })
+    await m.set({ mode: 'game' })
+    expect(pc.apps).toEqual([])
+    await m.set({ mode: 'focus' })
+    expect(pc.apps).toEqual(['Spotify'])
+    await m.set({ mode: 'normal' })
+    expect(pc.apps.sort()).toEqual(['Spotify', 'chrome'])
+  })
+})
+
 describe('what reaches the administrator', () => {
+  it('is only NordVPN’s and Parsec’s services and programs, whatever the saved file says', () => {
+    const svc = (name: string): { name: string; start: number; delayed: boolean; running: boolean } => ({ name, start: 2, delayed: false, running: true })
+    const on = vendorsScript({ services: [svc('nordvpn-service'), svc('WinDefend'), svc('Parsec')], apps: ['NordVPN', 'explorer; Remove-Item C:\\'] }, true)
+    expect(on).toBe('Stop-Process -Name NordVPN -Force -ErrorAction SilentlyContinue\nsc.exe config nordvpn-service start= disabled | Out-Null; Stop-Service -Name nordvpn-service -Force -NoWait\nsc.exe config Parsec start= disabled | Out-Null; Stop-Service -Name Parsec -Force -NoWait')
+    expect(vendorsScript({ services: [svc('Parsec')], apps: ['parsecd'] }, false)).toBe('sc.exe config Parsec start= auto | Out-Null; Start-Service -Name Parsec')
+  })
+
   it('is only the services on the list, whatever the saved file says', () => {
     const bad = [{ name: 'WinDefend', start: 4, delayed: false, running: false }, { name: 'SysMain; calc', start: 2, delayed: false, running: true }]
     expect(servicesScript(bad, false)).toBe('')
@@ -300,7 +423,7 @@ describe('programs to offer', () => {
       JSON.stringify([{ id: 'com.apple.finder', name: 'Finder', path: '/System/Library/CoreServices/Finder.app', pid: 1 }, { id: 'com.google.Chrome', name: 'Chrome', path: '/Applications/Google Chrome.app', pid: 9 }]),
       '102400 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n 204800 /Applications/Google Chrome.app/Contents/Frameworks/Helper\n 1 /usr/bin/x'
     )
-    expect(out).toEqual([{ id: 'com.google.Chrome', name: 'Chrome', path: '/Applications/Google Chrome.app', mb: 300, pids: [9] }])
+    expect(out).toEqual([{ id: 'com.google.Chrome', name: 'Chrome', path: '/Applications/Google Chrome.app', mb: 300, pids: [9], window: true }])
   })
 })
 

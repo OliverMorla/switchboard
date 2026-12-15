@@ -83,7 +83,7 @@ import { imageType, LineStore } from './store'
 import { PeerProbe, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
-import { AgentMemoryCap, applyWslDefault, CAP_STEPS, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, windowsDefaultFor, wslCapGb } from './memory'
+import { AgentMemoryCap, applyWslDefault, CAP_STEPS, ensureReclaim, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, sharedDefaultFor, sharedWindowsLimit, windowsDefaultFor, wslCapGb } from './memory'
 import { placeName, ResourceMonitor } from './resources'
 import { gained, Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
 import { systemSpecs } from './specs'
@@ -281,7 +281,10 @@ export class Hub extends EventEmitter<HubEvents> {
       wslCapGb: (await hasWsl()) ? wslCapGb() : null,
       owners: { roots: new Map(live.flatMap((x) => (x.pid && !x.inWsl ? [[x.pid, x.id] as const] : []))), ids: new Set(live.map((x) => x.id)) }
     }
-  }, { every: () => (this.modes.mode === 'game' ? 15_000 : 3000) })
+  }, { every: () => (this.modes.mode === 'game' || this.modes.mode === 'focus' ? 15_000 : 3000) })
+  /** The budget lines on Windows and WSL share, GB: 0 while they have caps of their own, or there's no WSL. */
+  private sharedGb = 0
+  private sharedAt = 0
   /** Work and gaming mode (Settings → Performance). */
   private modes: Modes
   /** Which budget notices went out today. */
@@ -440,6 +443,41 @@ export class Hub extends EventEmitter<HubEvents> {
     this.config.save()
   }
 
+  /**
+   * Once per start, on a Windows PC with WSL: the shared budget (Settings → Limits), unless someone
+   * chose two caps. The first time it's on, WSL's size in .wslconfig becomes the budget, replacing
+   * any size picked before, and WSL is told to give back memory it only keeps as cache.
+   */
+  private async settleMemory(): Promise<void> {
+    const o = this.config.data.options
+    if (!this.memCap.supported) return
+    if (!(await hasWsl())) return void (await this.settleWslMemory())
+    const gb = o.memorySharedGb ?? sharedDefaultFor(os.totalmem() / GiB)
+    if (!gb) return void (await this.settleWslMemory())
+    if (!o.memorySharedSet)
+      try {
+        setWslMemory(gb)
+        ensureReclaim()
+        o.memorySharedSet = o.wslMemorySet = true
+        this.config.save()
+        this.log('system', 'memory', `Lines on Windows and WSL now share ${gb} GB of memory; WSL can use all of it from its next start`)
+      } catch {
+        // .wslconfig can't be written now: the budget still holds on Windows' side; written next start.
+      }
+    this.sharedGb = gb
+    this.memCap.setLimit(gb)
+    await this.rebalance(true)
+  }
+
+  /** Under a shared budget: lines on Windows get what WSL leaves of it (every 10 s, and on a change). */
+  private async rebalance(now = false): Promise<void> {
+    if (!this.sharedGb) return
+    const held = await this.memCap.wslHeld()
+    if (held === null || !this.sharedGb) return
+    const want = sharedWindowsLimit(this.sharedGb, held / GiB)
+    if (now || Math.abs(want - this.memCap.limitGb) >= 1) this.memCap.setLimit(want)
+  }
+
   async start(): Promise<void> {
     await loadShellEnv()
     this.loadAgents()
@@ -463,7 +501,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.ticker = setInterval(() => this.tick(), 200)
     this.slow = setInterval(() => this.slowTick(), 3000)
     this.memCap.setLimit(this.config.data.options.memoryWindowsGb ?? windowsDefaultFor(os.totalmem() / GiB))
-    void this.settleWslMemory()
+    void this.settleMemory()
     if (this.config.data.remote.enabled) void this.setRemote(true, this.config.data.remote.mode)
     for (const p of this.config.data.people) this.history.prune(p.id)
     void this.scanProjects(admin.id)
@@ -1900,7 +1938,7 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'storage':
         return this.send(c, { t: 'storage', rid: num(m.rid, 0), rows: await this.storageRows(me) })
       case 'memory':
-        return this.send(c, { t: 'memory', rid: num(m.rid, 0), info: await memoryInfo(this.memCap) })
+        return this.send(c, { t: 'memory', rid: num(m.rid, 0), info: await memoryInfo(this.memCap, this.sharedGb) })
       case 'resources':
         return this.send(c, { t: 'resources', rid: num(m.rid, 0), info: this.readingsFor(c, await this.resources.read(m.busy === true)) })
       case 'watchResources':
@@ -1913,6 +1951,27 @@ export class Hub extends EventEmitter<HubEvents> {
         const gb = (v: unknown): number | undefined => (typeof v === 'number' && CAP_STEPS.includes(v) ? v : undefined)
         const win = gb(m.windowsGb)
         const wsl = gb(m.wslGb)
+        const shared = gb(m.sharedGb)
+        if (shared !== undefined) {
+          if (!(await hasWsl())) fail('Sharing needs WSL on this computer; the cap on lines on Windows is all there is.')
+          const o = this.config.data.options
+          if (shared)
+            try {
+              setWslMemory(shared)
+              ensureReclaim()
+            } catch (e) {
+              fail(`Couldn’t write .wslconfig: ${(e as Error).message}`)
+            }
+          o.memorySharedGb = shared
+          if (shared) o.memorySharedSet = o.wslMemorySet = true
+          this.config.save()
+          this.sharedGb = shared
+          if (shared) {
+            this.memCap.setLimit(shared)
+            await this.rebalance(true)
+          } else this.memCap.setLimit(o.memoryWindowsGb ?? windowsDefaultFor(os.totalmem() / GiB))
+          this.log('system', 'memory', shared ? `Lines on Windows and WSL share ${shared} GB of memory (WSL’s part from its next start)` : 'Lines on Windows and WSL have caps of their own again', { by: c })
+        } else if (this.sharedGb && (win !== undefined || wsl !== undefined)) fail('Lines on Windows and WSL share one budget now: change that, or turn sharing off first.')
         if (win !== undefined) {
           this.config.data.options.memoryWindowsGb = win
           this.config.save()
@@ -1929,7 +1988,7 @@ export class Hub extends EventEmitter<HubEvents> {
           this.config.save()
           this.log('system', 'memory', wsl ? `Set WSL’s memory to ${wsl} GB (from its next start)` : 'Gave WSL its default memory back (from its next start)', { by: c })
         }
-        return this.send(c, { t: 'memory', rid: num(m.rid, 0), info: await memoryInfo(this.memCap) })
+        return this.send(c, { t: 'memory', rid: num(m.rid, 0), info: await memoryInfo(this.memCap, this.sharedGb) })
       }
       case 'purgeChats': {
         const rid = num(m.rid, 0)
@@ -2434,8 +2493,8 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         const was = this.modes.mode
         const message = await this.modes.set({
-          ...(m.mode === 'normal' || m.mode === 'work' || m.mode === 'game' ? { mode: m.mode } : {}),
-          ...(m.which === 'work' || m.which === 'game' ? { which: m.which } : {}),
+          ...(m.mode === 'normal' || m.mode === 'work' || m.mode === 'game' || m.mode === 'focus' ? { mode: m.mode } : {}),
+          ...(m.which === 'work' || m.which === 'game' || m.which === 'focus' ? { which: m.which } : {}),
           ...(m.items && typeof m.items === 'object' ? { items: m.items } : {}),
           ...(Array.isArray(m.apps) ? { apps: m.apps } : {})
         })
@@ -3328,7 +3387,11 @@ export class Hub extends EventEmitter<HubEvents> {
       this.staleCheckedAt = now
       void this.pauseStale(now)
     }
-    const gitEvery = this.modes.mode === 'game' ? 20_000 : 4000
+    if (this.sharedGb && now - this.sharedAt > 10_000) {
+      this.sharedAt = now
+      void this.rebalance()
+    }
+    const gitEvery = this.modes.mode === 'game' || this.modes.mode === 'focus' ? 20_000 : 4000
     for (const s of this.sessions.values()) {
       // Its folder is on another computer, and its screen isn't kept.
       if (!s.alive || s.base.ssh) continue
@@ -5784,7 +5847,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 9,
+      api: 10,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

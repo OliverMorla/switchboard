@@ -10,6 +10,7 @@ import { Avatar } from '../People'
 import { openRemoved } from '../Removed'
 import { ResourceDetails, ResourceStrip } from '../Resources'
 import { Sheet, SheetRow } from './Sheet'
+import { MODE_NAME } from '@/lib/modes'
 
 const THEMES: [ThemePref, string, ReactNode][] = [
   ['system', 'Auto', <Smartphone key="a" size={17} aria-hidden />],
@@ -84,7 +85,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
                 </SheetRow>
               )}
               {(h.api ?? 1) >= 5 && (
-                <SheetRow icon={<Gauge size={20} />} hint={h.mode === 'game' ? 'Gaming mode is on' : h.mode === 'work' ? 'Work mode is on' : undefined} onClick={go(() => set({ settings: 'performance' }))}>
+                <SheetRow icon={<Gauge size={20} />} hint={h.mode && h.mode !== 'normal' ? `${MODE_NAME[h.mode] ?? 'A'} mode is on` : undefined} onClick={go(() => set({ settings: 'performance' }))}>
                   Modes and specs
                 </SheetRow>
               )}

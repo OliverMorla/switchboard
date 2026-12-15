@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Command, defaultFilter } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck, Zap } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
-import type { Project, SessionInfo } from '@shared/protocol'
+import type { PerfOn, Project, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, targetLabel, targets, useProjectList } from '@/lib/lines'
-import { pickMode, useHasModes } from '@/lib/modes'
+import { MODE_NAME, pickMode, useHasModes, useModesOn } from '@/lib/modes'
 import { kindMeta, parseMention } from '@shared/kinds'
 import { deviceInfo } from '@/lib/device'
 import { hasPanel, openLink, togglePanelFocus } from '@/lib/browser'
@@ -27,6 +27,9 @@ import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
 
 const HISTORY = 'this text in the history: '
 const WSL_DOWN = 'wsl is not answering'
+
+/** What each mode answers to in the palette. */
+const PALETTE_WORDS: Record<PerfOn, string> = { game: 'gaming game fps boost', focus: 'focus coding gaming both close chrome discord vpn', work: 'work agent awake' }
 
 export function CommandPalette() {
   const mode = useStore((s) => s.palette)
@@ -67,6 +70,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const many = useStore((s) => s.people.length > 1)
   const host = useStore((s) => s.hub)
   const modes = useHasModes()
+  const modesOn = useModesOn()
   const sshHosts = useSshHosts()
   const canWsl = useCanWsl()
   const repo = useRepo(focusedId ?? '', !!focusedId)
@@ -351,11 +355,11 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 </Command.Item>
               )}
               {modes &&
-                (['game', 'work'] as const).map((m) => (
-                  <Command.Item key={m} value={`${m === 'game' ? 'gaming game fps boost' : 'work agent awake'} mode performance turn ${host?.mode === m ? 'off' : 'on'}`} onSelect={run(() => pickMode(host?.mode === m ? 'normal' : m))}>
-                    {m === 'game' ? <Gamepad2 size={15} /> : <Hammer size={15} />}
+                modesOn.map((m) => (
+                  <Command.Item key={m} value={`${PALETTE_WORDS[m]} mode performance turn ${host?.mode === m ? 'off' : 'on'}`} onSelect={run(() => pickMode(host?.mode === m ? 'normal' : m))}>
+                    {m === 'game' ? <Gamepad2 size={15} /> : m === 'focus' ? <Zap size={15} /> : <Hammer size={15} />}
                     <span className="flex-1">
-                      Turn {host?.mode === m ? 'off' : 'on'} {m === 'game' ? 'gaming' : 'work'} mode
+                      Turn {host?.mode === m ? 'off' : 'on'} {MODE_NAME[m].toLowerCase()} mode
                     </span>
                   </Command.Item>
                 ))}

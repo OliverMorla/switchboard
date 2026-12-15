@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { PerfMode, PerfState } from '@shared/protocol'
+import type { PerfMode, PerfOn, PerfState } from '@shared/protocol'
 import { hub } from './client'
 import { toast, useStore } from './store'
 
@@ -10,7 +10,12 @@ interface Modes {
 }
 export const useModes = create<Modes>(() => ({ state: null, busy: false }))
 
-export const MODE_NAME: Record<PerfMode, string> = { normal: 'Standard', work: 'Work', game: 'Gaming' }
+export const MODE_NAME: Record<PerfMode, string> = { normal: 'Standard', work: 'Work', game: 'Gaming', focus: 'Focus' }
+
+/** The modes this hub has that change something, in the order they're offered (focus from hub API 10). */
+export const useModesOn = (): PerfOn[] => useStore((s) => ((s.hub?.api ?? 1) >= 10 ? ON_ALL : ON_OLD))
+const ON_ALL: PerfOn[] = ['game', 'focus', 'work']
+const ON_OLD: PerfOn[] = ['game', 'work']
 
 /** This hub has modes, and you manage its computer. */
 export const useHasModes = (): boolean => useStore((s) => (s.hub?.api ?? 1) >= 5 && !!s.me?.admin)

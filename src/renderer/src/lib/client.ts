@@ -9,6 +9,7 @@ import {
   type RemovedLine,
   type MemoryInfo,
   type PerfMode,
+  type PerfOn,
   type PerfState,
   type SystemSpecs,
   type StorageRow,
@@ -767,7 +768,7 @@ class HubClient {
   memory(): Promise<MemoryInfo | null> {
     return this.request((rid) => ({ t: 'memory', rid }))
   }
-  setMemory(caps: { windowsGb?: number; wslGb?: number }): Promise<MemoryInfo | null> {
+  setMemory(caps: { windowsGb?: number; wslGb?: number; sharedGb?: number }): Promise<MemoryInfo | null> {
     return this.request((rid) => ({ t: 'setMemory', rid, ...caps }))
   }
   /** What the hub's computer is made of. */
@@ -789,7 +790,7 @@ class HubClient {
     return this.request((rid) => ({ t: 'perf', rid }))
   }
   /** Switch modes, or change what one does. Can take a while: the computer may ask for permission. */
-  setPerf(o: { mode?: PerfMode; which?: 'work' | 'game'; items?: Record<string, boolean>; apps?: string[] }): Promise<{ state: PerfState; message?: string } | null> {
+  setPerf(o: { mode?: PerfMode; which?: PerfOn; items?: Record<string, boolean>; apps?: string[] }): Promise<{ state: PerfState; message?: string } | null> {
     return this.request((rid) => ({ t: 'setPerf', rid, ...o }))
   }
   watchResources(on: boolean): void {

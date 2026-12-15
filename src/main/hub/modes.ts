@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { PerfApp, PerfItem, PerfMode, PerfState } from '../../shared/protocol'
+import type { PerfApp, PerfItem, PerfMode, PerfOn, PerfState } from '../../shared/protocol'
 import { spawnWinHelper, type WinHelper } from '../winhelper'
 import { diag } from './diag'
 import { encoded, psQuote } from './editors'
@@ -11,12 +11,15 @@ import { childEnv } from './env'
 import { runningDistro } from './memory'
 
 /**
- * Work and gaming mode: a set of changes to this computer that stays until you pick another mode,
- * restarts included.
+ * Work, gaming and focus mode: a set of changes to this computer that stays until you pick another
+ * mode, restarts included. Focus is coding and gaming at once: lines keep working behind the game,
+ * and programs you don't need close, NordVPN and Parsec with their services.
  *
  * Every change is one Windows and macOS offer in their own settings, and each can be turned off.
  * What was there before is written to disk before it's changed, and put back when you leave the mode,
- * unless you've changed it yourself since. Security, updates, sound and networking are never touched.
+ * unless you've changed it yourself since. Security, updates and sound are never touched; networking
+ * only by stopping NordVPN, which the owner asked for, and which is put back at once if the internet
+ * goes with it.
  */
 
 export interface Sys {
@@ -29,6 +32,8 @@ export interface Sys {
   /** Start a program on its own. */
   launch(file: string): Promise<boolean>
   wait(ms: number): Promise<void>
+  /** Does the internet answer? */
+  online(): Promise<boolean>
 }
 
 /** What modes do with lines; the hub does it. */
@@ -48,7 +53,7 @@ export interface Lines {
   live(): number
 }
 
-type On = 'work' | 'game'
+type On = PerfOn
 interface Plan {
   /** What to put back later. Left out: there's nothing to do, and `note` says why. */
   saved?: unknown
@@ -68,7 +73,15 @@ interface Step {
   apply?: (saved: never) => Promise<void>
   undo?: (saved: never) => Promise<void>
   /** Needs an administrator: scripts run together behind one prompt, then `check` looks whether they worked. */
-  admin?: { on: (saved: never) => string; off: (saved: never) => string; check: (saved: never, on: boolean) => Promise<boolean> }
+  admin?: {
+    on: (saved: never) => string
+    off: (saved: never) => string
+    check: (saved: never, on: boolean) => Promise<boolean>
+    /** After it took: a reason to put it back right away (behind a second prompt), or nothing. */
+    after?: (saved: never) => Promise<string | undefined>
+    /** After it was put back: anything left to do as you, not as administrator (open a program again). */
+    reopen?: (saved: never) => Promise<void>
+  }
 }
 
 // ── Reading what the tools say ──────────────────────────────────────────────
@@ -125,16 +138,37 @@ interface Service {
   delayed: boolean
   running: boolean
 }
+
+/**
+ * Programs that run services of their own, which focus mode stops and starts again afterwards. Their
+ * windows and tray icons go with them. NordVPN's three keep the VPN, its threat protection and its
+ * updates going; Parsec's starts its app for remote access, which Switchboard's own screen sharing
+ * replaces. Nothing outside this list reaches the administrator's script.
+ */
+export const VENDORS = [
+  { name: 'NordVPN', services: ['nordvpn-service', 'nordsec-threatprotection-service', 'NordUpdaterService'], apps: ['NordVPN'] },
+  { name: 'Parsec', services: ['Parsec'], apps: ['parsecd'] }
+] as const
+const VENDOR_SERVICES: readonly string[] = VENDORS.flatMap((v) => v.services)
+const VENDOR_APPS: readonly string[] = VENDORS.flatMap((v) => v.apps)
+
 /** Only these services and Windows' own start types ever reach the administrator's script, whatever the saved file says. */
-export function servicesScript(list: Service[], on: boolean): string {
+export function servicesScript(list: Service[], on: boolean, allowed: readonly string[] = SERVICES): string {
   return list
-    .filter((s) => (SERVICES as readonly string[]).includes(s.name))
+    .filter((s) => allowed.includes(s.name))
     .map((s) =>
       on
         ? `sc.exe config ${s.name} start= disabled | Out-Null; Stop-Service -Name ${s.name} -Force -NoWait`
         : `sc.exe config ${s.name} start= ${s.start === 3 ? 'demand' : s.delayed ? 'delayed-auto' : 'auto'} | Out-Null${s.running ? `; Start-Service -Name ${s.name}` : ''}`
     )
     .join('\n')
+}
+
+/** Stopping NordVPN and Parsec: their programs first (as clicking Quit would, they have nothing to save), then the services. */
+export function vendorsScript(v: { services: Service[]; apps: string[] }, on: boolean): string {
+  const apps = (v.apps ?? []).filter((a) => VENDOR_APPS.includes(a))
+  const quit = on && apps.length ? [`Stop-Process -Name ${apps.join(',')} -Force -ErrorAction SilentlyContinue`] : []
+  return [...quit, servicesScript(v.services ?? [], on, VENDOR_SERVICES)].filter(Boolean).join('\n')
 }
 
 // ── Programs to close ───────────────────────────────────────────────────────
@@ -145,10 +179,15 @@ interface App {
   path: string
   mb: number
   pids: number[]
+  /** It has a window open; false: it's only in the tray. */
+  window: boolean
 }
 
-/** Programs with no window that people still know they run. */
-const TRAY = /^(onedrive|dropbox|googledrivefs|ms-teams|teams|slack|docker desktop|creative cloud|icloud(drive|home|services)?|steamwebhelper)$/i
+/** Programs with no window that people still know they run. Chat apps keep running in the tray when you close them. */
+const TRAY = /^(onedrive|dropbox|googledrivefs|ms-teams|teams|slack|discord|telegram|docker desktop|creative cloud|icloud(drive|home|services)?|steamwebhelper)$/i
+
+/** What focus mode closes until you pick for yourself: the browser and chat apps (Windows ids, then the Mac's). */
+export const FOCUS_APPS = ['chrome.exe', 'discord.exe', 'telegram.exe', 'com.google.Chrome', 'com.hnc.Discord', 'ru.keepcoder.Telegram', 'org.telegram.desktop']
 
 const WIN_APPS = `
 $ErrorActionPreference = 'SilentlyContinue'
@@ -176,7 +215,8 @@ export function windowsApps(json: string, self: string): App[] {
     if (was) {
       was.mb += a.mb ?? 0
       was.pids.push(...(a.pids ?? []))
-    } else by.set(id, { id, name: a.name?.trim() || a.exe, path: a.path, mb: a.mb ?? 0, pids: [...(a.pids ?? [])] })
+      was.window ||= !!a.window
+    } else by.set(id, { id, name: a.name?.trim() || a.exe, path: a.path, mb: a.mb ?? 0, pids: [...(a.pids ?? [])], window: !!a.window })
   }
   return [...by.values()].sort((a, b) => b.mb - a.mb)
 }
@@ -211,7 +251,7 @@ export function macApps(json: string, ps: string): App[] {
     .flatMap((a) => {
       if (!a.id || !a.path || !a.pid || a.id === 'com.apple.finder' || /switchboard|electron/i.test(`${a.id} ${a.name}`)) return []
       const kb = procs.filter((p) => p.path.startsWith(`${a.path}/`)).reduce((n, p) => n + p.kb, 0)
-      return [{ id: a.id, name: a.name || a.id, path: a.path, mb: Math.round(kb / 1024), pids: [a.pid] }]
+      return [{ id: a.id, name: a.name || a.id, path: a.path, mb: Math.round(kb / 1024), pids: [a.pid], window: true }]
     })
     .sort((a, b) => b.mb - a.mb)
 }
@@ -270,6 +310,11 @@ export const realSys = (): Sys => {
     memGb: os.totalmem() / 1024 ** 3,
     run,
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    // Windows' own check for "connected to the internet" (NCSI), answered by Microsoft.
+    online: () =>
+      fetch('http://www.msftconnecttest.com/connecttest.txt', { signal: AbortSignal.timeout(5000) })
+        .then((r) => r.ok)
+        .catch(() => false),
     elevate: async (what) => {
       if (process.platform === 'win32') {
         const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded(`${ADMIN_START}\n$ErrorActionPreference='SilentlyContinue'\n${what}`)]
@@ -304,7 +349,11 @@ async function appsOpen(sys: Sys): Promise<App[]> {
   return macApps(apps.out, ps.out)
 }
 
-/** Ask these to close, as clicking their X would. Never by force: one that asks about unsaved work stays open. */
+/**
+ * Ask these to close, as clicking their X would. One that asks about unsaved work keeps its window
+ * and stays open. One left with no window at all is only in the tray (Discord, Telegram, Chrome with
+ * background apps on), which a click can't reach: that one is ended.
+ */
 async function closeApps(sys: Sys, apps: App[]): Promise<{ closed: App[]; open: App[] }> {
   if (!apps.length) return { closed: [], open: [] }
   if (sys.platform === 'darwin') await sys.run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macQuit(apps.flatMap((a) => a.pids))])
@@ -314,15 +363,41 @@ async function closeApps(sys: Sys, apps: App[]): Promise<{ closed: App[]; open: 
       apps.map((a) => (a.id === 'onedrive.exe' ? sys.run(a.path, ['/shutdown']) : sys.run('taskkill.exe', ['/IM', a.id])))
     )
   let open = apps
+  let now: App[] = []
+  const look = async (): Promise<void> => {
+    now = await appsOpen(sys)
+    const ids = new Set(now.map((a) => a.id))
+    open = apps.filter((a) => ids.has(a.id))
+  }
   for (let i = 0; i < 4 && open.length; i++) {
     await sys.wait(1500)
-    const now = new Set((await appsOpen(sys)).map((a) => a.id))
-    open = apps.filter((a) => now.has(a.id))
+    await look()
+  }
+  if (sys.platform === 'win32') {
+    const tray = open.filter((a) => a.id !== 'onedrive.exe' && now.some((n) => n.id === a.id && !n.window))
+    if (tray.length) {
+      await Promise.all(tray.map((a) => sys.run('taskkill.exe', ['/F', '/IM', a.id])))
+      await sys.wait(800)
+      await look()
+    }
   }
   return { closed: apps.filter((a) => !open.includes(a)), open }
 }
 
 // ── What each mode does ─────────────────────────────────────────────────────
+
+interface VendorSaved {
+  services: Service[]
+  /** Programs to end first (process names), and where the open ones live, to open them again. */
+  apps: string[]
+  open?: { name: string; path: string }[]
+  /** The internet answered before. */
+  online?: boolean
+}
+const VENDOR_LOOK = `$ErrorActionPreference = 'SilentlyContinue'
+$me = (Get-Process -Id $PID).SessionId
+ConvertTo-Json -Compress -InputObject @(Get-Process -Name ${VENDORS.flatMap((v) => v.apps).join(',')} | Where-Object { $_.SessionId -eq $me -and $_.Path } | ForEach-Object { [ordered]@{ name = $_.ProcessName; path = $_.Path } })
+`
 
 const GAMEBAR = 'HKCU\\Software\\Microsoft\\GameBar'
 const GAMEDVR = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR'
@@ -350,10 +425,10 @@ function setting(sys: Sys, key: string, name: string, value: number, already: st
 
 function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
   const win = sys.platform === 'win32'
-  const services = async (): Promise<Service[]> =>
+  const services = async (names: readonly string[] = SERVICES): Promise<Service[]> =>
     (
       await Promise.all(
-        SERVICES.map(async (name): Promise<Service | null> => {
+        names.map(async (name): Promise<Service | null> => {
           const key = (await sys.run('reg.exe', ['query', `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${name}`])).out
           const start = parseDword(key, 'Start')
           if (start === null) return null
@@ -375,9 +450,9 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
     {
       id: 'lines',
       label: 'Pause agent lines',
-      hint: 'Idle ones pause now and busy ones when they finish, with anything they started. They carry on where they were when you leave gaming mode.',
+      hint: 'Idle ones pause now and busy ones when they finish, with anything they started. They carry on where they were when you leave the mode.',
       platforms: ['win32', 'darwin', 'linux'],
-      modes: { game: true },
+      modes: { game: true, focus: false },
       plan: async () => ({ saved: [] }),
       undo: async (ids: string[]) => lines.resume(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [])
     },
@@ -386,7 +461,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Let games go first',
       hint: win ? 'Lines still working on Windows get the processor only when the game leaves some. Lines in WSL aren’t affected.' : 'Lines still working move to the Mac’s smaller cores.',
       platforms: ['win32', 'darwin'],
-      modes: { game: true },
+      modes: { game: true, focus: true },
       plan: async () => ({ saved: {} }),
       apply: () => lines.calm(true),
       undo: () => lines.calm(false)
@@ -396,7 +471,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Fastest power plan',
       hint: 'So the processor doesn’t slow down between frames or builds. Uses more electricity.',
       platforms: ['win32'],
-      modes: { game: true, work: false },
+      modes: { game: true, focus: true, work: false },
       plan: async () => {
         const list = await plans()
         const best = bestPlan(list, cpu)
@@ -413,7 +488,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Windows Game Mode',
       hint: 'Windows puts the game first, and holds back driver installs and restart prompts while it runs.',
       platforms: ['win32'],
-      modes: { game: true },
+      modes: { game: true, focus: true },
       ...setting(sys, GAMEBAR, 'AutoGameModeEnabled', 1, 'Already on.', 1)
     },
     {
@@ -421,15 +496,15 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'No background recording',
       hint: 'Turns off “Record what happened”, which films every game all the time. Starting a recording yourself still works.',
       platforms: ['win32'],
-      modes: { game: true },
+      modes: { game: true, focus: true },
       ...setting(sys, GAMEDVR, 'HistoricalCaptureEnabled', 0, 'Already off.', 0)
     },
     {
       id: 'services',
       label: 'Stop background services',
-      hint: 'Only Microsoft ones that are safe to do without: file indexing, preloading programs (with 16 GB or more), usage reporting, compatibility scans and offline maps. They stay off until you leave gaming mode, also after a restart. Mostly fewer stutters; searching for files is slower meanwhile.',
+      hint: 'Only Microsoft ones that are safe to do without: file indexing, preloading programs (with 16 GB or more), usage reporting, compatibility scans and offline maps. They stay off until you leave the mode, also after a restart. Mostly fewer stutters; searching for files is slower meanwhile.',
       platforms: ['win32'],
-      modes: { game: true },
+      modes: { game: true, focus: true },
       plan: async () => {
         const list = (await services()).filter((s) => (s.start === 2 || s.start === 3) && (s.name !== 'SysMain' || sys.memGb >= SYSMAIN_MIN_GB))
         return list.length ? { saved: list } : { note: 'Already off.' }
@@ -440,6 +515,47 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
         check: async (s: Service[], on) => {
           const now = await services()
           return s.every((x) => !(SERVICES as readonly string[]).includes(x.name) || (now.find((n) => n.name === x.name)?.start === 4) === on)
+        }
+      }
+    },
+    {
+      id: 'vendors',
+      label: 'Close NordVPN and Parsec',
+      hint: 'Their apps close and their services stop, NordVPN’s threat protection and updates included, until you leave the mode, also after a restart. Then they start again. If the internet goes with NordVPN (its kill switch), it’s put back at once.',
+      platforms: ['win32'],
+      modes: { focus: true, game: false },
+      plan: async () => {
+        const list = (await services(VENDOR_SERVICES)).filter((x) => x.start === 2 || x.start === 3 || x.running)
+        const r = await sys.run('powershell.exe', script(VENDOR_LOOK), 15_000)
+        let open: { name: string; path: string }[] = []
+        try {
+          open = (JSON.parse(r.out.slice(Math.max(0, r.out.indexOf('[')))) as { name?: string; path?: string }[]).flatMap((a) => (a.name && a.path && VENDOR_APPS.includes(a.name) ? [{ name: a.name, path: a.path }] : []))
+        } catch {
+          /* none open */
+        }
+        if (!list.length && !open.length) return { note: (await services(VENDOR_SERVICES)).length ? 'Already off.' : 'Neither is on this PC.' }
+        return { saved: { services: list, apps: [...new Set(open.map((a) => a.name))], open, online: await sys.online() } }
+      },
+      admin: {
+        on: (v: VendorSaved) => vendorsScript(v, true),
+        off: (v: VendorSaved) => vendorsScript(v, false),
+        check: async (v: VendorSaved, on) => {
+          const now = await services(VENDOR_SERVICES)
+          return (v.services ?? []).every((x) => !VENDOR_SERVICES.includes(x.name) || (now.find((n) => n.name === x.name)?.start === 4) === on)
+        },
+        after: async (v: VendorSaved) => {
+          if (!v.online || !(v.services ?? []).some((x) => x.name === 'nordvpn-service')) return undefined
+          for (let i = 0; i < 3; i++) {
+            if (await sys.online()) return undefined
+            await sys.wait(2000)
+          }
+          return 'Without NordVPN this PC lost the internet, so it’s back on. Turn off its kill switch in NordVPN’s settings to use this.'
+        },
+        reopen: async (v: VendorSaved) => {
+          // Parsec's service opens its app by itself; NordVPN's window has to be opened again.
+          await sys.wait(1500)
+          const r = await sys.run('powershell.exe', script(VENDOR_LOOK), 15_000)
+          for (const a of v.open ?? []) if (a.name === 'NordVPN' && !r.out.includes(`"${a.name}"`)) await sys.launch(a.path)
         }
       }
     },
@@ -465,7 +581,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Game Mode for every game',
       hint: 'macOS turns Game Mode on by itself for full-screen games. This keeps it on in a window too. Needs Xcode.',
       platforms: ['darwin'],
-      modes: { game: true },
+      modes: { game: true, focus: true },
       plan: async () => ((await policy()) ? { saved: {} } : { note: 'Xcode isn’t installed, so macOS decides: play in full screen.' }),
       apply: async () => {
         const tool = await policy()
@@ -481,7 +597,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Full power',
       hint: 'Low Power Mode off, and High Power Mode on where the Mac has it.',
       platforms: ['darwin'],
-      modes: { game: true, work: false },
+      modes: { game: true, focus: true, work: false },
       plan: async () => {
         const now = await pmset()
         // Macs with High Power Mode have `powermode` (0 automatic, 1 low, 2 high) instead.
@@ -499,7 +615,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       label: 'Keep the computer awake',
       hint: 'While lines are running it doesn’t go to sleep, so agents finish and you can reach them from your phone. The screen still turns off.',
       platforms: ['win32', 'darwin'],
-      modes: { work: true },
+      modes: { work: true, focus: false },
       plan: async () => ({ saved: {} })
     }
   ]
@@ -516,17 +632,21 @@ interface Stored {
   picks: Record<On, Record<string, boolean>>
   /** Programs gaming mode closes. */
   apps: string[]
+  /** Programs focus mode closes; left out, FOCUS_APPS. */
+  focusApps?: string[]
   /** Changes in effect, with what was there before. */
   saved: Record<string, unknown>
   /** Programs a mode closed, to open again. */
-  closed: { name: string; path: string }[]
+  closed: { id?: string; name: string; path: string }[]
   notes: Record<string, { text: string; failed?: boolean }>
   /** Busy lines to pause once they're done, and what the paused ones held (MB). */
   later?: string[]
   freed?: number
 }
-const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {} }, apps: [], saved: {}, closed: [], notes: {} })
-const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode' }
+const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {}, focus: {} }, apps: [], saved: {}, closed: [], notes: {} })
+const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode', focus: 'Focus mode' }
+/** Modes that close programs. */
+const CLOSES = (m: PerfMode): m is 'game' | 'focus' => m === 'game' || m === 'focus'
 
 /** ", 4.1 GB freed", once it's enough to mention. */
 export const gained = (mb = 0): string => (mb >= 100 ? `, about ${mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb / 10) * 10} MB`} freed` : '')
@@ -537,13 +657,14 @@ function load(file: string): Stored {
     const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Stored>
     const obj = <T extends object>(x: T | undefined, or: T): T => (x && typeof x === 'object' && !Array.isArray(x) ? x : or)
     return {
-      mode: v.mode === 'work' || v.mode === 'game' ? v.mode : 'normal',
+      mode: v.mode === 'work' || v.mode === 'game' || v.mode === 'focus' ? v.mode : 'normal',
       ...(typeof v.since === 'number' ? { since: v.since } : {}),
       seen: v.seen === true,
-      picks: { work: obj(v.picks?.work, {}), game: obj(v.picks?.game, {}) },
+      picks: { work: obj(v.picks?.work, {}), game: obj(v.picks?.game, {}), focus: obj(v.picks?.focus, {}) },
       apps: Array.isArray(v.apps) ? v.apps.filter((x): x is string => typeof x === 'string') : [],
+      ...(Array.isArray(v.focusApps) ? { focusApps: v.focusApps.filter((x): x is string => typeof x === 'string') } : {}),
       saved: obj(v.saved, {}),
-      closed: Array.isArray(v.closed) ? v.closed.filter((x) => typeof x?.path === 'string' && typeof x.name === 'string') : [],
+      closed: Array.isArray(v.closed) ? v.closed.filter((x) => typeof x?.path === 'string' && typeof x.name === 'string' && (x.id === undefined || typeof x.id === 'string')) : [],
       notes: obj(v.notes, {}),
       ...(Array.isArray(v.later) ? { later: v.later.filter((x): x is string => typeof x === 'string') } : {}),
       ...(typeof v.freed === 'number' ? { freed: v.freed } : {})
@@ -631,6 +752,21 @@ export class Modes {
     return mode !== 'normal' && step.modes[mode] !== undefined && (this.s.picks[mode][step.id] ?? step.modes[mode]!)
   }
 
+  /** The programs a mode closes. */
+  private appsOf(mode: PerfMode): string[] {
+    return mode === 'game' ? this.s.apps : mode === 'focus' ? (this.s.focusApps ?? FOCUS_APPS) : []
+  }
+
+  /** Open again what a mode closed (these, or all of them), unless it's open already. Says which couldn't. */
+  private async reopen(which = this.s.closed): Promise<string[]> {
+    if (!which.length) return []
+    const open = new Set((await appsOpen(this.sys)).map((a) => a.path))
+    const lost: string[] = []
+    for (const a of which) if (!open.has(a.path) && !(await this.sys.launch(a.path))) lost.push(a.name)
+    this.s.closed = this.s.closed.filter((x) => !which.includes(x))
+    return lost
+  }
+
   async state(): Promise<PerfState> {
     const items = (mode: On): PerfItem[] =>
       this.all.flatMap((s) => {
@@ -639,12 +775,14 @@ export class Modes {
         return [{ id: s.id, label: s.label, hint: s.hint, on: this.wants(s, mode), ...(s.admin ? { admin: true } : {}), ...(this.s.mode === mode && s.id in this.s.saved ? { active: true } : {}), ...(note ? { note: note.text, ...(note.failed ? { failed: true } : {}) } : {}) }]
       })
     const open = await appsOpen(this.sys)
-    const apps: PerfApp[] = open.map(({ id, name, mb }) => ({ id, name, mb, on: this.s.apps.includes(id) }))
+    const focus = this.appsOf('focus')
+    const apps: PerfApp[] = open.map(({ id, name, mb }) => ({ id, name, mb, on: this.s.apps.includes(id), focus: focus.includes(id) }))
     return {
       mode: this.s.mode,
       ...(this.s.since ? { since: this.s.since } : {}),
       work: items('work'),
       game: items('game'),
+      focus: items('focus'),
       apps,
       left: this.all.filter((s) => s.id in this.s.saved && !this.wants(s, this.s.mode)).map((s) => s.label)
     }
@@ -683,10 +821,19 @@ if (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHa
   private async change(c: PerfChange): Promise<string | undefined> {
     const before = this.s.mode
     const had = new Set(this.all.filter((s) => this.wants(s, before)).map((s) => s.id))
-    const hadApps = new Set(this.s.apps)
+    // Programs: a list comes from a client without `which` only from gaming mode's (older apps).
+    const appsFor = c.apps ? (c.which === 'focus' ? 'focus' : 'game') : undefined
+    const hadApps = new Set(this.appsOf(before))
     this.s.seen = true
     if (c.which && c.items) for (const step of this.all) if (step.modes[c.which] !== undefined && typeof c.items[step.id] === 'boolean') this.s.picks[c.which][step.id] = c.items[step.id]!
-    if (c.apps) this.s.apps = c.apps.filter((x) => typeof x === 'string').slice(0, 100)
+    if (c.apps && appsFor) {
+      // The list holds what was open when it was shown: a pick that wasn't open then stays.
+      const shown = new Set((await appsOpen(this.sys)).map((a) => a.id))
+      const kept = this.appsOf(appsFor).filter((id) => !shown.has(id))
+      const list = [...new Set([...c.apps.filter((x) => typeof x === 'string'), ...kept])].slice(0, 100)
+      if (appsFor === 'focus') this.s.focusApps = list
+      else this.s.apps = list
+    }
     const entering = c.mode !== undefined && c.mode !== before
     if (c.mode !== undefined) this.s.mode = c.mode
     if (entering) {
@@ -697,7 +844,7 @@ if (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHa
     this.save()
     this.changed()
     // Changing what a mode that's off would do changes nothing now.
-    if (c.mode === undefined && c.which !== mode && !(c.apps && mode === 'game')) return undefined
+    if (c.mode === undefined && (c.which ?? appsFor) !== mode) return undefined
 
     const done: string[] = []
     const failed: string[] = []
@@ -773,26 +920,43 @@ if (([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHa
         const why = asked === 'yes' ? 'not everything changed' : asked === 'late' ? 'nobody answered the prompt on the computer' : 'permission wasn’t given'
         // Put back, or refused before anything changed: nothing left to remember. Otherwise keep what was there.
         if (on ? asked === 'no' : ok) delete this.s.saved[step.id]
+        if (ok && !on) await step.admin!.reopen?.(saved)?.catch(() => {})
+        if (ok && on) {
+          // It took, but broke something it shouldn't: put it straight back.
+          const wrong = await step.admin!.after?.(saved)
+          if (wrong) {
+            const back = await this.sys.elevate(step.admin!.off(saved))
+            const undone = back === 'yes' && (await step.admin!.check(saved, false))
+            if (undone) {
+              delete this.s.saved[step.id]
+              await step.admin!.reopen?.(saved)?.catch(() => {})
+            }
+            const text = undone ? wrong : `${wrong} Putting it back needs permission: switch modes again to try.`
+            this.s.notes[step.id] = { text, failed: true }
+            failed.push(`${step.label}: ${text}`)
+          }
+        }
         if (ok) continue
         if (on) this.s.notes[step.id] = { text: `${why[0]!.toUpperCase()}${why.slice(1)}.`, failed: true }
         failed.push(on ? `${step.label}: ${why}` : `${step.label} couldn’t be put back: ${why}`)
       }
       this.save()
     }
-    // Programs: closed when gaming starts (or when you tick one while it's on), opened again after.
-    if (mode === 'game') {
-      const want = this.s.apps.filter((id) => entering || !hadApps.has(id))
+    // Programs: closed when gaming or focus starts (or when you tick one while it's on), opened again after.
+    if (CLOSES(mode)) {
+      const list = this.appsOf(mode)
+      // From one of the two straight to the other: what this one leaves open opens again.
+      const lost = entering ? await this.reopen(this.s.closed.filter((x) => x.id && !list.includes(x.id))) : []
+      if (lost.length) failed.push(`couldn’t reopen ${lost.join(', ')}`)
+      const want = list.filter((id) => entering || !hadApps.has(id))
       if (want.length) {
         const r = await closeApps(this.sys, (await appsOpen(this.sys)).filter((a) => want.includes(a.id)))
-        this.s.closed = [...this.s.closed.filter((x) => !r.closed.some((a) => a.path === x.path)), ...r.closed.map(({ name, path }) => ({ name, path }))]
+        this.s.closed = [...this.s.closed.filter((x) => !r.closed.some((a) => a.path === x.path)), ...r.closed.map(({ id, name, path }) => ({ id, name, path }))]
         if (r.closed.length) done.push(`closed ${r.closed.map((a) => a.name).join(', ')}`)
         if (r.open.length) failed.push(`${r.open.map((a) => a.name).join(', ')} stayed open (it may be asking to save)`)
       }
     } else if (this.s.closed.length) {
-      const open = new Set((await appsOpen(this.sys)).map((a) => a.path))
-      const lost: string[] = []
-      for (const a of this.s.closed) if (!open.has(a.path) && !(await this.sys.launch(a.path))) lost.push(a.name)
-      this.s.closed = []
+      const lost = await this.reopen()
       if (lost.length) failed.push(`couldn’t reopen ${lost.join(', ')}`)
     }
     for (const step of this.all) {
