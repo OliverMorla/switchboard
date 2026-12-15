@@ -1,9 +1,13 @@
 // Switchboard's service worker: shows notifications the hub pushes while the app is closed, and
 // answers Allow/Deny on an approval without opening the app (where the phone shows buttons).
 // It keeps one thing: a page that says the computer can't be reached, with a way to try again,
-// instead of the browser's own error. Switchboard itself always comes from the hub.
+// instead of the browser's own error. Switchboard itself always comes from the hub. And, for a moment,
+// what another app shared to Switchboard (Android), until the app has offered it.
 
 const OFFLINE = 'sb-offline-1'
+// Something shared from another app (Android's share sheet, the manifest's share_target), until the app has
+// offered it (src/lib/share.ts reads it back). It goes nowhere until you pick a line, and to the agent only on Send.
+const SHARE = 'sb-share'
 
 self.addEventListener('install', (e) => {
   self.skipWaiting()
@@ -12,7 +16,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) =>
   e.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k !== OFFLINE) await caches.delete(k)
+      for (const k of await caches.keys()) if (k !== OFFLINE && k !== SHARE) await caches.delete(k)
       // The page's request starts while the worker wakes up, not after.
       await self.registration.navigationPreload?.enable().catch(() => {})
       await self.clients.claim()
@@ -35,6 +39,10 @@ async function keepOfflinePage() {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
+  if (e.request.method === 'POST' && url.href === new URL('./share', self.registration.scope).href) {
+    e.respondWith(keepShare(e.request))
+    return
+  }
   // The offline page's own files, which must load while the hub can't be reached.
   const own = url.origin === location.origin && /\/offline(?:\.js|-font\.woff2)$/.exec(url.pathname)
   if (own) {
@@ -52,6 +60,39 @@ self.addEventListener('fetch', (e) => {
     })()
   )
 })
+
+/** Keeps what was shared and opens the app at #share, which offers it. */
+async function keepShare(req) {
+  const home = new URL('./', self.registration.scope).href
+  // Only from the phone's share sheet: a page on another site can't put its words in front of you this way.
+  const from = req.referrer
+  if (from && /^https?:/.test(from) && new URL(from).origin !== location.origin) return Response.redirect(home, 303)
+  try {
+    const form = await req.formData()
+    await caches.delete(SHARE)
+    const c = await caches.open(SHARE)
+    const files = []
+    let dropped = 0
+    for (const f of form.getAll('files')) {
+      if (!(f instanceof File) || !f.size) continue
+      try {
+        await c.put(`./share/file/${files.length}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream' } }))
+        files.push({ name: f.name, type: f.type })
+      } catch {
+        // More than the browser lets this app keep.
+        dropped++
+      }
+    }
+    const said = (k) => {
+      const v = form.get(k)
+      return typeof v === 'string' ? v.slice(0, 100000) : ''
+    }
+    await c.put('./share/meta', new Response(JSON.stringify({ title: said('title'), text: said('text'), url: said('url'), files, dropped }), { headers: { 'Content-Type': 'application/json' } }))
+  } catch {
+    // The app opens without it.
+  }
+  return Response.redirect(home + '#share', 303)
+}
 
 self.addEventListener('push', (e) => {
   let m = {}

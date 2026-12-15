@@ -18,16 +18,16 @@ function Item({ item, which, busy }: { item: PerfItem; which: 'work' | 'game'; b
   return (
     <li className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 text-[13px] text-chalk">
+        <div className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] text-chalk">
           {item.label}
           {item.admin && (
-            <span className="inline-flex items-center gap-1 text-[11.5px] text-fog">
+            <span className="inline-flex items-center gap-1 text-[0.71875rem] text-fog">
               <ShieldCheck size={12} aria-hidden /> asks for permission
             </span>
           )}
         </div>
-        <p className="mt-0.5 max-w-[460px] text-[12px] leading-relaxed text-fog">{item.hint}</p>
-        {item.on && item.note && <p className={`mt-1 text-[12px] ${item.failed ? 'text-danger' : 'text-success'}`}>{item.note}</p>}
+        <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">{item.hint}</p>
+        {item.on && item.note && <p className={`mt-1 text-[0.75rem] ${item.failed ? 'text-danger' : 'text-success'}`}>{item.note}</p>}
       </div>
       <Switch label={item.label} on={item.on} disabled={busy} onChange={(v) => void changeMode({ which, items: { [item.id]: v } })} />
     </li>
@@ -42,15 +42,15 @@ function Apps({ state, busy }: { state: PerfState; busy: boolean }) {
   const toggle = (id: string, on: boolean): void => void changeMode({ which: 'game', apps: [...state.apps.filter((a) => (a.id === id ? on : a.on)).map((a) => a.id)] })
   return (
     <fieldset className="mt-7" disabled={busy}>
-      <legend className="text-[13px] text-chalk">Close these programs</legend>
-      <p className="mt-0.5 max-w-[460px] text-[12px] leading-relaxed text-fog">Open now, largest first. The ones you tick close when gaming mode starts and open again afterwards. Any with unsaved work can still ask first.</p>
+      <legend className="text-[0.8125rem] text-chalk">Close these programs</legend>
+      <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">Open now, largest first. The ones you tick close when gaming mode starts and open again afterwards. Any with unsaved work can still ask first.</p>
       <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
         {shown.map((a) => (
           <li key={a.id}>
-            <label className="flex min-h-9 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-[13px] text-chalk hover:bg-raise phone:min-h-11">
+            <label className="flex min-h-9 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-[0.8125rem] text-chalk hover:bg-raise phone:min-h-11">
               <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--color-flame)]" checked={a.on} onChange={(e) => toggle(a.id, e.target.checked)} />
               <span className="min-w-0 flex-1 truncate">{a.name}</span>
-              <span className="flex-none text-[12px] text-fog tabular-nums">{memText(a.mb)}</span>
+              <span className="flex-none text-[0.75rem] text-fog tabular-nums">{memText(a.mb)}</span>
             </label>
           </li>
         ))}
@@ -82,10 +82,10 @@ function Modes() {
           {(['game', 'work'] as const).map((m) => {
             const Icon = MODE_ICON[m]
             return (
-              <button key={m} aria-pressed={which === m} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[13px] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
+              <button key={m} aria-pressed={which === m} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[0.8125rem] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
                 <Icon size={14} className={mode === m ? 'text-flame' : ''} aria-hidden />
                 {MODE_NAME[m]}
-                {mode === m && <span className="text-[12px] font-normal text-success">On</span>}
+                {mode === m && <span className="text-[0.75rem] font-normal text-success">On</span>}
               </button>
             )
           })}
@@ -94,11 +94,11 @@ function Modes() {
           {busy ? 'Switching…' : on ? `Turn off ${MODE_NAME[which].toLowerCase()} mode` : `Turn on ${MODE_NAME[which].toLowerCase()} mode`}
         </button>
       </div>
-      <p className="mt-3 max-w-[520px] text-[13px] leading-relaxed text-fog" aria-live="polite">
+      <p className="mt-3 max-w-[520px] text-[0.8125rem] leading-relaxed text-fog" aria-live="polite">
         {busy && asks ? `Waiting for the computer. If it asks for permission, allow it${remote ? ` on ${host}’s own screen` : ''}.` : ABOUT[which]}
       </p>
       {!!state?.left.length && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 text-[13px] text-danger" role="alert">
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-[0.8125rem] text-danger" role="alert">
           <span>Not put back yet: {state.left.join(', ')}.</span>
           <button className="btn" disabled={busy} onClick={() => void changeMode({ mode })}>
             Try again
@@ -145,7 +145,7 @@ function Specs() {
             ))}
           </div>
         ) : specs === null ? (
-          <div className="flex items-center gap-3 text-[13px] text-fog">
+          <div className="flex items-center gap-3 text-[0.8125rem] text-fog">
             The computer didn’t answer.
             <button className="btn" onClick={load}>
               Try again
@@ -155,10 +155,10 @@ function Specs() {
           <>
             {specs.tips.length > 0 && (
               <div className="mb-7">
-                <h3 className="text-[13px] font-medium text-chalk">Worth a look yourself</h3>
+                <h3 className="text-[0.8125rem] font-medium text-chalk">Worth a look yourself</h3>
                 <ul className="mt-2 flex flex-col gap-3">
                   {specs.tips.map((t) => (
-                    <li key={t.title} className="max-w-[560px] text-[13px] leading-relaxed text-fog">
+                    <li key={t.title} className="max-w-[560px] text-[0.8125rem] leading-relaxed text-fog">
                       <span className="text-chalk">{t.title}.</span> {t.text}
                     </li>
                   ))}
@@ -168,8 +168,8 @@ function Specs() {
             <div className="flex flex-col gap-6">
               {specs.groups.map((g) => (
                 <section key={g.title}>
-                  <h3 className="mb-1.5 text-[13px] font-medium text-chalk">{g.title}</h3>
-                  <dl className="text-[13px] leading-relaxed">
+                  <h3 className="mb-1.5 text-[0.8125rem] font-medium text-chalk">{g.title}</h3>
+                  <dl className="text-[0.8125rem] leading-relaxed">
                     {g.rows.map((r, i) => (
                       <div key={`${i}:${r.label}`} className="grid gap-x-5 border-t border-rail py-1.5 sm:grid-cols-[220px_minmax(0,1fr)]">
                         <dt className="text-fog">{r.label}</dt>

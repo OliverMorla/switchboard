@@ -53,8 +53,8 @@ export function Line({ id, onBack }: { id: string; onBack: () => void }) {
           <ChevronLeft size={26} />
         </button>
         <div className="min-w-0 flex-1 py-1.5">
-          <h1 className="truncate text-[17px] leading-[22px] font-semibold tracking-[-0.012em]">{s.title}</h1>
-          <p className="flex items-center gap-1.5 text-[14px] leading-5 text-smoke">
+          <h1 className="truncate text-[1.0625rem] leading-[1.375rem] font-semibold tracking-[-0.012em]">{s.title}</h1>
+          <p className="flex items-center gap-1.5 text-[0.875rem] leading-[1.25rem] text-smoke">
             <Mark s={s} />
             <span className="min-w-0 truncate">
               @{s.name}, {status(s)}
@@ -102,16 +102,16 @@ function Bar({ s }: { s: SessionInfo }) {
   if (!ended && !limit && !declined) return null
   return (
     <div className={`flex flex-none items-center gap-3 px-5 pt-3 ${ended ? 'pb-[calc(16px+var(--safe-b))]' : 'pb-2'}`} role="status">
-      <p className="min-w-0 flex-1 text-[15px] leading-snug text-fog">
+      <p className="min-w-0 flex-1 text-[0.9375rem] leading-snug break-words hyphens-auto text-fog">
         {ended ? (s.paused ? 'Paused. Its memory is free again.' : s.restored ? 'Stopped when Switchboard restarted' : 'This line has ended') : limit ? `@${s.name} ${limitLabel(limit)}` : `@${s.name} declined`}
       </p>
       {declined && (
-        <button className="min-h-11 rounded-full px-3 text-[15px] text-fog" onClick={() => hub.dismissLimit(s.id)}>
+        <button className="min-h-11 rounded-full px-3 text-[0.9375rem] text-fog" onClick={() => hub.dismissLimit(s.id)}>
           Dismiss
         </button>
       )}
       <button
-        className="flex min-h-11 flex-none items-center gap-2 rounded-full bg-flame px-5 text-[15px] font-medium text-on-flame transition-transform active:scale-[0.97]"
+        className="flex min-h-11 flex-none items-center gap-2 rounded-full bg-flame px-5 text-[0.9375rem] font-medium text-on-flame transition-transform active:scale-[0.97]"
         onClick={() => (ended ? (s.resumable ? hub.resume(s.id) : hub.restart(s.id)) : limit?.switchTo ? hub.switchModel(s.id) : hub.continueTo(s.id, (limit?.next ?? declined)!.name))}
       >
         {ended ? (

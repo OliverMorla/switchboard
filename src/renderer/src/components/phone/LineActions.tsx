@@ -26,7 +26,7 @@ export function LineActions({ id, onClose, view, onView }: { id: string | null; 
       {s && step === 'rename' && <Rename s={s} close={close} />}
       {s && step === 'continue' && (
         <>
-          <p className="px-3 pb-3 text-[15px] leading-relaxed text-fog">Another agent picks up the work, with a brief of what was done.</p>
+          <p className="px-3 pb-3 text-[0.9375rem] leading-relaxed text-fog">Another agent picks up the work, with a brief of what was done.</p>
           {targets(s).map((t) => {
             const l = targetLabel(t)
             return (
@@ -153,7 +153,7 @@ function Move({ s, close }: { s: SessionInfo; close: () => void }) {
   const exact = s.kind === 'claude' || s.kind === 'codex'
   return (
     <div className="px-2">
-      <p className="pb-5 text-[16px] leading-relaxed text-fog">
+      <p className="pb-5 text-[1rem] leading-relaxed text-fog">
         It starts again there, in the same folder.{s.state === 'working' ? ' This stops what it’s doing now.' : ''}
       </p>
       <button className="wide-btn !justify-center" data-main onClick={() => void go(false)()}>
@@ -202,13 +202,13 @@ function Message({ s, close }: { s: SessionInfo; close: () => void }) {
     <div className="px-2">
       <div className="no-scrollbar -mx-6 flex gap-2 overflow-x-auto px-6 pb-4" role="radiogroup" aria-label="Send to">
         {list.map((t) => (
-          <button key={t.name} role="radio" aria-checked={to === t.name} className={`min-h-11 flex-none rounded-full px-4 text-[15px] font-medium ${to === t.name ? 'bg-flame text-on-flame' : 'bg-raise-2 text-chalk'}`} onClick={() => setTo(t.name)}>
+          <button key={t.name} role="radio" aria-checked={to === t.name} className={`min-h-11 flex-none rounded-full px-4 text-[0.9375rem] font-medium ${to === t.name ? 'bg-flame text-on-flame' : 'bg-raise-2 text-chalk'}`} onClick={() => setTo(t.name)}>
             {targetLabel(t).name}
           </button>
         ))}
       </div>
       <textarea className="w-full rounded-[16px] bg-raise-2 px-4 py-3 leading-normal placeholder:text-smoke" rows={4} aria-label="Message" placeholder="What should it do?" value={text} onChange={(e) => setText(e.target.value)} />
-      <label className="flex min-h-12 items-center gap-3 text-[15px] text-fog">
+      <label className="flex min-h-12 items-center gap-3 text-[0.9375rem] text-fog">
         <input type="checkbox" className="size-5 accent-[var(--color-flame)]" checked={attach} onChange={(e) => setAttach(e.target.checked)} />
         Include @{s.name}’s last reply
       </label>

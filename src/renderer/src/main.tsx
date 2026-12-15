@@ -13,11 +13,13 @@ import { resolveTarget } from './lib/hubs'
 import { isPhone } from './lib/phone'
 import { desktop } from './lib/platform'
 import { isIos, isStandalone, startServiceWorker } from './lib/push'
+import { followTextSize } from './lib/textsize'
 
 const root = document.documentElement
 root.dataset.platform = desktop?.platform ?? 'web'
 if (desktop) root.dataset.desktop = ''
 else {
+  followTextSize(root)
   // A phone or browser has no log of its own, so the hub's takes it. (The desktop app reads its windows' consoles.)
   addEventListener('error', (e) => hub.report(e.error instanceof Error ? (e.error.stack ?? e.message) : e.message))
   addEventListener('unhandledrejection', (e) => hub.report(e.reason instanceof Error ? (e.reason.stack ?? e.reason.message) : String(e.reason)))

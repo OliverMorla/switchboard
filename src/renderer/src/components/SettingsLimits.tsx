@@ -100,7 +100,7 @@ function BudgetSection() {
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-[12.5px] font-medium text-fog">Cap per day (US dollars)</span>
+            <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">Cap per day (US dollars)</span>
             <input
               className="field !w-[160px] tabular-nums"
               inputMode="decimal"
@@ -115,7 +115,7 @@ function BudgetSection() {
             Save
           </button>
         </div>
-        <p className="text-[13px] text-fog" aria-live="polite">
+        <p className="text-[0.8125rem] text-fog" aria-live="polite">
           Today so far: <span className="tabular-nums text-chalk">${o.spentToday.toFixed(2)}</span>
           {o.dailyBudget > 0 ? <span className="text-smoke"> of ${o.dailyBudget.toFixed(2)}</span> : <span className="text-smoke"> (no cap)</span>}
         </p>
@@ -269,7 +269,7 @@ function MemorySection() {
   if (!m.supported)
     return (
       <Section title="Memory for agents">
-        <p className="text-[13px] text-fog">Switchboard can cap how much memory agents take on Windows. It can’t on this computer.</p>
+        <p className="text-[0.8125rem] text-fog">Switchboard can cap how much memory agents take on Windows. It can’t on this computer.</p>
       </Section>
     )
   const used =
@@ -306,11 +306,11 @@ function MemorySection() {
             <CapSelect label="Memory for WSL" value={m.wslGb} start={m.wslDefaultGb} total={m.totalGb} none={`WSL’s own (${gb(Math.round(m.totalGb / 2))})`} disabled={!admin || busy} onChange={(v) => set({ wslGb: v })} />
           </Row>
         )}
-        <p className="max-w-[520px] text-[13px] text-fog" aria-live="polite">
+        <p className="max-w-[520px] text-[0.8125rem] text-fog" aria-live="polite">
           {leftover(m)}
         </p>
         {m.problem && (
-          <p className="text-[13px] text-danger" role="alert">
+          <p className="text-[0.8125rem] text-danger" role="alert">
             The cap on Windows lines isn’t working: {m.problem}
           </p>
         )}
@@ -375,7 +375,7 @@ function KeyRow({ k, set, disabled }: { k: (typeof KEYS)[number]; set: boolean; 
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={`key-${k.id}`} className="text-[13px] text-chalk">
+      <label htmlFor={`key-${k.id}`} className="text-[0.8125rem] text-chalk">
         {k.name} <span className="text-fog">· {k.adds}</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -398,7 +398,7 @@ function KeyRow({ k, set, disabled }: { k: (typeof KEYS)[number]; set: boolean; 
             Remove
           </button>
         )}
-        <a className="text-[12.5px] text-fog underline decoration-rail-2 underline-offset-2 hover:text-chalk" href={k.get} target="_blank" rel="noreferrer">
+        <a className="text-[0.78125rem] text-fog underline decoration-rail-2 underline-offset-2 hover:text-chalk" href={k.get} target="_blank" rel="noreferrer">
           Get a key
         </a>
       </div>

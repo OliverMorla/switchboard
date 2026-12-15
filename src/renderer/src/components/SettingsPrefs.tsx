@@ -59,8 +59,8 @@ export function NotifyTab() {
 
       {tg && (
         <>
-          <div className="mt-7 mb-1 text-[13px] font-medium text-chalk">What to send</div>
-          <p className="mb-3 text-[12.5px] text-fog">To your phones and to Telegram.</p>
+          <div className="mt-7 mb-1 text-[0.8125rem] font-medium text-chalk">What to send</div>
+          <p className="mb-3 text-[0.78125rem] text-fog">To your phones and to Telegram.</p>
           <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
             {EVENTS.map((e) => (
               <Row key={e.k} label={e.label} hint={e.hint}>
@@ -71,10 +71,10 @@ export function NotifyTab() {
         </>
       )}
 
-      <div className="mt-7 mb-1 text-[13px] font-medium text-chalk">Telegram</div>
+      <div className="mt-7 mb-1 text-[0.8125rem] font-medium text-chalk">Telegram</div>
       {!tg?.linked ? (
         <div className="space-y-3">
-          <ol className="list-decimal space-y-1 pl-5 text-[12.5px] leading-relaxed text-fog">
+          <ol className="list-decimal space-y-1 pl-5 text-[0.78125rem] leading-relaxed text-fog">
             <li>
               In Telegram, open{' '}
               <button className="text-flame hover:underline" onClick={() => openOutside('https://t.me/BotFather')}>
@@ -101,7 +101,7 @@ export function NotifyTab() {
           {waiting && (
             <div className="flex flex-wrap items-center gap-5 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
               <QrCard url={waiting} />
-              <div className="max-w-[260px] space-y-2 text-[12.5px] leading-relaxed text-fog">
+              <div className="max-w-[260px] space-y-2 text-[0.78125rem] leading-relaxed text-fog">
                 <p className="text-chalk">Scan with your phone’s camera, then tap Start.</p>
                 <p>On this computer, Open goes to Telegram here instead. The link works once, only for you, for 5 minutes.</p>
                 <p className="flex items-center gap-2 text-smoke">
@@ -110,8 +110,8 @@ export function NotifyTab() {
               </div>
             </div>
           )}
-          {(!admin || !local) && <p className="text-[12px] text-smoke">Link Telegram on the hub computer, from the profile that manages it.</p>}
-          <p className="text-[11.5px] text-smoke">The token stays in Switchboard’s settings on this computer and is never shown again or sent to other devices.</p>
+          {(!admin || !local) && <p className="text-[0.75rem] text-smoke">Link Telegram on the hub computer, from the profile that manages it.</p>}
+          <p className="text-[0.71875rem] text-smoke">The token stays in Switchboard’s settings on this computer and is never shown again or sent to other devices.</p>
         </div>
       ) : (
         <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
@@ -185,10 +185,10 @@ function PushRows() {
       </Row>
       {others.length > 0 && (
         <div>
-          <div className="mb-1.5 text-[12.5px] text-fog">Your other devices with notifications on</div>
+          <div className="mb-1.5 text-[0.78125rem] text-fog">Your other devices with notifications on</div>
           <ul className="flex flex-col gap-1">
             {others.map((d) => (
-              <li key={d.id} className="flex items-center gap-3 text-[13px]">
+              <li key={d.id} className="flex items-center gap-3 text-[0.8125rem]">
                 <span className="min-w-0 flex-1 truncate text-chalk">
                   {d.device} <span className="text-smoke">· since {new Date(d.at).toLocaleDateString()}</span>
                 </span>
@@ -249,7 +249,7 @@ function BrowserPrefs() {
               key={l.id}
               role="radio"
               aria-checked={mode === l.id}
-              className={`rounded-[7px] px-2.5 text-[12px] whitespace-nowrap transition-colors ${mode === l.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+              className={`rounded-[7px] px-2.5 text-[0.75rem] whitespace-nowrap transition-colors ${mode === l.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
               onClick={() => setBrowser({ mode: l.id })}
             >
               {l.label}

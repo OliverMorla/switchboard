@@ -6,8 +6,8 @@ import { setTheme, toggleTheme, useTheme, useThemePref, type ThemePref } from '@
 export function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="px-6 pt-6 pb-2 sm:px-8 sm:pt-7">
-      <h2 className="text-[17px] font-semibold tracking-[-0.015em]">{title}</h2>
-      {hint && <p className="mt-1 max-w-[520px] text-[13px] leading-relaxed text-fog">{hint}</p>}
+      <h2 className="text-[1.0625rem] font-semibold tracking-[-0.015em]">{title}</h2>
+      {hint && <p className="mt-1 max-w-[520px] text-[0.8125rem] leading-relaxed text-fog">{hint}</p>}
       <div className="mt-5">{children}</div>
     </div>
   )
@@ -16,9 +16,9 @@ export function Section({ title, hint, children }: { title: string; hint?: React
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-[12.5px] font-medium text-fog">{label}</span>
+      <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">{label}</span>
       {children}
-      {hint && <span className="mt-1.5 block text-[11.5px] leading-snug text-smoke">{hint}</span>}
+      {hint && <span className="mt-1.5 block text-[0.71875rem] leading-snug text-smoke">{hint}</span>}
     </label>
   )
 }
@@ -46,9 +46,9 @@ export function Row({ label, hint, hintTone, children }: { label: string; hint?:
   return (
     <div className="flex items-center gap-4 phone:flex-wrap phone:gap-y-2.5">
       <div className="flex-1 phone:min-w-[55%]">
-        <div className="text-[13px] text-chalk">{label}</div>
+        <div className="text-[0.8125rem] text-chalk">{label}</div>
         {hint && (
-          <div className={`text-[11.5px] ${hintTone === 'danger' ? 'text-danger' : 'text-smoke'}`} role={hintTone === 'danger' ? 'alert' : undefined}>
+          <div className={`text-[0.71875rem] ${hintTone === 'danger' ? 'text-danger' : 'text-smoke'}`} role={hintTone === 'danger' ? 'alert' : undefined}>
             {hint}
           </div>
         )}
@@ -96,7 +96,7 @@ export function ThemePicker() {
           key={t.id}
           role="radio"
           aria-checked={pref === t.id}
-          className={`flex items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] transition-colors ${pref === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+          className={`flex items-center gap-1.5 rounded-[7px] px-2.5 text-[0.75rem] transition-colors ${pref === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
           onClick={() => setTheme(t.id)}
         >
           {t.icon}

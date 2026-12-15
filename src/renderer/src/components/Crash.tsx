@@ -23,9 +23,9 @@ export class Crash extends Component<{ children: ReactNode }, { error?: Error }>
     return (
       <main role="alert" className="flex min-h-full items-center justify-center p-6 sm:p-8">
         <div className="w-full max-w-[440px]">
-          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-balance">Switchboard couldn’t draw this window.</h1>
-          <p className="mt-3 text-[15px] leading-relaxed text-fog">Your lines are still running. Reload to get back to them. What went wrong is in the logs (Settings → About).</p>
-          <p className="mt-4 max-h-32 overflow-auto rounded-[11px] bg-raise px-4 py-3 text-[13px] break-words text-fog">{error.message}</p>
+          <h1 className="text-[1.375rem] leading-tight font-semibold tracking-[-0.02em] text-balance">Switchboard couldn’t draw this window.</h1>
+          <p className="mt-3 text-[0.9375rem] leading-relaxed text-fog">Your lines are still running. Reload to get back to them. What went wrong is in the logs (Settings → About).</p>
+          <p className="mt-4 max-h-32 overflow-auto rounded-[11px] bg-raise px-4 py-3 text-[0.8125rem] break-words text-fog">{error.message}</p>
           <button className="btn btn-primary mt-6" autoFocus onClick={() => location.reload()}>
             Reload
           </button>

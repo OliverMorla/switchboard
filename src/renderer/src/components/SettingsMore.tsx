@@ -41,7 +41,7 @@ export function PeopleTab() {
             <Plus size={14} /> Add a profile
           </button>
         ))}
-      <p className="mt-5 max-w-[520px] text-[12.5px] leading-relaxed text-smoke">
+      <p className="mt-5 max-w-[520px] text-[0.78125rem] leading-relaxed text-smoke">
         Each person signs in with their own Claude and ChatGPT accounts inside their lines. Personal plans are for one person, so profiles never share a sign-in.
         {!manage && admin && ` ${admin.name} manages profiles on this computer.`}
       </p>
@@ -61,12 +61,12 @@ function PersonRow({ p, me, manage }: { p: PersonInfo; me: PersonInfo; manage: b
       <div className="flex items-center gap-3">
         <Avatar p={p} size={30} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-[13.5px] text-chalk">
+          <div className="flex items-center gap-2 text-[0.84375rem] text-chalk">
             {p.name}
             {p.id === me.id && <span className="tag">You</span>}
             {p.hasPin && <Lock size={11} className="text-smoke" aria-label="Has a PIN" />}
           </div>
-          <div className="text-[12px] text-smoke">{p.admin ? 'Manages this computer' : 'Member'}</div>
+          <div className="text-[0.75rem] text-smoke">{p.admin ? 'Manages this computer' : 'Member'}</div>
         </div>
         {canEdit && (
           <button className="btn btn-ghost !h-8" onClick={() => setEdit((v) => !v)} aria-expanded={edit}>
@@ -85,7 +85,7 @@ function PersonRow({ p, me, manage }: { p: PersonInfo; me: PersonInfo; manage: b
             <input className="field" value={name} maxLength={32} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== p.name && hub.savePerson({ id: p.id, name, color: p.color })} />
           </Field>
           <div>
-            <span className="mb-1.5 block text-[12.5px] font-medium text-fog">Colour</span>
+            <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">Colour</span>
             <div className="flex gap-1.5">
               {PERSON_SWATCHES.map((c) => (
                 <button
@@ -103,7 +103,7 @@ function PersonRow({ p, me, manage }: { p: PersonInfo; me: PersonInfo; manage: b
         </div>
       )}
       {confirm && (
-        <div className="mt-3 flex items-center gap-3 rounded-[9px] bg-danger-soft px-3 py-2.5 text-[12.5px] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
+        <div className="mt-3 flex items-center gap-3 rounded-[9px] bg-danger-soft px-3 py-2.5 text-[0.78125rem] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
           <span className="flex-1">Remove {p.name}? Their lines end and their history is deleted.</span>
           <button className="btn btn-ghost !h-7" onClick={() => setConfirm(false)}>
             Cancel
@@ -202,19 +202,19 @@ export function AgentsTab() {
           <div key={a.id} className={`grid grid-cols-[14px_1fr_auto] items-center gap-3 px-4 py-2.5 ${i ? 'border-t border-rail/70' : ''}`}>
             <span className="agent-dot h-2 w-2 rounded-full" style={{ background: a.color }} />
             <div className="min-w-0">
-              <div className="text-[13px] text-chalk">
-                {a.name} <span className="font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{a.command}</span>
+              <div className="text-[0.8125rem] text-chalk">
+                {a.name} <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{a.command}</span>
               </div>
-              <div className="truncate text-[11.5px] text-smoke">
+              <div className="truncate text-[0.71875rem] text-smoke">
                 {[a.resume && 'Resumes conversations', a.limits && 'Spots usage limits', a.configEnv && `Own sign-in per profile (${a.configEnv})`].filter(Boolean).join(' · ') || 'Starts fresh each time'}
               </div>
             </div>
-            <span className="text-[11.5px] text-smoke">@{a.id}</span>
+            <span className="text-[0.71875rem] text-smoke">@{a.id}</span>
           </div>
         ))}
       </div>
       {!!info?.catalogErrors.length && (
-        <div className="mt-3 rounded-[11px] bg-danger-soft px-4 py-3 text-[12.5px] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
+        <div className="mt-3 rounded-[11px] bg-danger-soft px-4 py-3 text-[0.78125rem] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
           {info.catalogErrors.map((e) => (
             <div key={e}>{e}</div>
           ))}
@@ -248,7 +248,7 @@ export function AgentsTab() {
           </button>
         </Row>
       </div>
-      <p className="mt-4 text-[12.5px] leading-relaxed text-smoke">
+      <p className="mt-4 text-[0.78125rem] leading-relaxed text-smoke">
         From a line, agents can also run <code className="font-[family-name:var(--font-term)] text-fog">sb send codex …</code>, <code className="font-[family-name:var(--font-term)] text-fog">sb status …</code> and{' '}
         <code className="font-[family-name:var(--font-term)] text-fog">sb shot</code>. Run <code className="font-[family-name:var(--font-term)] text-fog">sb help</code> in a line for the list.
       </p>
@@ -275,7 +275,7 @@ export function AboutTab() {
     <Section title="About" hint="Nothing leaves this computer unless you turn on remote access or update checks. No telemetry, no account.">
       <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <Row label="Version" hint={info ? `Hub on ${info.hostname} runs ${info.version}` : undefined}>
-          <span className="font-[family-name:var(--font-term)] text-[12.5px] text-fog">{u?.current ?? info?.version}</span>
+          <span className="font-[family-name:var(--font-term)] text-[0.78125rem] text-fog">{u?.current ?? info?.version}</span>
         </Row>
         {desktop && u && (
           <>
@@ -299,8 +299,8 @@ export function AboutTab() {
         <div className="mt-6 rounded-[12px] px-1">
           <div className="flex items-center gap-4">
             <div className="flex-1">
-              <div className="text-[13px] text-chalk">Restart {info.hostname}</div>
-              <div className="text-[11.5px] text-smoke">Restarts the computer this hub runs on, from wherever you are. Written to Activity.</div>
+              <div className="text-[0.8125rem] text-chalk">Restart {info.hostname}</div>
+              <div className="text-[0.71875rem] text-smoke">Restarts the computer this hub runs on, from wherever you are. Written to Activity.</div>
             </div>
           </div>
           <div className="mt-2">
@@ -312,8 +312,8 @@ export function AboutTab() {
       {desktop && info?.local && me?.admin && (
         <div className="mt-6 flex items-center gap-4 rounded-[12px] px-1">
           <div className="flex-1">
-            <div className="text-[13px] text-chalk">Stop the hub</div>
-            <div className="text-[11.5px] text-smoke">Ends every line on this computer. Agents that support it can resume later.</div>
+            <div className="text-[0.8125rem] text-chalk">Stop the hub</div>
+            <div className="text-[0.71875rem] text-smoke">Ends every line on this computer. Agents that support it can resume later.</div>
           </div>
           <button className="btn btn-danger" onClick={() => void desktop!.stopHub()}>
             Stop hub
@@ -335,7 +335,7 @@ function ScreenRow() {
   const f = screenFit(screen, { w: window.innerWidth, h: window.innerHeight })
   return (
     <Row label="Screen" hint={f.short ? `The app is ${f.short} px shorter than the screen. In a browser tab that’s its bars; from the Home Screen it’s a gap.` : 'The app fills the screen.'}>
-      <span className="font-[family-name:var(--font-term)] text-[12.5px] text-fog tabular-nums">
+      <span className="font-[family-name:var(--font-term)] text-[0.78125rem] text-fog tabular-nums">
         {f.app.w} × {f.app.h} of {f.screen.w} × {f.screen.h}
       </span>
     </Row>
@@ -371,7 +371,7 @@ function LogsRow() {
 }
 
 function UpdateStatus({ u }: { u: UpdateView }) {
-  if (!u.supported) return <p className="text-[12.5px] text-smoke">Updates work in the installed app.</p>
+  if (!u.supported) return <p className="text-[0.78125rem] text-smoke">Updates work in the installed app.</p>
   const text =
     u.status === 'checking'
       ? 'Checking…'
@@ -387,7 +387,7 @@ function UpdateStatus({ u }: { u: UpdateView }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`flex-1 text-[12.5px] ${u.status === 'error' ? 'text-danger' : 'text-fog'}`}>{text}</span>
+        <span className={`flex-1 text-[0.78125rem] ${u.status === 'error' ? 'text-danger' : 'text-fog'}`}>{text}</span>
         {u.status === 'ready' ? (
           <button className="btn btn-primary" onClick={() => mayLeave() && void desktop!.updates.install()}>
             <RotateCcw size={14} /> Restart to {u.rollback ? 'go back' : 'update'}
@@ -402,12 +402,12 @@ function UpdateStatus({ u }: { u: UpdateView }) {
         </button>
       </div>
       {u.notes && (
-        <details className="rounded-[9px] bg-screen px-3 py-2 text-[12.5px] text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+        <details className="rounded-[9px] bg-screen px-3 py-2 text-[0.78125rem] text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <summary className="cursor-default text-chalk">What’s new in {u.version}</summary>
           <p className="mt-2 whitespace-pre-wrap leading-relaxed">{u.notes}</p>
         </details>
       )}
-      <p className="text-[11.5px] text-smoke">Lines keep running while the app updates; the hub restarts once they’ve all ended.</p>
+      <p className="text-[0.71875rem] text-smoke">Lines keep running while the app updates; the hub restarts once they’ve all ended.</p>
     </div>
   )
 }
@@ -419,19 +419,19 @@ export function ScreenDevices() {
   useEffect(() => void desktop?.screenDevices().then(setList), [])
   return (
     <div className="mt-7">
-      <div className="mb-1 text-[12.5px] font-medium text-fog">Screen sharing</div>
-      <p className="mb-3 max-w-[520px] text-[12px] text-smoke">
+      <div className="mb-1 text-[0.78125rem] font-medium text-fog">Screen sharing</div>
+      <p className="mb-3 max-w-[520px] text-[0.75rem] text-smoke">
         Your phone can see and control this screen from its menu. Every new device asks here first, and a bar at the top of the screen shows while it watches.
       </p>
       {list.length === 0 ? (
-        <p className="text-[12.5px] text-smoke">No devices are always allowed.</p>
+        <p className="text-[0.78125rem] text-smoke">No devices are always allowed.</p>
       ) : (
         <div className="space-y-1.5">
           {list.map((d) => (
             <div key={d.id} className="flex items-center gap-3 rounded-[10px] bg-raise/60 px-4 py-2 shadow-[inset_0_0_0_1px_var(--color-rail)]">
               <Check size={14} className="text-success" />
-              <span className="flex-1 text-[13px] text-chalk">{d.name}</span>
-              <span className="text-[11.5px] text-smoke">allowed {ago(d.at)} ago</span>
+              <span className="flex-1 text-[0.8125rem] text-chalk">{d.name}</span>
+              <span className="text-[0.71875rem] text-smoke">allowed {ago(d.at)} ago</span>
               <button className="btn btn-ghost !h-7" onClick={() => void desktop!.screenDevices(d.id).then(setList)}>
                 Forget
               </button>
@@ -449,16 +449,16 @@ export function ScreenDevices() {
 export function ConnectedNow({ devices }: { devices: { device: string; who?: string; since: number }[] }) {
   return (
     <div className="mt-7">
-      <div className="mb-3 text-[12.5px] font-medium text-fog">Connected now</div>
+      <div className="mb-3 text-[0.78125rem] font-medium text-fog">Connected now</div>
       <div className="space-y-1.5">
         {devices.map((d, i) => (
           <div key={i} className="flex items-center gap-3 rounded-[10px] bg-raise/60 px-4 py-2 shadow-[inset_0_0_0_1px_var(--color-rail)]">
             <span className="h-1.5 w-1.5 flex-none rounded-full bg-success" />
-            <span className="min-w-0 flex-1 truncate text-[13px] text-chalk">
+            <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-chalk">
               {d.device}
               {d.who && <span className="text-fog"> · {d.who}</span>}
             </span>
-            <span className="text-[11.5px] text-smoke">for {ago(d.since)}</span>
+            <span className="text-[0.71875rem] text-smoke">for {ago(d.since)}</span>
           </div>
         ))}
       </div>
@@ -484,7 +484,7 @@ export function VoiceRow() {
             key={v.id}
             role="radio"
             aria-checked={key === v.id}
-            className={`rounded-[7px] px-2.5 text-[12px] transition-colors ${key === v.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+            className={`rounded-[7px] px-2.5 text-[0.75rem] transition-colors ${key === v.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
             onClick={() => setVoiceKey(v.id)}
           >
             {v.label}
@@ -523,7 +523,7 @@ function SystemKeyRow({ label, hint, name, options, ask }: { label: string; hint
             key={k.id}
             role="radio"
             aria-checked={state.key === k.id}
-            className={`rounded-[7px] px-2.5 text-[12px] whitespace-nowrap transition-colors ${state.key === k.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+            className={`rounded-[7px] px-2.5 text-[0.75rem] whitespace-nowrap transition-colors ${state.key === k.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
             onClick={() => void ask(k.id).then(setState)}
           >
             {k.label}

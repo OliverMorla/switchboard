@@ -68,7 +68,7 @@ export function VoiceCall({ s, onClose }: { s: SessionInfo; onClose: () => void 
         <button className="tap" aria-label="Back to the chat" onClick={onClose}>
           <ChevronDown size={24} />
         </button>
-        <h1 className="min-w-0 flex-1 truncate text-center text-[16px] font-medium">{s.title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-center text-[1rem] font-medium">{s.title}</h1>
         <button className="tap" aria-label="Voice and speed" onClick={() => tune(true)}>
           <SlidersHorizontal size={20} />
         </button>
@@ -78,28 +78,28 @@ export function VoiceCall({ s, onClose }: { s: SessionInfo; onClose: () => void 
         <span className={`block transition-[width] duration-300 ${menu ? 'w-[min(34vw,18vh)] split:w-[34vh]' : 'w-[min(74vw,38vh)] split:w-[42vh]'}`}>
           <VoiceLamp phase={phase} level={level} />
         </span>
-        <span className={`${menu ? 'mt-4' : 'mt-10 split:mt-4'} text-[24px] leading-tight font-semibold tracking-[-0.02em]`}>{phase === 'working' && s.step ? s.step : SAYS[phase]}</span>
-        <span className="mt-2 min-h-6 text-[16px] text-smoke">{TAP[phase]}</span>
+        <span className={`${menu ? 'mt-4' : 'mt-10 split:mt-4'} text-[length:min(1.5rem,40px)] leading-tight font-semibold tracking-[-0.02em]`}>{phase === 'working' && s.step ? s.step : SAYS[phase]}</span>
+        <span className="mt-2 min-h-6 text-[1rem] text-smoke">{TAP[phase]}</span>
       </button>
 
       {menu ? (
         <div className="max-h-[52%] flex-none overflow-y-auto overscroll-contain px-5 pb-2 split:max-h-full split:self-center">
-          <h2 className="text-[18px] leading-snug font-semibold tracking-[-0.012em]">{menu.question}</h2>
-          {menu.context && <pre className="mt-2 font-[family-name:var(--font-term)] text-[13px] leading-[1.6] break-words whitespace-pre-wrap text-fog">{about(menu.context)}</pre>}
+          <h2 className="text-[1.125rem] leading-snug font-semibold tracking-[-0.012em]">{menu.question}</h2>
+          {menu.context && <pre className="mt-2 font-[family-name:var(--font-term)] text-[0.8125rem] leading-[1.6] break-words whitespace-pre-wrap text-fog">{about(menu.context)}</pre>}
           <QuestionOptions s={s} menu={menu} />
         </div>
       ) : (
-        <p className="mx-auto h-[6.4em] w-full max-w-[34em] flex-none overflow-hidden px-8 text-center text-[17px] leading-[1.55] text-fog split:self-center" aria-live={phase === 'problem' ? 'assertive' : 'off'}>
+        <p className="mx-auto h-[6.4em] w-full max-w-[34em] flex-none overflow-hidden px-8 text-center text-[1.0625rem] leading-[1.55] text-fog split:self-center" aria-live={phase === 'problem' ? 'assertive' : 'off'}>
           {tail(said ?? '')}
         </p>
       )}
 
       <div className="flex flex-none items-center justify-center gap-5 pt-4 pb-[calc(28px+var(--safe-b))] split:pt-2 split:pb-[calc(12px+var(--safe-b))]">
-        <button className="flex h-16 min-w-[132px] items-center justify-center gap-2.5 rounded-full bg-raise-2 px-6 text-[17px] font-medium transition-transform active:scale-[0.97]" onClick={() => (phase === 'paused' || phase === 'problem' ? call.current?.tap() : call.current?.pause())}>
+        <button className="flex h-16 min-w-[132px] items-center justify-center gap-2.5 rounded-full bg-raise-2 px-6 text-[1.0625rem] font-medium transition-transform active:scale-[0.97]" onClick={() => (phase === 'paused' || phase === 'problem' ? call.current?.tap() : call.current?.pause())}>
           {phase === 'paused' || phase === 'problem' ? <Play size={20} fill="currentColor" aria-hidden /> : <Pause size={20} fill="currentColor" aria-hidden />}
           {phase === 'paused' || phase === 'problem' ? 'Talk' : 'Pause'}
         </button>
-        <button className="flex h-16 min-w-[132px] items-center justify-center gap-2.5 rounded-full bg-flame px-6 text-[17px] font-medium text-on-flame transition-transform active:scale-[0.97]" onClick={onClose}>
+        <button className="flex h-16 min-w-[132px] items-center justify-center gap-2.5 rounded-full bg-flame px-6 text-[1.0625rem] font-medium text-on-flame transition-transform active:scale-[0.97]" onClick={onClose}>
           <X size={22} aria-hidden /> End
         </button>
       </div>
@@ -108,11 +108,11 @@ export function VoiceCall({ s, onClose }: { s: SessionInfo; onClose: () => void 
       </div>
       <Sheet open={options} onClose={() => tune(false)} title="Voice">
         <div className="px-2">
-          <h3 className="mb-2 text-[14px] text-smoke">Microphone</h3>
+          <h3 className="mb-2 text-[0.875rem] text-smoke">Microphone</h3>
           <MicPicker />
           <VoiceOptions />
           <button
-            className="mt-4 min-h-11 text-[15px] text-fog underline decoration-smoke underline-offset-4"
+            className="mt-4 min-h-11 text-[0.9375rem] text-fog underline decoration-smoke underline-offset-4"
             onClick={() => {
               tune(false)
               onClose()

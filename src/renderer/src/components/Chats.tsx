@@ -86,7 +86,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
           onChange={(e) => setQ(e.target.value)}
           placeholder="Find a chat: a project, a word, a branch"
           aria-label="Find a chat"
-          className="h-[54px] min-w-0 flex-1 bg-transparent text-[15px] text-chalk outline-none placeholder:text-smoke"
+          className="h-[54px] min-w-0 flex-1 bg-transparent text-[0.9375rem] text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
             if (e.key === 'Escape') close()
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(rows - 1, i + 1)))
@@ -116,11 +116,11 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
       </div>
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:min-h-[260px]">
         {all === null ? (
-          <div className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-smoke">
+          <div className="flex items-center gap-2 px-3 py-4 text-[0.78125rem] text-smoke">
             <span className="spinner" /> Reading your chats…
           </div>
         ) : !all.length ? (
-          <p className="px-3 py-6 text-center text-[12.5px] leading-relaxed text-smoke">
+          <p className="px-3 py-6 text-center text-[0.78125rem] leading-relaxed text-smoke">
             No Claude Code, Codex or OpenCode chats found on {info?.hostname ?? 'this computer'} yet.
           </p>
         ) : (
@@ -139,10 +139,10 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                 <span className="agent-dot mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 truncate text-[13.5px] text-chalk phone:text-[16px]">{c.title}</span>
-                    <span className="ml-auto flex-none text-[11.5px] tabular-nums text-smoke">{ago(c.at)}</span>
+                    <span className="min-w-0 truncate text-[0.84375rem] text-chalk phone:text-[1rem]">{c.title}</span>
+                    <span className="ml-auto flex-none text-[0.71875rem] tabular-nums text-smoke">{ago(c.at)}</span>
                   </div>
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-smoke phone:mt-1 phone:text-[14px]">
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.71875rem] text-smoke phone:mt-1 phone:text-[0.875rem]">
                     <span className="hidden flex-none phone:inline">{AGENT[c.agent] ?? c.agent}</span>
                     <span className="truncate font-[family-name:var(--font-term)]" title={c.cwd}>
                       {folder(c.cwd)}
@@ -154,7 +154,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                     <span className="min-w-0 flex-1 truncate text-right phone:hidden">{tilde(c.cwd) !== folder(c.cwd) ? tilde(c.cwd) : ''}</span>
                   </div>
                   {(c.snippet || c.last || (c.prompt && c.prompt !== c.title)) && (
-                    <div className="mt-0.5 truncate text-[12px] text-fog">{c.snippet ?? (c.last ? `Last: ${c.last}` : c.prompt)}</div>
+                    <div className="mt-0.5 truncate text-[0.75rem] text-fog">{c.snippet ?? (c.last ? `Last: ${c.last}` : c.prompt)}</div>
                   )}
                 </div>
                 <button
@@ -173,14 +173,14 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
             {canDeep && (
               <button data-i={shown.length} data-active={sel === shown.length} className="chat-row" onMouseMove={() => setSel(shown.length)} onClick={() => void searchInside()}>
                 <TextSearch size={15} className="mt-0.5 flex-none text-flame" />
-                <span className="text-[13px] text-fog">
+                <span className="text-[0.8125rem] text-fog">
                   Search inside conversations for <span className="text-chalk">“{term}”</span>
                 </span>
               </button>
             )}
-            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-[12.5px] text-smoke">Nothing matches “{term}”.</p>}
+            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-[0.78125rem] text-smoke">Nothing matches “{term}”.</p>}
             {deep?.q === term && (
-              <p className="px-3 py-2 text-[11.5px] text-smoke">
+              <p className="px-3 py-2 text-[0.71875rem] text-smoke">
                 {deep.chats.length ? `Found inside ${deep.chats.length} more chat${deep.chats.length === 1 ? '' : 's'}.` : 'Not found inside any other chat.'}
                 {deep.partial ? ' Stopped early on very large chats; add a word to narrow it down.' : ''}
               </p>
@@ -188,7 +188,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
           </>
         )}
       </div>
-      <div className="flex items-center gap-2 border-t border-rail px-4 py-2 text-[11.5px] text-smoke sm:px-5">
+      <div className="flex items-center gap-2 border-t border-rail px-4 py-2 text-[0.71875rem] text-smoke sm:px-5">
         <MessagesSquare size={13} className="flex-none" />
         <span className="min-w-0 flex-1 truncate">Opens in a new line, in the chat’s folder and account. Read from each agent’s own files on {info?.hostname ?? 'this computer'}.</span>
         <span className="hidden flex-none sm:inline">

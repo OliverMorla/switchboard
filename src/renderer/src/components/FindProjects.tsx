@@ -24,7 +24,7 @@ export function FindProjects() {
   const open = useMemo(() => (d?.found ?? []).filter((f) => !f.added), [d])
   const chosen = open.filter((f) => picked.has(f.id))
 
-  if (!local) return <p className="text-[13px] text-smoke">Search from the computer Switchboard runs on: open Settings there.</p>
+  if (!local) return <p className="text-[0.8125rem] text-smoke">Search from the computer Switchboard runs on: open Settings there.</p>
 
   const toggle = (f: FoundProject): void => {
     setTouched(true)
@@ -65,7 +65,7 @@ export function FindProjects() {
             <Search size={14} /> {d ? 'Search again' : 'Search this computer'}
           </button>
         )}
-        <p className="min-w-0 flex-1 text-[13px] text-fog" role="status" aria-live="polite">
+        <p className="min-w-0 flex-1 text-[0.8125rem] text-fog" role="status" aria-live="polite">
           {!d && `Looks through ${where} for folders with .git, package.json, Cargo.toml and the like. It skips system folders, apps and node_modules, and nothing leaves this computer.`}
           {running && (
             <span className="inline-flex items-center gap-2">
@@ -91,12 +91,12 @@ export function FindProjects() {
                     onChange={() => toggle(f)}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] text-chalk">{f.name}</span>
-                    <span className="block truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{f.display}</span>
+                    <span className="block truncate text-[0.8125rem] text-chalk">{f.name}</span>
+                    <span className="block truncate font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{f.display}</span>
                   </span>
                   {f.stack && <span className="tag flex-none">{f.stack}</span>}
                   {platform === 'win32' && <span className="tag flex-none">{f.where === 'wsl' ? 'WSL' : 'Windows'}</span>}
-                  {f.added ? <span className="flex-none text-[12px] text-smoke">Added</span> : !f.git && <span className="flex-none text-[12px] text-smoke">No git</span>}
+                  {f.added ? <span className="flex-none text-[0.75rem] text-smoke">Added</span> : !f.git && <span className="flex-none text-[0.75rem] text-smoke">No git</span>}
                 </label>
               </li>
             ))}
@@ -111,7 +111,7 @@ export function FindProjects() {
             <button className="btn btn-ghost" disabled={!picked.size} onClick={() => pickAll(false)}>
               Select none
             </button>
-            <span className="text-[12px] text-smoke">Several from one folder are added as that folder, so new projects there show up too.</span>
+            <span className="text-[0.75rem] text-smoke">Several from one folder are added as that folder, so new projects there show up too.</span>
           </div>
         </>
       )}

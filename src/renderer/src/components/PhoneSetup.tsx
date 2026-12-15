@@ -77,12 +77,12 @@ export function PhoneSetup() {
           </button>
           {step === 'install' ? (
             <>
-              <h2 className="pr-8 text-[16px] font-semibold tracking-[-0.01em]">Add Switchboard to your Home Screen</h2>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fog">
+              <h2 className="pr-8 text-[1rem] font-semibold tracking-[-0.01em]">Add Switchboard to your Home Screen</h2>
+              <p className="mt-1.5 text-[0.84375rem] leading-relaxed text-fog">
                 It opens full screen, like an app{isIos ? ', and it’s the only way an iPhone lets Switchboard notify you' : ''}.
               </p>
               {isIos ? (
-                <ol className="mt-4 flex flex-col gap-3 text-[14px]">
+                <ol className="mt-4 flex flex-col gap-3 text-[0.875rem]">
                   <li className="flex items-center gap-3">
                     <span className="grid h-8 w-8 flex-none place-items-center rounded-[9px] bg-raise-2 text-chalk">
                       <Share size={16} aria-hidden />
@@ -114,12 +114,12 @@ export function PhoneSetup() {
                   <Download size={16} /> Install Switchboard
                 </button>
               )}
-              {isIos && <p className="mt-4 text-[12.5px] leading-relaxed text-smoke">Then open it from your Home Screen. It stays paired with this computer.</p>}
+              {isIos && <p className="mt-4 text-[0.78125rem] leading-relaxed text-smoke">Then open it from your Home Screen. It stays paired with this computer.</p>}
             </>
           ) : (
             <>
-              <h2 className="pr-8 text-[16px] font-semibold tracking-[-0.01em]">Know when a line needs you</h2>
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-fog">Approvals, questions and finished work reach this phone even when Switchboard is closed.</p>
+              <h2 className="pr-8 text-[1rem] font-semibold tracking-[-0.01em]">Know when a line needs you</h2>
+              <p className="mt-1.5 text-[0.84375rem] leading-relaxed text-fog">Approvals, questions and finished work reach this phone even when Switchboard is closed.</p>
               <button className="btn btn-primary mt-4 !h-11 w-full !rounded-[12px]" disabled={busy} onClick={() => void turnOn()}>
                 <Bell size={16} /> {busy ? 'Turning on…' : 'Turn on notifications'}
               </button>

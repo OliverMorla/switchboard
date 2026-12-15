@@ -170,7 +170,7 @@ export function Listening() {
           exit={{ opacity: 0, y: 4, transition: { duration: 0.12 } }}
           transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
         >
-          <div className="flex max-w-[520px] items-center gap-3 rounded-full bg-raise-2 px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)]">
+          <div className="flex max-w-[520px] items-center gap-3 rounded-full bg-raise-2 px-4 py-2.5 text-[0.8125rem] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)]">
             <span className="mic-dot" aria-hidden />
             <span className="truncate text-chalk">{text || (viaOs ? 'Listening with Windows voice typing' : 'Listening…')}</span>
             <span className="flex-none text-smoke">Release to stop</span>

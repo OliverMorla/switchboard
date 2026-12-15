@@ -48,7 +48,7 @@ export function SchedulesTab() {
       hint="A prompt that opens a line by itself at a set time, in a project, with the agent you pick. Times are this computer’s. If the computer is off when one is due, it runs once at the next start and the line says it ran late."
     >
       <div className="space-y-2">
-        {list.length === 0 && !adding && <p className="text-[13px] text-smoke">Nothing scheduled yet.</p>}
+        {list.length === 0 && !adding && <p className="text-[0.8125rem] text-smoke">Nothing scheduled yet.</p>}
         {list.map((s) => (
           <ScheduleRow key={s.id} s={s} />
         ))}
@@ -80,11 +80,11 @@ function ScheduleRow({ s }: { s: ScheduleInfo }) {
   return (
     <div className="flex items-start gap-3 rounded-[11px] bg-raise/60 px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-chalk">
+        <div className="text-[0.8125rem] text-chalk">
           {scheduleWhen(s)} · {s.projectName ?? 'General'} · {agent?.name ?? s.profileId}
         </div>
-        <div className="mt-0.5 line-clamp-2 text-[12.5px] text-fog">{s.prompt}</div>
-        <div className="mt-1 text-[11.5px] text-smoke">
+        <div className="mt-0.5 line-clamp-2 text-[0.78125rem] text-fog">{s.prompt}</div>
+        <div className="mt-1 text-[0.71875rem] text-smoke">
           {status}
           {s.lastRunAt ? ` · last ran ${new Date(s.lastRunAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
         </div>
@@ -162,7 +162,7 @@ export function ScheduleForm({ onDone }: { onDone: () => void }) {
         </Field>
       </div>
       <fieldset>
-        <legend className="mb-1.5 text-[12.5px] text-fog">Repeat</legend>
+        <legend className="mb-1.5 text-[0.78125rem] text-fog">Repeat</legend>
         <div className="flex flex-wrap gap-1.5" role="radiogroup">
           {REPEATS.map((r) => (
             <label key={r.id} className={`btn !h-8 cursor-pointer has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 ${repeat === r.id ? 'btn-primary' : ''}`}>

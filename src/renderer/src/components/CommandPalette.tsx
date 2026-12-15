@@ -155,7 +155,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                       {s.title}
                       {s.project && s.project.name !== s.title && <span className="text-smoke"> · {s.project.name}</span>}
                     </span>
-                    <span className={`text-[11.5px] ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{s.paused ? 'Paused' : STATE_TEXT[s.state]}</span>
+                    <span className={`text-[0.71875rem] ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{s.paused ? 'Paused' : STATE_TEXT[s.state]}</span>
                     {i < 9 && <Kbd s={{ a: 'goto', n: i + 1 }} />}
                   </Command.Item>
                 ))}
@@ -193,7 +193,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                   <Command.Item key={`${h.where}:${h.host}`} value={`terminal on ssh remote computer ${h.host} ${h.where}`} onSelect={run(() => void hub.openSsh(h))}>
                     <SquareTerminal size={15} className="text-smoke" />
                     <span className="flex-1">Terminal on {h.host}</span>
-                    {sshHosts.some((x) => x.host === h.host && x.where !== h.where) && <span className="text-[11.5px] text-smoke">{h.where === 'wsl' ? 'from WSL' : 'from Windows'}</span>}
+                    {sshHosts.some((x) => x.host === h.host && x.where !== h.where) && <span className="text-[0.71875rem] text-smoke">{h.where === 'wsl' ? 'from WSL' : 'from Windows'}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -289,7 +289,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                       <Command.Item key={t.name} value={`continue hand over handoff ${l.name} ${l.hint}`} onSelect={run(() => hub.continueTo(focused.id, t.name))}>
                         <ArrowRightLeft size={15} />
                         <span className="flex-1">Continue in {l.name}</span>
-                        <span className="text-[11.5px] text-smoke">{l.hint}</span>
+                        <span className="text-[0.71875rem] text-smoke">{l.hint}</span>
                       </Command.Item>
                     )
                   })}
@@ -451,7 +451,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
           <Command.Item value={WSL_DOWN} disabled={!local} onSelect={run(() => useStore.setState({ settings: 'projects' }))}>
             <TriangleAlert size={15} />
             <span className="min-w-0 flex-1">WSL isn’t answering, so some projects may be missing</span>
-            {local && <span className="text-[12px] text-smoke">How to fix it</span>}
+            {local && <span className="text-[0.75rem] text-smoke">How to fix it</span>}
           </Command.Item>
         )}
       </Command.List>
@@ -475,7 +475,7 @@ function ProjectItem({ p, value, mixed, lines, onSelect }: { p: Project; value: 
       <FolderGit2 size={15} />
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="truncate">{p.name}</span>
-        {mixed && <span className="label !text-[9px]">{p.where === 'wsl' ? 'WSL' : 'Local'}</span>}
+        {mixed && <span className="label !text-[0.5625rem]">{p.where === 'wsl' ? 'WSL' : 'Local'}</span>}
         {lines.length > 0 && (
           <span className="flex items-center gap-1" title={`${lines.length} open line${lines.length === 1 ? '' : 's'}`}>
             {lines.slice(0, 3).map((s) => (
@@ -485,13 +485,13 @@ function ProjectItem({ p, value, mixed, lines, onSelect }: { p: Project; value: 
         )}
       </span>
       {p.branch && (
-        <span className="hidden max-w-[150px] items-center gap-1 font-[family-name:var(--font-term)] text-[11.5px] text-smoke sm:flex">
+        <span className="hidden max-w-[150px] items-center gap-1 font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke sm:flex">
           <GitBranch size={11.5} className="flex-none !text-smoke" />
           <span className="truncate">{p.branch}</span>
         </span>
       )}
-      <span className="hidden w-[78px] truncate text-right text-[11.5px] text-smoke sm:block">{p.stack ?? ''}</span>
-      <span className="w-7 text-right text-[11.5px] tabular-nums text-smoke">{ago(projectScore(p))}</span>
+      <span className="hidden w-[78px] truncate text-right text-[0.71875rem] text-smoke sm:block">{p.stack ?? ''}</span>
+      <span className="w-7 text-right text-[0.71875rem] tabular-nums text-smoke">{ago(projectScore(p))}</span>
     </Command.Item>
   )
 }
@@ -548,9 +548,9 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
               </span>
               <span className="flex flex-1 items-center gap-2">
                 {p.name}
-                {p.id === defaultId && <span className="label !text-[9px] !text-flame/80">Default</span>}
+                {p.id === defaultId && <span className="label !text-[0.5625rem] !text-flame/80">Default</span>}
               </span>
-              <span className="font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{base(p.command)}</span>
+              <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{base(p.command)}</span>
             </Command.Item>
           ))}
         </Command.Group>
@@ -639,7 +639,7 @@ function Mention({ search, setSearch, close }: { search: string; setSearch: (v: 
                   </span>
                 )}
                 <span className="flex-1">{l.name}</span>
-                <span className="text-[11.5px] text-smoke">{t.session ? (t.session.paused ? 'Paused' : STATE_TEXT[t.session.state]) : l.hint}</span>
+                <span className="text-[0.71875rem] text-smoke">{t.session ? (t.session.paused ? 'Paused' : STATE_TEXT[t.session.state]) : l.hint}</span>
               </Command.Item>
             )
           })}
@@ -659,7 +659,7 @@ function Mention({ search, setSearch, close }: { search: string; setSearch: (v: 
 function Hints({ items }: { items: [string, string][] }) {
   if (isTouch) return null
   return (
-    <div className="flex items-center gap-5 border-t border-rail px-4 py-2.5 text-[11.5px] text-smoke">
+    <div className="flex items-center gap-5 border-t border-rail px-4 py-2.5 text-[0.71875rem] text-smoke">
       {items.map(([k, label]) => (
         <span key={label} className="flex items-center gap-2">
           <span className="kbd">

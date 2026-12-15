@@ -31,6 +31,15 @@ const drafts = new Map<string, Draft>()
 let key = 0
 const MAX_FILES = 10
 
+/** Words and files for a line's composer from elsewhere (something shared from another app), waiting for it. */
+const offers = new Map<string, { text: string; files: File[] }>()
+const heard = new Set<() => void>()
+/** Puts text and files in a line's composer, as if typed and attached there. Nothing is sent: that's still Send. */
+export function offerDraft(id: string, o: { text: string; files: File[] }): void {
+  offers.set(id, o)
+  heard.forEach((f) => f())
+}
+
 export function Composer({ s }: { s: SessionInfo }) {
   const [text, setText] = useState(() => drafts.get(s.id)?.text ?? '')
   const [files, setFiles] = useState<Attachment[]>(() => drafts.get(s.id)?.files ?? [])
@@ -50,6 +59,21 @@ export function Composer({ s }: { s: SessionInfo }) {
     el.style.height = `${el.scrollHeight}px`
   }, [text])
   useEffect(() => () => ear?.cancel(), [ear])
+  // Something shared to this line: added to what's already written, files attached the usual way.
+  const take = useRef<() => void>(() => {})
+  take.current = () => {
+    const o = offers.get(s.id)
+    if (!o) return
+    offers.delete(s.id)
+    if (o.text) setText((t) => (t.trim() ? `${t.trimEnd()}\n${o.text}` : o.text))
+    if (o.files.length) attach(o.files)
+  }
+  useEffect(() => {
+    const f = (): void => take.current()
+    heard.add(f)
+    f()
+    return () => void heard.delete(f)
+  }, [])
 
   const patch = useCallback((k: number, p: Partial<Attachment>) => setFiles((l) => l.map((x) => (x.key === k ? { ...x, ...p } : x))), [])
   const upload = async (a: Attachment): Promise<void> => {
@@ -191,7 +215,7 @@ function Attached({ f, onDrop, onRetry }: { f: Attachment; onDrop: () => void; o
       {f.url && !broken ? (
         <img src={f.url} alt={name} className="size-[72px] rounded-[14px] bg-raise-2 object-cover" onError={() => setBroken(true)} />
       ) : (
-        <span className="flex h-[72px] w-[168px] items-center gap-2.5 rounded-[14px] bg-raise-2 pr-9 pl-3.5 text-[14px] leading-tight">
+        <span className="flex h-[72px] w-[168px] items-center gap-2.5 rounded-[14px] bg-raise-2 pr-9 pl-3.5 text-[0.875rem] leading-tight">
           <FileText size={18} className="flex-none text-smoke" aria-hidden />
           <span className="line-clamp-2 min-w-0 break-all">{name}</span>
         </span>

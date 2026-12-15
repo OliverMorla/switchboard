@@ -39,7 +39,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
     <Sheet open={open} onClose={shut} title={usage ? computer : 'Menu'}>
       {usage ? (
         <div className="px-2">
-          <button className="-ml-2 mb-2 flex min-h-11 items-center gap-1 rounded-[12px] pr-4 text-[15px] text-fog active:bg-raise-2" onClick={() => setUsage(false)}>
+          <button className="-ml-2 mb-2 flex min-h-11 items-center gap-1 rounded-[12px] pr-4 text-[0.9375rem] text-fog active:bg-raise-2" onClick={() => setUsage(false)}>
             <ChevronLeft size={20} aria-hidden /> Menu
           </button>
           <ResourceDetails large />
@@ -47,7 +47,8 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
       ) : (
       <div className="split:grid split:grid-cols-2 split:gap-x-4">
         <div>
-          <div className="mb-3 grid grid-cols-2 gap-2 px-1">
+          {/* Two across; one when a large text size no longer fits two (8rem is 128 px at the default size). */}
+          <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(max(8rem,calc((100%_-_8px)/2)),1fr))] gap-2 px-1">
             <Tile icon={<Search size={22} />} onClick={go(() => set({ palette: 'all' }))}>
               Search
             </Tile>
@@ -116,7 +117,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
               <Avatar p={me} size={28} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{me.name}</span>
-                <span className="block text-[14px] text-smoke">Switch profile</span>
+                <span className="block text-[0.875rem] text-smoke">Switch profile</span>
               </span>
               <LogOut size={18} className="flex-none text-smoke" aria-hidden />
             </button>
@@ -130,7 +131,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
 
 function Tile({ icon, children, onClick }: { icon: ReactNode; children: ReactNode; onClick: () => void }) {
   return (
-    <button className="flex min-h-[84px] flex-col justify-between rounded-[18px] bg-raise-2 p-3.5 text-left font-medium transition-transform duration-150 active:scale-[0.975] split:min-h-14 split:flex-row split:items-center split:justify-start split:gap-3" onClick={onClick}>
+    <button className="flex min-h-[84px] flex-col justify-between rounded-[18px] bg-raise-2 p-3.5 text-left font-medium hyphens-auto transition-transform duration-150 active:scale-[0.975] split:min-h-14 split:flex-row split:items-center split:justify-start split:gap-3" onClick={onClick}>
       <span className="text-fog" aria-hidden>
         {icon}
       </span>
@@ -142,7 +143,7 @@ function Tile({ icon, children, onClick }: { icon: ReactNode; children: ReactNod
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="pb-2">
-      <h3 className="truncate px-3 pt-2 pb-1 text-[14px] text-smoke">{title}</h3>
+      <h3 className="truncate px-3 pt-2 pb-1 text-[0.875rem] text-smoke">{title}</h3>
       {children}
     </section>
   )
@@ -153,7 +154,7 @@ function Themes() {
   return (
     <div role="radiogroup" aria-label="Theme" className="mx-1 grid grid-cols-3 gap-1 rounded-[14px] bg-raise-2 p-1">
       {THEMES.map(([id, label, icon]) => (
-        <button key={id} role="radio" aria-checked={pref === id} className={`flex min-h-11 items-center justify-center gap-2 rounded-[10px] text-[15px] font-medium ${pref === id ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => setTheme(id)}>
+        <button key={id} role="radio" aria-checked={pref === id} className={`flex min-h-11 items-center justify-center gap-2 rounded-[10px] text-[0.9375rem] font-medium ${pref === id ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => setTheme(id)}>
           {icon}
           {label}
         </button>

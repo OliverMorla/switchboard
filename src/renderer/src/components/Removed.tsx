@@ -67,10 +67,10 @@ function Dialog() {
       >
         <header className="flex flex-none items-start gap-3 pt-5 pr-3 pb-3 pl-6">
           <div className="min-w-0 flex-1">
-            <h2 id="removed-title" className="text-[17px] font-semibold tracking-[-0.015em]">
+            <h2 id="removed-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em]">
               Removed lines
             </h2>
-            <p className="mt-1 text-[13px] leading-relaxed text-fog">Put them back in the list with their last screen. Nothing starts until you resume one.</p>
+            <p className="mt-1 text-[0.8125rem] leading-relaxed text-fog">Put them back in the list with their last screen. Nothing starts until you resume one.</p>
           </div>
           <button autoFocus className="icon-btn" aria-label="Close" onClick={close}>
             <X size={16} />
@@ -79,19 +79,19 @@ function Dialog() {
 
         {(lines?.length ?? 0) > 8 && (
           <div className="flex-none px-6 pb-3">
-            <input className="field !h-9 phone:!h-11 phone:!text-[16px]" type="search" aria-label="Find a removed line" placeholder="Find by name, project or who opened it" value={find} onChange={(e) => setFind(e.target.value)} />
+            <input className="field !h-9 phone:!h-11 phone:!text-[1rem]" type="search" aria-label="Find a removed line" placeholder="Find by name, project or who opened it" value={find} onChange={(e) => setFind(e.target.value)} />
           </div>
         )}
 
         <div className="min-h-[120px] flex-1 overflow-y-auto px-3 pb-3">
           {!lines ? (
-            <p className="px-3 py-5 text-[14px] text-fog" aria-busy="true">
+            <p className="px-3 py-5 text-[0.875rem] text-fog" aria-busy="true">
               Looking…
             </p>
           ) : !lines.length ? (
-            <p className="px-3 py-5 text-[14px] leading-relaxed text-fog">Nothing here yet. Lines you remove from the list are kept here, so you can put them back.</p>
+            <p className="px-3 py-5 text-[0.875rem] leading-relaxed text-fog">Nothing here yet. Lines you remove from the list are kept here, so you can put them back.</p>
           ) : !groups.length ? (
-            <p className="px-3 py-5 text-[14px] text-fog">No removed line matches “{find.trim()}”.</p>
+            <p className="px-3 py-5 text-[0.875rem] text-fog">No removed line matches “{find.trim()}”.</p>
           ) : (
             groups.map((g) => <Group key={g.key} g={g} on={on} toggle={toggle} busy={busy} back={(ids) => void back(ids)} />)
           )}
@@ -101,7 +101,7 @@ function Dialog() {
           <footer className="flex flex-none flex-wrap items-center gap-2 border-t border-rail px-6 py-3.5">
             {clear ? (
               <>
-                <p className="min-w-[180px] flex-1 text-[13px] text-fog">Forget all {lines.length}? Their conversations stay in past chats.</p>
+                <p className="min-w-[180px] flex-1 text-[0.8125rem] text-fog">Forget all {lines.length}? Their conversations stay in past chats.</p>
                 <button className="btn btn-ghost !h-9" onClick={() => setClear(false)}>
                   Cancel
                 </button>
@@ -134,12 +134,12 @@ function Group({ g, on, toggle, busy, back }: { g: RemovedGroup; on: Set<string>
       <div className="flex items-center gap-2 px-3 pb-1">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="min-w-0 truncate text-[13px] font-medium text-chalk phone:text-[15px]">{g.place}</h3>
+            <h3 className="min-w-0 truncate text-[0.8125rem] font-medium text-chalk phone:text-[0.9375rem]">{g.place}</h3>
             {g.side && <span className="tag flex-none !h-4 !px-1.5">{SIDE_LABEL[g.side].tag}</span>}
           </div>
-          <p className="text-[12px] text-fog phone:text-[14px]">last used {when(g.at)}</p>
+          <p className="text-[0.75rem] text-fog phone:text-[0.875rem]">last used {when(g.at)}</p>
         </div>
-        <button className="btn btn-ghost !h-8 flex-none !text-[12.5px]" disabled={busy} aria-label={`Put back all ${count(ids.length)} of ${g.place}`} onClick={() => back(ids)}>
+        <button className="btn btn-ghost !h-8 flex-none !text-[0.78125rem]" disabled={busy} aria-label={`Put back all ${count(ids.length)} of ${g.place}`} onClick={() => back(ids)}>
           <Undo2 size={13} aria-hidden /> {ids.length === 1 ? 'Put back' : `Put back all ${ids.length}`}
         </button>
       </div>
@@ -150,8 +150,8 @@ function Group({ g, on, toggle, busy, back }: { g: RemovedGroup; on: Set<string>
               {/* A line takes its helpers along; each can still be left out. */}
               <input type="checkbox" className="size-4 flex-none accent-[var(--color-flame)]" checked={on.has(l.id)} onChange={(e) => toggle([l.id, ...under], e.target.checked)} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] text-chalk phone:text-[16px]">{l.title}</span>
-                <span className="block truncate text-[12px] text-fog phone:text-[14px]">
+                <span className="block truncate text-[0.84375rem] text-chalk phone:text-[1rem]">{l.title}</span>
+                <span className="block truncate text-[0.75rem] text-fog phone:text-[0.875rem]">
                   @{l.name}, {kindLabel(l.kind)}
                   {depth === 0 && l.parent?.name ? `, opened by @${l.parent.name}` : ''}, removed {when(l.removedAt)}
                 </span>
@@ -178,7 +178,7 @@ export function LastWorked() {
   const n = g.last.rows.length
   return (
     <div className="mt-4 px-3">
-      <p className="text-[12.5px] leading-relaxed text-fog">
+      <p className="text-[0.78125rem] leading-relaxed text-fog">
         You last worked in <span className="font-medium text-chalk">{g.last.place}</span>, {when(g.last.at)}.
       </p>
       <div className="mt-2.5 flex flex-wrap gap-2">

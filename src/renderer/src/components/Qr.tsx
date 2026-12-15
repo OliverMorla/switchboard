@@ -30,20 +30,20 @@ export function QrCode({ text, size = 168 }: { text: string; size?: number }) {
 export function QrCard({ url, title, hint }: { url: string; title?: string; hint?: string }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      {title && <div className="text-[13px] font-medium text-chalk">{title}</div>}
+      {title && <div className="text-[0.8125rem] font-medium text-chalk">{title}</div>}
       <QrCode text={url} />
-      <div className="max-w-[240px] truncate font-[family-name:var(--font-term)] text-[11px] text-smoke" title={url}>
+      <div className="max-w-[240px] truncate font-[family-name:var(--font-term)] text-[0.6875rem] text-smoke" title={url}>
         {url}
       </div>
-      {hint && <p className="max-w-[240px] text-[11.5px] leading-relaxed text-smoke">{hint}</p>}
+      {hint && <p className="max-w-[240px] text-[0.71875rem] leading-relaxed text-smoke">{hint}</p>}
       <div className="flex gap-1.5">
         <button
-          className="btn !h-7 !text-[12px]"
+          className="btn !h-7 !text-[0.75rem]"
           onClick={() => void navigator.clipboard?.writeText(url).then(() => toast('Link copied'), () => toast('Couldn’t copy', 'error'))}
         >
           <Copy size={12} /> Copy
         </button>
-        <button className="btn !h-7 !text-[12px]" onClick={() => openLink(url)}>
+        <button className="btn !h-7 !text-[0.75rem]" onClick={() => openLink(url)}>
           <ExternalLink size={12} /> Open
         </button>
       </div>

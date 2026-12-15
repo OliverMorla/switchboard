@@ -88,13 +88,13 @@ export function Settings() {
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
           >
             <nav className="flex flex-none gap-1 overflow-x-auto border-b border-rail p-3 sm:w-[196px] sm:flex-col sm:border-r sm:border-b-0 sm:p-4">
-              <div className="mb-3 hidden px-2 pt-1 text-[12px] font-medium text-smoke sm:block">Settings</div>
+              <div className="mb-3 hidden px-2 pt-1 text-[0.75rem] font-medium text-smoke sm:block">Settings</div>
               {tabs.map((t) => (
                 <button
                   key={t.id}
                   ref={active === t.id ? intoView : undefined}
                   aria-current={active === t.id ? 'page' : undefined}
-                  className={`h-8 flex-none rounded-[8px] px-3 text-left text-[13px] transition-colors ${active === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:bg-raise hover:text-chalk'}`}
+                  className={`h-8 flex-none rounded-[8px] px-3 text-left text-[0.8125rem] transition-colors ${active === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:bg-raise hover:text-chalk'}`}
                   onClick={() => useStore.setState({ settings: t.id })}
                 >
                   {t.label}
@@ -211,12 +211,12 @@ function LinesTab() {
               <button
                 key={x.id}
                 onClick={() => setSel(x.id)}
-                className={`flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[13px] ${x.id === p?.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:bg-raise'}`}
+                className={`flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[0.8125rem] ${x.id === p?.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:bg-raise'}`}
               >
                 <Lamp color={x.color} state={x.enabled ? 'idle' : 'exited'} size={8} />
                 <span className="flex-1 truncate">{x.name}</span>
                 {x.id === def && <Star size={12} className="fill-flame text-flame" />}
-                <span className="text-[10.5px] tabular-nums text-smoke">{i < 9 ? i + 1 : ''}</span>
+                <span className="text-[0.65625rem] tabular-nums text-smoke">{i < 9 ? i + 1 : ''}</span>
               </button>
             ))}
           </div>
@@ -330,7 +330,7 @@ function LinesTab() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
           >
-            <span className="flex-1 text-[12.5px] text-fog">Unsaved changes</span>
+            <span className="flex-1 text-[0.78125rem] text-fog">Unsaved changes</span>
             <button
               className="btn btn-ghost"
               onClick={() => {
@@ -409,26 +409,26 @@ function ProjectsTab() {
       hint="Folders that hold your projects: each folder inside becomes a project you can open a line in. A folder that is itself a project (it has .git, package.json, Cargo.toml…) is added as that one project. Switchboard only reads names, git branches and frameworks. Agents can do this too: sb projects add <folder>."
     >
       {wslError && (
-        <div role="status" className="mb-4 space-y-2 rounded-[11px] bg-raise/60 px-4 py-3 text-[13px] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+        <div role="status" className="mb-4 space-y-2 rounded-[11px] bg-raise/60 px-4 py-3 text-[0.8125rem] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <p className="font-medium text-chalk">WSL isn’t answering</p>
           <p>Projects in WSL are shown as they were the last time it did, and new lines can’t start there.</p>
           <p>
-            To fix it, restart the computer, or run <code className="font-[family-name:var(--font-term)] text-[12.5px] text-chalk">wsl --shutdown</code> in PowerShell. Both stop every line running in WSL; resume them
+            To fix it, restart the computer, or run <code className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">wsl --shutdown</code> in PowerShell. Both stop every line running in WSL; resume them
             afterwards. Then press Rescan.
           </p>
-          <p className="break-words text-[12.5px] text-smoke">WSL said: {wslError}</p>
+          <p className="break-words text-[0.78125rem] text-smoke">WSL said: {wslError}</p>
         </div>
       )}
       <div className="space-y-2">
-        {roots.length === 0 && !scanning && <p className="text-[13px] text-smoke">No folders yet. Add one below.</p>}
+        {roots.length === 0 && !scanning && <p className="text-[0.8125rem] text-smoke">No folders yet. Add one below.</p>}
         {roots.map((r) => {
           const gone = missing.some((m) => m.where === r.where && m.path === r.path)
           const n = projects.filter((p) => underRoot(p, r, caseless)).length
           return (
             <div key={`${r.where}:${r.path}`} className="flex items-center gap-3 rounded-[11px] bg-raise/60 px-4 py-2.5 shadow-[inset_0_0_0_1px_var(--color-rail)]">
               <span className="tag w-[58px] flex-none justify-center">{whereLabel(r.where)}</span>
-              <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-term)] text-[12.5px] text-chalk">{r.path}</span>
-              <span className={`text-[12px] ${gone ? 'text-flame' : 'text-smoke'}`}>
+              <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">{r.path}</span>
+              <span className={`text-[0.75rem] ${gone ? 'text-flame' : 'text-smoke'}`}>
                 {gone ? 'Not found' : scanning && !n ? 'Scanning…' : `${n} project${n === 1 ? '' : 's'}`}
               </span>
               <button className="icon-btn" title="Stop scanning this folder" onClick={() => save(roots.filter((x) => x !== r))}>
@@ -442,14 +442,14 @@ function ProjectsTab() {
       <div className={`mt-5 grid gap-3 sm:items-end ${hasWsl ? 'sm:grid-cols-[150px_1fr_auto]' : 'sm:grid-cols-[1fr_auto]'}`}>
         {hasWsl && (
           <div>
-            <span className="mb-1.5 block text-[12.5px] font-medium text-fog">Lives in</span>
+            <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">Lives in</span>
             <div className="flex h-9 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="radiogroup" aria-label="Lives in">
               {(['wsl', 'local'] as const).map((w) => (
                 <button
                   key={w}
                   role="radio"
                   aria-checked={where === w}
-                  className={`flex-1 rounded-[7px] text-[12.5px] transition-colors ${where === w ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+                  className={`flex-1 rounded-[7px] text-[0.78125rem] transition-colors ${where === w ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
                   onClick={() => setWhere(w)}
                 >
                   {whereLabel(w)}
@@ -459,7 +459,7 @@ function ProjectsTab() {
           </div>
         )}
         <div>
-          <span className="mb-1.5 block text-[12.5px] font-medium text-fog">Folder</span>
+          <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">Folder</span>
           <div className="flex gap-2">
             <input
               className="field mono flex-1"
@@ -484,28 +484,28 @@ function ProjectsTab() {
       </div>
 
       <div className="mt-8">
-        <div className="mb-1 text-[13px] font-medium text-chalk">Find projects on this computer</div>
-        <p className="mb-3 max-w-[560px] text-[12px] leading-relaxed text-smoke">For projects scattered across folders and drives. Pick the ones you want; nothing is added until you say so.</p>
+        <div className="mb-1 text-[0.8125rem] font-medium text-chalk">Find projects on this computer</div>
+        <p className="mb-3 max-w-[560px] text-[0.75rem] leading-relaxed text-smoke">For projects scattered across folders and drives. Pick the ones you want; nothing is added until you say so.</p>
         <FindProjects />
       </div>
 
       {editors.length > 0 && (
         <div className="mt-7">
-          <div className="mb-3 text-[12.5px] font-medium text-fog">Code editor</div>
+          <div className="mb-3 text-[0.78125rem] font-medium text-fog">Code editor</div>
           <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Code editor">
             {editors.map((e) => (
               <button key={e.id} role="radio" aria-checked={editor?.id === e.id} className="chip" onClick={() => setPreferredEditor(e.id)}>
                 {e.name}
               </button>
             ))}
-            <span className="ml-2 flex items-center gap-2 text-[12px] text-smoke">
+            <span className="ml-2 flex items-center gap-2 text-[0.75rem] text-smoke">
               <Kbd s={{ a: 'editor' }} /> opens the current project
             </span>
           </div>
         </div>
       )}
 
-      <div className="mt-6 flex items-center gap-3 border-t border-rail pt-4 text-[12.5px] text-smoke">
+      <div className="mt-6 flex items-center gap-3 border-t border-rail pt-4 text-[0.78125rem] text-smoke">
         <span className="flex-1">{scanning ? 'Scanning…' : `${projects.length} project${projects.length === 1 ? '' : 's'}${scanned}`}</span>
         <button className="btn !h-8" disabled={scanning} onClick={() => hub.scanProjects()}>
           <RefreshCw size={14} className={scanning ? 'animate-spin' : ''} />
@@ -559,17 +559,17 @@ function DevicesTab() {
               key={m}
               disabled={r.busy}
               onClick={() => hub.setRemote(r.enabled, m)}
-              className={`flex-1 rounded-[9px] px-3 py-2 text-left text-[12.5px] transition-colors ${r.mode === m ? 'bg-raise-2 text-chalk shadow-[inset_0_0_0_1px_var(--color-rail-2)]' : 'text-fog hover:bg-raise'}`}
+              className={`flex-1 rounded-[9px] px-3 py-2 text-left text-[0.78125rem] transition-colors ${r.mode === m ? 'bg-raise-2 text-chalk shadow-[inset_0_0_0_1px_var(--color-rail-2)]' : 'text-fog hover:bg-raise'}`}
             >
               <div className="font-medium">{MODES[m].label}</div>
-              <div className="text-[11.5px] text-smoke">{MODES[m].hint}</div>
+              <div className="text-[0.71875rem] text-smoke">{MODES[m].hint}</div>
             </button>
           ))}
         </div>
       </div>
 
       {r.mode === 'lan' && r.enabled && (
-        <p className="mt-3 rounded-[11px] bg-raise/60 px-4 py-3 text-[12.5px] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+        <p className="mt-3 rounded-[11px] bg-raise/60 px-4 py-3 text-[0.78125rem] leading-relaxed text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
           Use this on networks you trust, like your home Wi-Fi: the connection isn’t encrypted, so anyone who can watch this network’s traffic could read it. Pair with the code below (PINs work over Tailscale only). Notifications, the microphone and installing to the Home Screen need Tailscale HTTPS. If the phone can’t connect, allow Switchboard through this computer’s firewall on private networks.
         </p>
       )}
@@ -577,7 +577,7 @@ function DevicesTab() {
       <PairPin />
 
       {r.error && (
-        <div className="mt-4 flex items-start gap-3 rounded-[11px] bg-danger-soft px-4 py-3 text-[13px] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
+        <div className="mt-4 flex items-start gap-3 rounded-[11px] bg-danger-soft px-4 py-3 text-[0.8125rem] text-danger shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--color-danger)_30%,transparent)]">
           <span className="flex-1">{r.error}</span>
           {r.fix && <TailscaleFixButton fix={r.fix} />}
           {r.actionUrl && (
@@ -598,7 +598,7 @@ function DevicesTab() {
             transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           >
             <div className="rounded-[14px] bg-white p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]" dangerouslySetInnerHTML={{ __html: r.qrSvg }} />
-            <div className="space-y-4 text-[13px]">
+            <div className="space-y-4 text-[0.8125rem]">
               <div>
                 <div className="font-medium text-chalk">Pair a phone</div>
                 <p className="mt-1 text-fog">Scan with the camera, then Share → Add to Home Screen for a full-screen app.</p>
@@ -607,7 +607,7 @@ function DevicesTab() {
                 <div className="font-medium text-chalk">Pair a computer</div>
                 <p className="mt-1 text-fog">Open the link in a browser, or paste it into Switchboard on that machine under Other hubs.</p>
                 <div className="mt-2 flex gap-2">
-                  <code className="field mono flex items-center truncate !text-[11.5px] text-fog">{r.url}/#pair=••••••</code>
+                  <code className="field mono flex items-center truncate !text-[0.71875rem] text-fog">{r.url}/#pair=••••••</code>
                   <button className="btn flex-none" onClick={copy}>
                     {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy link'}
                   </button>
@@ -622,7 +622,7 @@ function DevicesTab() {
                   </button>
                 </div>
               )}
-              <button className="text-[12px] text-smoke hover:text-fog" onClick={() => hub.resetPairing()}>
+              <button className="text-[0.75rem] text-smoke hover:text-fog" onClick={() => hub.resetPairing()}>
                 Reset pairing (signs out every other device)
               </button>
             </div>
@@ -640,7 +640,7 @@ function DevicesTab() {
           <div className="label mb-2">On your tailnet</div>
           <div className="flex flex-wrap gap-2">
             {r.tailnet.peers.map((p) => (
-              <span key={p.name} className="flex items-center gap-2 rounded-full bg-raise px-3 py-1 text-[12px] text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
+              <span key={p.name} className="flex items-center gap-2 rounded-full bg-raise px-3 py-1 text-[0.75rem] text-fog shadow-[inset_0_0_0_1px_var(--color-rail)]">
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: p.online ? 'var(--color-success)' : 'var(--color-smoke)' }} />
                 {p.name}
                 <span className="text-smoke">{p.os}</span>
@@ -721,7 +721,7 @@ function PairPin() {
           <button type="button" className="btn btn-ghost" onClick={() => (setEditing(false), setPin(''))}>
             Cancel
           </button>
-          <p className="w-full text-[12px] text-smoke">Five wrong tries lock it for a while, and every wrong try notifies you.</p>
+          <p className="w-full text-[0.75rem] text-smoke">Five wrong tries lock it for a while, and every wrong try notifies you.</p>
         </form>
       )}
     </div>
@@ -735,13 +735,13 @@ function SharedPorts() {
   const [port, setPort] = useState('')
   return (
     <div className="mt-6">
-      <div className="mb-1 text-[13px] font-medium text-chalk">Shared ports</div>
-      <p className="mb-3 text-[12px] text-smoke">Local web servers (a dev server on :5173…) reachable from your other devices, on your tailnet only.</p>
+      <div className="mb-1 text-[0.8125rem] font-medium text-chalk">Shared ports</div>
+      <p className="mb-3 text-[0.75rem] text-smoke">Local web servers (a dev server on :5173…) reachable from your other devices, on your tailnet only.</p>
       <div className="space-y-2">
         {ports.map((p) => (
           <div key={p.port} className="flex items-center gap-3 rounded-[11px] px-4 py-2.5 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-            <span className="font-[family-name:var(--font-term)] text-[12.5px] text-chalk">:{p.port}</span>
-            <button className="min-w-0 flex-1 truncate text-left text-[12.5px] text-flame hover:underline" onClick={() => openLink(p.url)}>
+            <span className="font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">:{p.port}</span>
+            <button className="min-w-0 flex-1 truncate text-left text-[0.78125rem] text-flame hover:underline" onClick={() => openLink(p.url)}>
               {p.url}
             </button>
             {p.url.startsWith('https://') && <QrPopover url={p.url} title={`:${p.port} on your tailnet`} hint="Scan with your phone to open it there." />}
@@ -805,8 +805,8 @@ function TerminalTab() {
         <DictateRow />
         <SummonRow />
         <div>
-          <div className="mb-3 text-[12.5px] font-medium text-fog">Shortcuts</div>
-          <div className="grid gap-x-8 gap-y-2.5 text-[13px] text-fog sm:grid-cols-2">
+          <div className="mb-3 text-[0.78125rem] font-medium text-fog">Shortcuts</div>
+          <div className="grid gap-x-8 gap-y-2.5 text-[0.8125rem] text-fog sm:grid-cols-2">
             {(
               [
                 ['New line', { a: 'new' }],
@@ -927,8 +927,8 @@ function HubRow({ name, sub, onConnect, onRemove }: { name: string; sub: string;
     <div className="flex items-center gap-3 rounded-[11px] bg-raise/60 px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <Lamp color={active ? 'var(--color-success)' : 'var(--color-smoke)'} state={active ? 'working' : 'idle'} level={0.4} size={8} />
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-chalk">{name}</div>
-        <div className="truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke">{sub}</div>
+        <div className="text-[0.8125rem] text-chalk">{name}</div>
+        <div className="truncate font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{sub}</div>
       </div>
       {onRemove && (
         <button className="icon-btn" title="Forget hub" onClick={onRemove}>
