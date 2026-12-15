@@ -1659,13 +1659,16 @@ describe.skipIf(!pty)('hub end to end', () => {
     expect((await c.wait('error', (m) => m.rid === 330)).message).toContain('a bug in the hub')
     inner.handle = real
     c.send({ t: 'openables', rid: 331, id: 'none' })
+    // A note that isn't a failure (an iPhone that starts the app short) is a warning, not an error.
+    c.send({ t: 'clientLog', text: 'The Home Screen app is 62 px shorter than the screen', level: 'warn' })
     for (let i = 0; i < 40; i++) c.send({ t: 'clientLog', text: `window trouble ${i}` })
     c.send({ t: 'logs', rid: 332, lines: 100, problems: true })
     const { lines } = await c.wait('logs', (m) => m.rid === 332)
+    expect(lines.find((l) => l.includes('62 px shorter'))).toMatch(/ WARN  window The Home Screen app/)
     const bug = lines.find((l) => l.includes('a bug in the hub'))!
     expect(bug).toMatch(/ERROR request TypeError/)
     expect(bug).toContain('hub.int.test.ts')
-    expect(lines.filter((l) => l.includes('window trouble'))).toHaveLength(30)
+    expect(lines.filter((l) => l.includes('window trouble'))).toHaveLength(29)
 
     const x = new Client(hub.port, 'tok')
     await x.open()

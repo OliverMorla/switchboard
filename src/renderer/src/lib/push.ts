@@ -9,6 +9,9 @@ export const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh
 /** Opened from the Home Screen (or installed), not in a browser tab. */
 export const isStandalone = matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
 
+/** An iPhone's Home Screen app, which should get the whole screen (an iPad's short side is 600 or more). */
+export const isIphoneApp = isIos && isStandalone && Math.min(screen.width, screen.height) < 600
+
 export type PushSupport = 'ready' | 'install' | 'insecure' | 'unsupported' | 'desktop'
 
 /** Can this device get notifications while Switchboard is closed, and if not, why. */

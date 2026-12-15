@@ -742,9 +742,11 @@ class HubClient {
     return this.request((rid) => ({ t: 'logs', rid, lines, problems }))
   }
   /** Put something that went wrong in this window into the hub's log, when it's there to hear it. */
-  report(text: string): void {
+  report(text: string, level?: 'warn'): boolean {
     const s = useStore.getState()
-    if (s.conn === 'open' && s.me && (s.hub?.api ?? 1) >= 7) this.send({ t: 'clientLog', text })
+    if (!(s.conn === 'open' && s.me && (s.hub?.api ?? 1) >= 7)) return false
+    this.send({ t: 'clientLog', text, ...(level && { level }) })
+    return true
   }
   perf(): Promise<{ state: PerfState; message?: string } | null> {
     return this.request((rid) => ({ t: 'perf', rid }))

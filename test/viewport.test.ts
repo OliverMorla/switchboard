@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { covered, screenFit } from '../src/renderer/src/lib/viewport'
+import { covered, screenFit, screenNote } from '../src/renderer/src/lib/viewport'
 import { asksYou } from '../src/shared/kinds'
 
 describe('covered', () => {
@@ -37,5 +37,15 @@ describe('asksYou', () => {
     expect(asksYou({ state: 'idle', limit: { warn: true } })).toBe(false)
     expect(asksYou({ state: 'waiting' })).toBe(false)
     expect(asksYou({ state: 'exited', menu: { question: 'Allow?' } })).toBe(false)
+  })
+})
+
+describe('screenNote', () => {
+  const fit = (short: number) => screenFit({ width: 440, height: 956 }, { w: 440, h: 956 - short })
+  it('calls only an iPhone Home Screen app that is short a gap', () => {
+    expect(screenNote(fit(0), true)).toBe('The app fills the screen.')
+    expect(screenNote(fit(62), true)).toMatch(/^The app is 62 px shorter than the screen\. That’s the band at the bottom/)
+    // A browser's or Android's own bars, or an iPad window, are not a problem.
+    expect(screenNote(fit(62), false)).toBe('The rest of the screen is the system’s or the browser’s own.')
   })
 })

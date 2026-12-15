@@ -2359,7 +2359,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         return this.send(c, { t: 'logs', rid: num(m.rid, 0), lines: diag.tail(Math.max(1, Math.min(2000, num(m.lines, 200))), m.problems === true), ...(c.remote ? {} : { dir: diag.dir }) })
       case 'clientLog':
-        if (typeof m.text === 'string' && m.text.trim() && this.mayLog(c)) diag.error('window', m.text.slice(0, 4000), { from: c.device })
+        if (typeof m.text === 'string' && m.text.trim() && this.mayLog(c)) diag[m.level === 'warn' ? 'warn' : 'error']('window', m.text.slice(0, 4000), { from: c.device })
         return
       case 'cpuSensor':
         this.requireAdmin(c)

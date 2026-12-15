@@ -6,7 +6,8 @@ import type { UpdateView } from '../../../preload/index'
 import { hub } from '@/lib/client'
 import { mayLeave } from '@/lib/editor'
 import { ago, desktop, isMac, isTouch } from '@/lib/platform'
-import { screenFit } from '@/lib/viewport'
+import { isIphoneApp } from '@/lib/push'
+import { screenFit, screenNote } from '@/lib/viewport'
 import { setVoiceKey, toast, useStore, type VoiceKey } from '@/lib/store'
 import { Avatar } from './People'
 import { Field, Row, Section, Switch } from './ui'
@@ -334,7 +335,7 @@ function ScreenRow() {
   }, [])
   const f = screenFit(screen, { w: window.innerWidth, h: window.innerHeight })
   return (
-    <Row label="Screen" hint={f.short ? `The app is ${f.short} px shorter than the screen. In a browser tab that’s its bars; from the Home Screen it’s a gap.` : 'The app fills the screen.'}>
+    <Row label="Screen" hint={screenNote(f, isIphoneApp)}>
       <span className="font-[family-name:var(--font-term)] text-[12.5px] text-fog tabular-nums">
         {f.app.w} × {f.app.h} of {f.screen.w} × {f.screen.h}
       </span>

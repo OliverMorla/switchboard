@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useSplit } from '@/lib/phone'
 import { useStore } from '@/lib/store'
 import { hub } from '@/lib/client'
-import { isIos, isStandalone } from '@/lib/push'
+import { isIphoneApp } from '@/lib/push'
 import { covered, screenFit } from '@/lib/viewport'
 import { Home } from './phone/Home'
 import { Line } from './phone/Line'
@@ -93,11 +93,18 @@ function useVisibleHeight(): void {
 /** An iPhone that still starts the app short of the screen says so in the hub's log, once, so it can be seen without asking. */
 function useShortCheck(): void {
   useEffect(() => {
-    if (!isIos || !isStandalone) return
+    if (!isIphoneApp) return
+    let off = (): void => {}
     const t = setTimeout(() => {
       const f = screenFit(screen, { w: window.innerWidth, h: window.innerHeight })
-      if (f.short > 8) hub.report(`The Home Screen app is ${f.short} px shorter than the screen: ${f.app.w}x${f.app.h} of ${f.screen.w}x${f.screen.h}`)
+      if (f.short <= 8) return
+      const text = `The Home Screen app is ${f.short} px shorter than the screen: ${f.app.w}x${f.app.h} of ${f.screen.w}x${f.screen.h}`
+      // Not connected yet: once it is.
+      if (!hub.report(text, 'warn')) off = useStore.subscribe(() => hub.report(text, 'warn') && off())
     }, 4000)
-    return () => clearTimeout(t)
+    return () => {
+      clearTimeout(t)
+      off()
+    }
   }, [])
 }

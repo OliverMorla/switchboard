@@ -31,3 +31,13 @@ export function screenFit(screen: { width: number; height: number }, app: { w: n
   const s = app.w > app.h ? { w: b, h: a } : { w: a, h: b }
   return { screen: s, app, short: Math.max(0, s.h - app.h) }
 }
+
+/**
+ * What Settings > About says about it. Only an iPhone's Home Screen app should get the whole screen; in a
+ * browser, on Android or in an iPad window the rest is the system's or the browser's, and that's fine.
+ */
+export function screenNote(f: ScreenFit, iphoneApp: boolean): string {
+  if (!f.short) return 'The app fills the screen.'
+  if (iphoneApp && f.short > 8) return `The app is ${f.short} px shorter than the screen. That’s the band at the bottom: close Switchboard fully and open it again.`
+  return 'The rest of the screen is the system’s or the browser’s own.'
+}

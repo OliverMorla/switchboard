@@ -1175,7 +1175,7 @@ export type ClientMsg =
   /** The newest entries of Switchboard's own logs (the hub's and the desktop app's). Answered with `logs`. */
   | { t: 'logs'; rid: number; lines?: number; problems?: boolean }
   /** Something went wrong in a window or on a phone: into the hub's log, so there's one place to look. */
-  | { t: 'clientLog'; text: string }
+  | { t: 'clientLog'; text: string; level?: 'warn' }
   /** Set up or remove the processor's temperature sensor (Windows). Its administrator prompt shows on that computer. */
   | { t: 'cpuSensor'; rid: number; on: boolean }
   | { t: 'perf'; rid: number }
