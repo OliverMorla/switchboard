@@ -16,18 +16,23 @@ export function plainTitle(title: string): string {
 }
 
 /**
- * A topic without what says nothing about the line: Switchboard's own "Message from @claude, another agent
- * (not the user; …):" in front of a message another line sent (also when it was cut off before the colon),
- * and the "[Image #1]" a pasted picture leaves in a prompt. The same is in resources/cli/sb.mjs.
+ * A topic without what says nothing about the line: the prefix Switchboard puts in front of a message one line
+ * sends another ("Message from @claude, another agent (not the user; …):", and its Question/Answer forms), and
+ * "[Image #1]" placeholders a pasted picture leaves at the start of a prompt. Only those exact forms: a real
+ * title that starts the same way stays. Empty only when there was nothing else (the prefix cut off by the
+ * title's length, or only pictures). The same is in resources/cli/sb.mjs.
  */
 export function quietTopic(t: string): string {
-  return t
-    .replace(/^\s*(?:Message|Question|Answer) from [^(:]*\((?:not the user|information)[^)]*\)[^:]*:\s*/i, '')
-    .replace(/^\s*(?:Message|Question|Answer) from [^:]*(?:another|an) ag[^:]*$/i, '')
-    .replace(/\[?Image #\d+\]\s*/gi, '')
-    .replace(/\s*\[?Imag?e?\s*#?\d*…$/i, '…')
-    .replace(/^…$/, '')
-    .trim()
+  const relay = /^\s*(?:Message|Question|Answer) from (?:@[\w.-]+, another agent|[\w.-]+, an agent outside Switchboard|an agent outside Switchboard) \((?:not the user|information)[^)]*\)(?: \[#\w+\])?(?:, to your question #\w+)?:\s*/
+  const cut = /^\s*(?:Message|Question|Answer) from (?:@[\w.-]+, another|[\w.-]+, an agent outside|an agent outside Switchboard)\b[^:]*…$/.test(t)
+  if (cut) return ''
+  let q = t.replace(relay, '')
+  const pics = /^\s*\[Image #\d+\]/.test(q)
+  q = q.replace(/^\s*(?:\[Image #\d+\]\s*)+/, '')
+  // The last picture, cut off by the title's length.
+  if (pics) q = q.replace(/^\[(?:I(?:m(?:a(?:g(?:e)?)?)?)?)?\s*#?\d*…$/, '')
+  q = q.trim()
+  return q || (pics || relay.test(t) ? '' : t)
 }
 
 export interface LineTitle {

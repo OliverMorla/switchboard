@@ -1426,18 +1426,23 @@ function remoteControlOn(cwd) {
 }
 
 /**
- * A topic without what says nothing about the line: Switchboard's own "Message from @claude, another agent
- * (not the user; …):" in front of a message another line sent, and "[Image #1]" from a pasted picture.
- * The same is in src/main/hub/linetitle.ts.
+ * A topic without what says nothing about the line: the prefix Switchboard puts in front of a message one line
+ * sends another ("Message from @claude, another agent (not the user; …):", and its Question/Answer forms), and
+ * "[Image #1]" placeholders a pasted picture leaves at the start of a prompt. Only those exact forms: a real
+ * title that starts the same way stays. Empty only when there was nothing else (the prefix cut off by the
+ * title's length, or only pictures). The same is in src/main/hub/linetitle.ts.
  */
 function quietTopic(t) {
-  return t
-    .replace(/^\s*(?:Message|Question|Answer) from [^(:]*\((?:not the user|information)[^)]*\)[^:]*:\s*/i, '')
-    .replace(/^\s*(?:Message|Question|Answer) from [^:]*(?:another|an) ag[^:]*$/i, '')
-    .replace(/\[?Image #\d+\]\s*/gi, '')
-    .replace(/\s*\[?Imag?e?\s*#?\d*…$/i, '…')
-    .replace(/^…$/, '')
-    .trim()
+  const relay = /^\s*(?:Message|Question|Answer) from (?:@[\w.-]+, another agent|[\w.-]+, an agent outside Switchboard|an agent outside Switchboard) \((?:not the user|information)[^)]*\)(?: \[#\w+\])?(?:, to your question #\w+)?:\s*/
+  const cut = /^\s*(?:Message|Question|Answer) from (?:@[\w.-]+, another|[\w.-]+, an agent outside|an agent outside Switchboard)\b[^:]*…$/.test(t)
+  if (cut) return ''
+  let q = t.replace(relay, '')
+  const pics = /^\s*\[Image #\d+\]/.test(q)
+  q = q.replace(/^\s*(?:\[Image #\d+\]\s*)+/, '')
+  // The last picture, cut off by the title's length.
+  if (pics) q = q.replace(/^\[(?:I(?:m(?:a(?:g(?:e)?)?)?)?)?\s*#?\d*…$/, '')
+  q = q.trim()
+  return q || (pics || relay.test(t) ? '' : t)
 }
 
 /** A few words for what a message asks: its first sentence, without "okay so can you please". */
@@ -1456,6 +1461,18 @@ function topicOf(prompt) {
 }
 
 /**
+ * The topic for a session's title: the line's own name, else the topic of the title it has. A title that isn't
+ * ours ("[main] - place: …") is the user's own, from /rename or Claude Code, and stays exactly as it is. Ours
+ * without a topic worth keeping gets one from the prompt.
+ */
+function topicFor(t, had, prompt) {
+  if (t.title) return t.title
+  const ours = /^\[(?:main|sub)\] - [^:]*(?::\s*(.*))?$/.exec(had)
+  if (!ours) return had || topicOf(prompt)
+  return quietTopic(ours[1] ?? '') || topicOf(prompt)
+}
+
+/**
  * Claude Code's SessionStart and UserPromptSubmit hook: "[main] - project: topic" as the session's
  * title, so it can be told apart in the Claude app. Only with Remote Control on: a title set here
  * replaces the one Claude Code would write itself.
@@ -1470,8 +1487,7 @@ async function titleHook(file) {
   }
   if (!remoteControlOn(j.cwd)) return
   const had = typeof j.session_title === 'string' ? j.session_title : ''
-  const ours = /^\[(?:main|sub)\] - [^:]*(?::\s*(.*))?$/.exec(had)
-  const topic = t.title || quietTopic(ours ? (ours[1] ?? '') : had) || topicOf(j.prompt)
+  const topic = topicFor(t, had, j.prompt)
   const want = `[${t.role}] - ${t.place}${topic ? `: ${topic}` : ''}`
   if (want === had) return
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: j.hook_event_name, sessionTitle: want } }))
