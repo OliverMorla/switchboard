@@ -173,7 +173,7 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     await until(() => phone.me?.passkeyList?.length === 1)
     expect(phone.me!.passkeyList![0]).toMatchObject({ id: a.credentialId, device: 'iPhone', synced: true })
     const rec = stored().people.find((p) => p.id === ada)!.passkeys![0]!
-    expect(Object.keys(rec).sort()).toEqual(['addedAt', 'device', 'id', 'publicKey', 'signCount', 'synced'])
+    expect(Object.keys(rec).sort()).toEqual(['addedAt', 'addedChain', 'device', 'id', 'publicKey', 'signCount', 'synced'])
     expect(rec.id).toBe(a.credentialId)
     // Everyone's picker learns that Ada can use one.
     expect(phone.msgs.findLast((m) => m.t === 'people')).toMatchObject({ people: [{ id: ada, passkeys: 1 }, { passkeys: 0 }, { passkeys: 0 }] })

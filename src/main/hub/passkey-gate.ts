@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { ClientMsg, PasskeyOptions } from '../../shared/protocol'
+import type { PasskeyOptions } from '../../shared/protocol'
 import { b64u, Challenges, CHALLENGE_MS, deviceLabel, PasskeyError, verifyAssertion, verifyRegistration, type PasskeyRecord } from './passkeys'
 import { checkPin, hashPin, PIN_RE, type Attempts, type PersonRecord } from './people'
 
@@ -11,27 +11,8 @@ import { checkPin, hashPin, PIN_RE, type Attempts, type PersonRecord } from './p
 /** Passkeys per profile: one per device is plenty, and the list stays readable. */
 export const MAX_PASSKEYS = 10
 
-/**
- * What a session opened by a passkey (or by a ticket a passkey made) may not do: change who gets
- * in, or the computer's settings. A passkey can fall back to the phone's own passcode, so it opens
- * the lines, not the locks. The PIN steps (`setPin`, `passkeyStart`, `passkeyRemove`) ask for the
- * PIN themselves, so they aren't here.
- */
-export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
-  'setPairPin',
-  'resetPairing',
-  'setRemote',
-  'setOptions',
-  'telegramLink',
-  'telegramUnlink',
-  'pairRemote',
-  'pairInviteTelegram',
-  'removePerson',
-  'saveProfiles',
-  'sendSetup',
-  'adminShell',
-  'cpuSensor'
-])
+/** Moved to access.ts, with USER_ONLY; re-exported for the tests that name it here. */
+export { PIN_SESSION_ONLY } from './access'
 
 /** Refusals that are a real try: an answer checked against a live challenge and found wrong. */
 const COUNTED = new Set(['wrong-origin', 'cross-origin', 'wrong-rp', 'wrong-type', 'not-present', 'not-verified', 'backup-flags', 'bad-signature', 'counter', 'wrong-user'])
@@ -157,7 +138,8 @@ export class PasskeyGate<C extends object> {
   }
 
   /** Adding a passkey, second step: the new key, made for this connection's challenge. */
-  add(c: C, who: Asker, me: PersonRecord, credential: unknown): { key: PasskeyRecord } | { error: string; reason: string } {
+  /** `chain` is the sign-in it's added from: removing the passkey signs that out too (access.ts). */
+  add(c: C, who: Asker, me: PersonRecord, credential: unknown, chain?: string): { key: PasskeyRecord } | { error: string; reason: string } {
     try {
       const challenge = this.challenges.take(c, 'create', me.id)
       const rp = this.d.rp()
@@ -165,7 +147,7 @@ export class PasskeyGate<C extends object> {
       const k = verifyRegistration((credential && typeof credential === 'object' ? credential : {}) as never, { challenge, ...rp })
       if (this.d.people().some((p) => p.passkeys?.some((x) => x.id === k.id))) throw new PasskeyError('duplicate', 'This device already has a passkey here.')
       if ((me.passkeys?.length ?? 0) >= MAX_PASSKEYS) throw new PasskeyError('too-many', `A profile can have ${MAX_PASSKEYS} passkeys. Remove one first.`)
-      const key: PasskeyRecord = { ...k, device: deviceLabel(who.device), addedAt: this.now() }
+      const key: PasskeyRecord = { ...k, device: deviceLabel(who.device), addedAt: this.now(), ...(chain ? { addedChain: chain } : {}) }
       ;(me.passkeys ??= []).push(key)
       this.d.save()
       return { key }

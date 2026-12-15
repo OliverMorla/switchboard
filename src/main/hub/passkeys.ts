@@ -30,6 +30,8 @@ export interface PasskeyRecord {
   usedAt?: number
   /** It may be copied to the person's other devices (iCloud Keychain, Google Password Manager). */
   synced?: boolean
+  /** The sign-in chain it was added from (access.ts `Mark`): removing it signs that out too. */
+  addedChain?: string
 }
 
 /** Why a passkey was refused. `message` is for the person; `reason` is for logs and tests. */
