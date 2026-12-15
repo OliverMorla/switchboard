@@ -4,7 +4,7 @@ import { isPhone } from './phone'
 import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
+import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
 export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
@@ -101,6 +101,8 @@ interface State {
   } | null
   /** Error from the last PIN entry. */
   pinError: string | null
+  /** The last passkey challenge the hub gave this device, for the profile being opened. */
+  passkeyOffer: { personId: string; options?: PasskeyOptions; error?: string; at: number } | null
   voiceKey: VoiceKey
   /** Push-to-talk is listening. */
   listening: boolean
@@ -269,6 +271,7 @@ export const useStore = create<State>(() => ({
   railView: loadRailView(),
   update: null,
   pinError: null,
+  passkeyOffer: null,
   voiceKey: loadVoice(),
   listening: false
 }))

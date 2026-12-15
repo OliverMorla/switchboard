@@ -67,7 +67,10 @@ import { briefName, buildBrief, handoffDir, pickupMessage, toWslPath, writeBrief
 import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
 import { allocName, baseName, checkName } from './names'
-import { Attempts, checkPin, hashPin, personInfo, PIN_RE, type PersonRecord } from './people'
+import { Attempts, checkPin, hashPin, myPasskeys, personInfo, PIN_RE, type PersonRecord } from './people'
+import { relyingParty } from './passkeys'
+import { PasskeyGate } from './passkey-gate'
+import { mayDriveScreen, refusal, removedWith, sameSignIn, ScreenAskers, type Mark } from './access'
 import { defaultRoots, keepKnown, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
@@ -135,6 +138,10 @@ interface Client {
   cli: boolean
   personId: string | null
   ticket?: string
+  /** The passkey that opened this session (or the ticket it came back with): it may not change who gets in. */
+  passkey?: string
+  /** Its sign-in chain (access.ts `Mark`): kept across reconnects with the ticket, not a secret. */
+  chain?: string
   attached: Set<string>
   pending: Map<string, string[]>
   focusedId: string | null
@@ -165,6 +172,8 @@ export interface HubOptions {
   power?: Partial<PowerDeps>
   /** Tests: stands in for this computer's settings, programs and administrator prompt. */
   modeSys?: Sys
+  /** Tests: the HTTPS address passkeys belong to, standing in for `tailscale serve`'s. */
+  passkeyOrigin?: string
 }
 
 /** These programs get the processor after everything else, or normally again. */
@@ -211,12 +220,6 @@ const EMPTY_PROJECTS = (): ProjectsState => ({ roots: [], list: [], scanning: fa
 const MAX_SHOTS = 40
 /** How long a device that comes back can sign in without the PIN. */
 const TICKET_MS = 12 * 3600_000
-/**
- * What an `sb` connection, so an agent, may not do: answer its own risky steps, or change who and
- * what is let in. An agent that goes looking can still read the pairing token, so this keeps honest
- * ones honest; it isn't a wall.
- */
-const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setOptions', 'setPin', 'setPairPin', 'resetPairing', 'adminShell', 'setRemote', 'saveProfiles', 'cpuSensor', 'restartComputer', 'sendSetup', 'shutdown'])
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
 const LINES_END_MS = 6000
 
@@ -289,6 +292,14 @@ export class Hub extends EventEmitter<HubEvents> {
   private removed: Removed
   private inbox: Inbox
   private attempts = new Attempts()
+  /** Passkeys: challenges, sign-in, adding and removing (passkey-gate.ts). */
+  private passkeys = new PasskeyGate<Client>({
+    people: () => this.config.data.people,
+    attempts: this.attempts,
+    rp: () => this.passkeyRp(),
+    save: (clean) => (clean ? this.config.saveClean() : this.config.save()),
+    hostname: () => os.hostname().replace(/\.local$/i, '')
+  })
   /** Wrong pairing PINs, for every device together (so trying from many devices doesn't help). */
   private pairAttempts = new Attempts()
   /** One-time pairing links sent through Telegram. */
@@ -305,7 +316,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** `shown`: how many entries each device asked for (CHAT_FIRST until it wants earlier ones). */
   private feeds = new Map<string, { clients: Set<Client>; shown: Map<Client, number>; feed?: LiveFeed; chatId?: string; busy: boolean; next: number; told?: boolean }>()
   /** Sign-in tickets, so a device that reconnects isn't asked for the PIN again. */
-  private tickets = new Map<string, { personId: string; at: number }>()
+  private tickets = new Map<string, { personId: string; at: number; passkey?: string; chain: string }>()
   private gitBusy = new Set<string>()
   /** The web page of each folder's git remote, asked again after a few minutes. */
   private repos = new Map<string, { at: number; page: Promise<RepoPage | null> }>()
@@ -313,6 +324,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private gitAt = new Map<string, number>()
   /** `on`: the desktop app said sharing started, so whoever sits there has agreed to it. */
   private screen: { viewer: Client; device: { id: string; name: string }; on?: boolean } | null = null
+  /** Who asked for the screen from which device id, so Remove and a PIN change can undo an “Always allow”. */
+  private screenAskers = new ScreenAskers()
   /** Files copied on this computer during a screen share, offered to the viewer (`/clip/<id>`). */
   private clipFiles = new ClipFiles()
   private shotWaiters = new Map<number, (r: { data?: string; error?: string; meta?: ShotMeta }) => void>()
@@ -1457,6 +1470,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const people = this.config.data.people
     if (!desktop && people.length === 1 && !people[0]!.pin) this.bind(c, people[0]!.id)
     else this.welcome(c)
+    if (desktop) this.flushScreenForgets()
     if (remote || desktop) this.broadcastHub()
     // The `sb` command comes and goes many times a minute; that says nothing.
     const label = desktop ? 'the desktop app' : device
@@ -1498,10 +1512,14 @@ export class Hub extends EventEmitter<HubEvents> {
     })
   }
 
-  private bind(c: Client, personId: string | null, ticket?: string): void {
+  private bind(c: Client, personId: string | null, ticket?: string, passkey?: string, chain?: string): void {
+    // Signed out or someone else now: the screen it was viewing stops with it.
+    if (this.screen?.viewer === c) this.stopScreen()
     c.personId = personId
     c.ticket = personId ? (ticket ?? newToken()) : undefined
-    if (c.ticket && personId) this.tickets.set(c.ticket, { personId, at: Date.now() })
+    c.passkey = personId ? passkey : undefined
+    c.chain = personId ? (chain ?? crypto.randomBytes(8).toString('hex')) : undefined
+    if (c.ticket && personId) this.tickets.set(c.ticket, { personId, at: Date.now(), passkey, chain: c.chain! })
     c.attached.clear()
     c.pending.clear()
     c.behind.clear()
@@ -1523,7 +1541,7 @@ export class Hub extends EventEmitter<HubEvents> {
       t: 'welcome',
       hub: this.info(c),
       people: this.peopleList(),
-      me: me ? personInfo(me) : null,
+      me: me ? this.meInfo(me) : null,
       agents: this.agents,
       profiles: space?.profiles ?? [],
       defaultProfileId: space?.defaultProfileId ?? '',
@@ -1563,8 +1581,9 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Agents (the `sb` command and the tools it serves) can do nothing with a closed terminal, whichever way a message names it. */
   private keepAgentsOut(c: Client, m: ClientMsg): void {
+    const no = refusal(c, m.t)
+    if (no) fail(no)
     if (!c.cli) return
-    if (USER_ONLY.has(m.t)) fail('Only the user can do this, from Switchboard itself.')
     for (const k of ['id', 'from', 'into', 'sessionId'] as const) {
       const s = this.own(c, (m as unknown as Record<string, unknown>)[k])
       if (this.closed(s)) fail(closedText(s.name, s.base.ssh!.host))
@@ -1643,7 +1662,8 @@ export class Hub extends EventEmitter<HubEvents> {
         }
         const p = this.config.data.people.find((x) => x.id === m.personId) ?? fail('That profile was removed.')
         const t = typeof m.ticket === 'string' ? this.tickets.get(m.ticket) : undefined
-        if (t && t.personId === p.id && Date.now() - t.at < TICKET_MS) return this.bind(c, p.id, m.ticket)
+        if (t && t.personId === p.id && Date.now() - t.at < TICKET_MS) return this.bind(c, p.id, m.ticket, t.passkey, t.chain)
+        if (m.passkey != null) return this.passkeySignIn(c, p, m.passkey)
         if (p.pin) {
           // Nobody typed anything, so it isn't a wrong guess: scripts asking without one mustn't lock you out.
           if (typeof m.pin !== 'string' || !m.pin) return this.send(c, { t: 'signInFailed', message: 'A PIN is needed.' })
@@ -1661,6 +1681,10 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'signOut':
         if (c.ticket) this.tickets.delete(c.ticket)
         return this.bind(c, null)
+      case 'passkeyChallenge': {
+        const r = this.passkeys.challenge(c, c, m.personId)
+        return this.send(c, { t: 'passkeyChallenge', personId: typeof m.personId === 'string' ? m.personId : '', ...r })
+      }
       case 'focus':
         c.focusedId = typeof m.id === 'string' ? m.id : null
         c.visible = !!m.visible
@@ -1668,22 +1692,23 @@ export class Hub extends EventEmitter<HubEvents> {
         c.hidden = m.hidden === true
         return this.updateWatched()
       case 'screenAck':
-        if (this.screen?.viewer === c) this.toDesktop({ t: 'screenAck' })
+        if (this.drives(c)) this.toDesktop({ t: 'screenAck' })
         return
       case 'screenInput':
-        if (this.screen?.viewer === c && isScreenInput(m.e)) this.toDesktop({ t: 'screenInput', e: m.e })
+        if (this.drives(c) && isScreenInput(m.e)) this.toDesktop({ t: 'screenInput', e: m.e })
         return
       case 'screenClip':
-        if (this.screen?.viewer === c && typeof m.text === 'string' && m.text.length <= 1_000_000) this.toDesktop({ t: 'screenClipIn', text: m.text, paste: m.paste === true })
+        if (this.drives(c) && typeof m.text === 'string' && m.text.length <= 1_000_000) this.toDesktop({ t: 'screenClipIn', text: m.text, paste: m.paste === true })
         return
       case 'screenSignal': {
-        const sig = this.screen?.viewer === c ? cleanSignal(m.s) : null
+        const sig = this.drives(c) ? cleanSignal(m.s) : null
         if (sig) this.toDesktop({ t: 'screenSignal', s: sig })
         return
       }
     }
 
     const me = this.person(c)
+    // `sb` and passkey sessions: what they may not do (access.ts).
     this.keepAgentsOut(c, m)
     const s = 'id' in m ? this.own(c, m.id) : undefined
     switch (m.t) {
@@ -1918,7 +1943,8 @@ export class Hub extends EventEmitter<HubEvents> {
         if (typeof sub?.endpoint !== 'string' || typeof sub.keys?.p256dh !== 'string' || typeof sub.keys.auth !== 'string') return
         const known = this.push.list(me.id).some((x) => x.endpoint === sub.endpoint)
         try {
-          this.push.add(me.id, typeof m.device === 'string' ? m.device : 'A device', { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth })
+          // Marked with the sign-in behind it, so removing a passkey or changing the PIN can drop it (access.ts).
+          this.push.add(me.id, typeof m.device === 'string' ? m.device : 'A device', { endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }, { chain: c.chain, passkey: c.passkey })
         } catch (err) {
           return this.send(c, { t: 'notice', message: (err as Error).message })
         }
@@ -2311,16 +2337,19 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         this.config.data.token = newToken()
         this.invites.clear()
+        // Passkeys belong to devices, and a reset is for a device you lost: everyone adds them again.
+        if (this.passkeys.forgetAll()) this.log('system', 'passkey.remove', 'Reset pairing removed every passkey')
         // A phone you lost keeps nothing: no notifications to answer from, no sign-in for files.
         this.push.clear()
         {
           const here = new Set([...this.clients].filter((x) => !x.remote).map((x) => x.ticket))
           for (const k of this.tickets.keys()) if (!here.has(k)) this.tickets.delete(k)
         }
-        this.config.save()
+        this.config.saveClean()
         this.log('system', 'pairing.reset', 'Reset pairing: every other device has to pair again')
         for (const other of this.clients) if (other.remote) other.ws.close(CLOSE_UNAUTHORIZED, 'Pairing reset')
         await this.refreshRemoteLinks()
+        this.broadcastPeople()
         return this.broadcastHub()
       case 'scanProjects': {
         const age = Date.now() - this.projectsOf(me.id).scannedAt
@@ -2409,6 +2438,12 @@ export class Hub extends EventEmitter<HubEvents> {
       }
       case 'savePerson':
         return this.savePerson(c, me, m.person)
+      case 'passkeyStart':
+        return this.passkeyStart(c, me, num(m.rid, 0), m.pin)
+      case 'passkeyAdd':
+        return this.passkeyAdd(c, me, num(m.rid, 0), m.credential)
+      case 'passkeyRemove':
+        return this.passkeyRemove(c, me, m.id, m.pin)
       case 'removePerson': {
         this.requireLocal(c)
         this.requireAdmin(c)
@@ -2418,21 +2453,37 @@ export class Hub extends EventEmitter<HubEvents> {
         this.removed.forget(p!.id)
         this.config.data.people = this.config.data.people.filter((x) => x !== p)
         delete this.config.data.spaces[p!.id]
-        this.config.save()
+        // Twice, so the last good copy doesn't keep the profile's PIN hash and passkeys.
+        this.config.saveClean()
         this.history.removePerson(p!.id)
+        this.push.drop(p!.id, () => true)
+        for (const [k, v] of this.tickets) if (v.personId === p!.id) this.tickets.delete(k)
         this.log('system', 'person.remove', `Removed the profile ${p!.name}`)
         for (const other of this.clients) if (other.personId === p!.id) this.bind(other, null)
         return this.broadcastPeople()
       }
       case 'setPin': {
-        if (m.pin !== null && (typeof m.pin !== 'string' || !PIN_RE.test(m.pin))) fail('A PIN is 4 to 8 digits.')
-        me.pin = m.pin ? hashPin(m.pin) : undefined
+        // With a PIN, the current one every time: a session a passkey or ticket opened mustn't take it over.
+        const had = !!me.pin
+        const r = this.passkeys.setPin(me, m.pin, m.current)
+        if ('error' in r) {
+          if (/Wrong current PIN/.test(r.error)) this.log(me.id, 'signin.failed', `Wrong PIN for ${me.name}, changing the PIN`, { by: c.remote ? c : 'this computer' })
+          fail(r.error)
+          return
+        }
+        if (r.removed) this.log(me.id, 'passkey.remove', `Removed ${r.removed} passkey${r.removed === 1 ? '' : 's'} with the PIN change`, { by: c })
+        // This session just proved the PIN.
+        c.passkey = undefined
         for (const [k, v] of this.tickets) if (v.personId === me.id && k !== c.ticket) this.tickets.delete(k)
-        this.config.save()
-        this.log(me.id, 'pin', m.pin ? 'Set a PIN' : 'Removed the PIN', { by: c })
+        if (c.ticket && c.chain) this.tickets.set(c.ticket, { personId: me.id, at: Date.now(), chain: c.chain })
+        // Notifications too: an old device must not keep getting (and answering) approvals. This one keeps its own.
+        const keep = sameSignIn(c)
+        this.forgetScreens((x) => !keep(x))
+        if (this.push.drop(me.id, (x) => !keep(x))) this.log(me.id, 'device', 'Notifications off for the other devices, with the PIN change', { by: c })
+        this.log(me.id, 'pin', m.pin ? (had ? 'Changed the PIN' : 'Set a PIN') : 'Removed the PIN', { by: c })
         // Everywhere else it's asked for right away, not only the next time.
         if (m.pin) for (const other of [...this.clients]) if (other !== c && !other.cli && !other.desktop && other.personId === me.id) this.bind(other, null)
-        this.send(c, { t: 'notice', message: m.pin ? 'PIN set' : 'PIN removed' })
+        this.send(c, { t: 'notice', message: r.removed ? 'PIN changed. Add Face ID again on your devices.' : m.pin ? (had ? 'PIN changed' : 'PIN set') : 'PIN removed' })
         return this.broadcastPeople()
       }
       case 'setAutoContinue':
@@ -2481,7 +2532,7 @@ export class Hub extends EventEmitter<HubEvents> {
         if (m.action === 'stop') return this.stopScreen()
         return this.startScreen(c, m.device, m.stream)
       case 'screenPick':
-        if (this.screen?.viewer === c && typeof m.display === 'string') this.toDesktop({ t: 'screenPick', display: m.display.slice(0, 40) })
+        if (this.drives(c) && typeof m.display === 'string') this.toDesktop({ t: 'screenPick', display: m.display.slice(0, 40) })
         return
       case 'setup':
         return this.send(c, { t: 'setup', rid: num(m.rid, 0), setup: await this.setupState(me) })
@@ -4897,6 +4948,11 @@ export class Hub extends EventEmitter<HubEvents> {
     if (d) this.send(d, m)
   }
 
+  /** The screen's viewer, still signed in as the admin: only it drives the computer (access.ts). */
+  private drives(c: Client): boolean {
+    return mayDriveScreen(c, this.screen?.viewer, this.config.admin.id)
+  }
+
   private startScreen(c: Client, device: unknown, stream?: unknown): void {
     const me = this.person(c)
     if (!me.admin) fail(`Only ${this.config.admin.name}'s profile can see this computer's screen.`)
@@ -4908,9 +4964,20 @@ export class Hub extends EventEmitter<HubEvents> {
     }
     if (this.screen && this.screen.viewer !== c) this.send(this.screen.viewer, { t: 'screen', viewing: false, error: 'Another device took over the screen.', control: false })
     this.screen = { viewer: c, device: dev }
+    this.screenAskers.asked(dev.id, c)
     this.log('system', 'screen.start', `${dev.name} asked to see this computer’s screen`, { by: c })
     this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} asked to see the screen on ${os.hostname()}.`)
     this.toDesktop({ t: 'screenStart', device: dev, stream: streamStart(stream) })
+  }
+
+  /** Has the desktop app forget “Always allow” for the devices those sign-ins asked from (now, or when it connects). */
+  private forgetScreens(which: (m: Mark) => boolean): void {
+    if (this.screenAskers.forget(which).length) this.flushScreenForgets()
+  }
+
+  private flushScreenForgets(): void {
+    const d = this.desktopClient()
+    if (d) for (const id of this.screenAskers.take()) this.send(d, { t: 'screenForget', id })
   }
 
   private stopScreen(): void {
@@ -4995,6 +5062,72 @@ export class Hub extends EventEmitter<HubEvents> {
   private peopleList(): PersonInfo[] {
     return this.config.data.people.map(personInfo)
   }
+
+  /** Your own profile, with the devices that open it by passkey. */
+  private meInfo(p: PersonRecord): PersonInfo {
+    return { ...personInfo(p), passkeyList: myPasskeys(p) }
+  }
+
+  // ── Passkeys (Face ID, Touch ID) ────────────────────────────────────────────
+
+  /** Where passkeys work: only the hub's own Tailscale HTTPS address (secure context, a stable name). */
+  private passkeyRp(): { rpId: string; origin: string } | undefined {
+    if (this.opts.passkeyOrigin) return relyingParty(this.opts.passkeyOrigin)
+    return this.remote.enabled && this.remote.mode === 'serve' ? relyingParty(this.remote.url) : undefined
+  }
+
+  /** Signing in with a passkey: the gate checks it; this signs the connection in or says why not. */
+  private passkeySignIn(c: Client, p: PersonRecord, answer: unknown): void {
+    const by = c.remote ? c : 'this computer'
+    const r = this.passkeys.signIn(c, c, p, answer)
+    if (r.ok) {
+      this.log(p.id, 'signin.passkey', `Signed in to ${p.name} with a passkey on a ${r.key.device}`, { by })
+      return this.bind(c, p.id, undefined, r.key.id)
+    }
+    diag.info('passkey', `refused for a sign-in: ${r.reason}${r.counted ? '' : ' (not counted)'}`, { from: c.device })
+    if (r.counted) this.log(p.id, 'signin.failed', `A passkey was refused for ${p.name}`, { by })
+    this.send(c, { t: 'signInFailed', message: r.message, wait: r.wait, passkey: true })
+  }
+
+  /** Adding a passkey, first step: the profile's PIN, typed now, buys one challenge on this connection. */
+  private passkeyStart(c: Client, me: PersonRecord, rid: number, pin: unknown): void {
+    const r = this.passkeys.start(c, me, pin)
+    if ('error' in r && r.wrongPin) this.log(me.id, 'signin.failed', `Wrong PIN for ${me.name}, adding a passkey`, { by: c.remote ? c : 'this computer' })
+    this.send(c, { t: 'passkeyCreate', rid, ...('error' in r ? { error: r.error } : { options: r.options }) })
+  }
+
+  /** Adding a passkey, second step: the new key, made for this connection's challenge. */
+  private passkeyAdd(c: Client, me: PersonRecord, rid: number, credential: unknown): void {
+    const r = this.passkeys.add(c, c, me, credential, c.chain)
+    if ('error' in r) {
+      diag.info('passkey', `not added: ${r.reason}`, { from: c.device })
+      return this.send(c, { t: 'passkeyCreate', rid, error: r.error })
+    }
+    this.log(me.id, 'passkey.add', `Added a passkey for ${me.name} on a ${r.key.device}`, { by: c.remote ? c : 'this computer' })
+    this.notify('security', `🔑 ${me.name} can now sign in with a passkey on a ${r.key.device}${c.who ? ` (${c.who})` : ''}.`)
+    this.send(c, { t: 'passkeyCreate', rid })
+    this.broadcastPeople()
+  }
+
+  /** Removing a passkey (with the PIN) signs out what it opened: its connections and their tickets. */
+  private passkeyRemove(c: Client, me: PersonRecord, id: unknown, pin: unknown): void {
+    const r = this.passkeys.remove(me, id, pin)
+    if ('error' in r) {
+      if (r.error === 'Wrong PIN.') this.log(me.id, 'signin.failed', `Wrong PIN for ${me.name}, removing a passkey`, { by: c.remote ? c : 'this computer' })
+      return this.send(c, { t: 'notice', message: r.error })
+    }
+    // Everything it opened, and the sign-in it was added from: sockets, tickets and notifications (access.ts).
+    const mine = removedWith(r.key, c)
+    for (const [k, v] of this.tickets) if (v.personId === me.id && mine(v)) this.tickets.delete(k)
+    for (const other of [...this.clients]) if (other.personId === me.id && mine(other)) this.bind(other, null)
+    const pushes = this.push.drop(me.id, mine)
+    this.forgetScreens(mine)
+    if (pushes) this.log(me.id, 'device', `Notifications off for the device whose passkey was removed`, { by: c })
+    this.log(me.id, 'passkey.remove', `Removed the passkey on a ${r.key.device}`, { by: c.remote ? c : 'this computer' })
+    this.send(c, { t: 'notice', message: `Removed the passkey on ${r.key.device}. That device is signed out.` })
+    this.broadcastPeople()
+  }
+
 
   private savePerson(c: Client, me: PersonRecord, raw: unknown): void {
     const r = (raw ?? {}) as { id?: unknown; name?: unknown; color?: unknown; shareHistory?: unknown }
@@ -5591,6 +5724,7 @@ export class Hub extends EventEmitter<HubEvents> {
       windowsPty: WINDOWS_PTY,
       push: { publicKey: this.push.publicKey },
       pairPin: !!this.config.data.pairPin,
+      passkeyRp: this.passkeyRp()?.rpId,
       desktop: !!this.desktopClient(),
       screenControl: process.platform === 'win32',
       autoContinue: this.config.data.autoContinue,
@@ -5642,7 +5776,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const people = this.peopleList()
     for (const c of this.clients) {
       const me = this.config.data.people.find((p) => p.id === c.personId)
-      this.send(c, { t: 'people', people, me: me ? personInfo(me) : null })
+      this.send(c, { t: 'people', people, me: me ? this.meInfo(me) : null })
     }
   }
 

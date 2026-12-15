@@ -73,6 +73,9 @@ export interface PushSub {
   p256dh: string
   auth: string
   at: number
+  /** The sign-in it was made under (access.ts): removing a passkey or changing the PIN can drop it with that sign-in. */
+  chain?: string
+  passkey?: string
 }
 
 /** What the service worker gets. */
@@ -130,16 +133,32 @@ export class Push {
   }
 
   /** A device's subscription (the same endpoint subscribing again replaces the old one). */
-  add(personId: string, device: string, sub: { endpoint: string; p256dh: string; auth: string }): PushSub {
+  add(personId: string, device: string, sub: { endpoint: string; p256dh: string; auth: string }, mark: { chain?: string; passkey?: string } = {}): PushSub {
     const url = new URL(sub.endpoint)
     if (url.protocol !== 'https:') throw new Error('A push endpoint must be https.')
     if (unb64u(sub.p256dh).length !== 65 || unb64u(sub.auth).length !== 16) throw new Error('That subscription’s keys aren’t valid.')
     const old = this.data.subs.find((s) => s.endpoint === sub.endpoint && s.personId === personId)
     this.data.subs = this.data.subs.filter((s) => s.endpoint !== sub.endpoint)
-    const s: PushSub = { id: old?.id ?? crypto.randomBytes(6).toString('hex'), personId, device: device.slice(0, 60), ...sub, at: old?.at ?? Date.now() }
+    const s: PushSub = {
+      id: old?.id ?? crypto.randomBytes(6).toString('hex'),
+      personId,
+      device: device.slice(0, 60),
+      ...sub,
+      at: old?.at ?? Date.now(),
+      ...(mark.chain ? { chain: mark.chain } : {}),
+      ...(mark.passkey ? { passkey: mark.passkey } : {})
+    }
     this.data.subs.push(s)
     this.save()
     return s
+  }
+
+  /** Forget one person's subscriptions that `which` picks; how many went. */
+  drop(personId: string, which: (s: PushSub) => boolean): number {
+    const n = this.data.subs.length
+    this.data.subs = this.data.subs.filter((s) => !(s.personId === personId && which(s)))
+    if (this.data.subs.length !== n) this.save()
+    return n - this.data.subs.length
   }
 
   /** Forget every device. */

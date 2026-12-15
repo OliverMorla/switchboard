@@ -19,6 +19,8 @@ import {
   type SetupSummary,
   type HistoryPage,
   type HubMsg,
+  type PasskeyAssertion,
+  type PasskeyOptions,
   type Profile,
   type ProjectRoot,
   type ProjectWhere,
@@ -170,6 +172,8 @@ class HubClient {
       }
     }
     ws.onclose = (e) => {
+      // A challenge belongs to the socket it was asked on: after this one closes it's worthless.
+      useStore.setState({ passkeyOffer: null })
       if (ws !== this.ws) return
       clearTimeout(this.giveUp)
       this.dropWaiting()
@@ -309,7 +313,9 @@ class HubClient {
           profiles: m.profiles,
           defaultProfileId: m.defaultProfileId,
           sessions,
-          pinError: null
+          pinError: null,
+          // A new connection (or a new sign-in) needs a challenge of its own.
+          passkeyOffer: null
         })
         if (m.me) localStorage.setItem(LAST_PERSON, m.me.id)
         // First run on the hub computer: the setup guide, then Setup, so a new person installs and signs in.
@@ -475,8 +481,14 @@ class HubClient {
         toast(m.message)
         return
       case 'signInFailed':
-        useStore.setState({ pinError: m.message })
+        // A refused passkey used its challenge up: the page asks for a fresh one before the next try.
+        useStore.setState({ pinError: m.message, ...(m.passkey ? { passkeyOffer: null } : {}) })
         return
+      case 'passkeyChallenge':
+        useStore.setState({ passkeyOffer: { personId: m.personId, options: m.options, error: m.error, at: Date.now() } })
+        return
+      case 'passkeyCreate':
+        return this.settle(m.rid, { options: m.options, error: m.error })
       case 'screenCursor':
         return this.onCursor?.(m.x, m.y)
       case 'screenSignal':
@@ -532,7 +544,21 @@ class HubClient {
   }
   savePerson = (person: { id?: string; name: string; color: string; shareHistory?: boolean }): void => this.send({ t: 'savePerson', person })
   removePerson = (personId: string): void => this.send({ t: 'removePerson', personId })
-  setPin = (pin: string | null): void => this.send({ t: 'setPin', pin })
+  setPin = (pin: string | null, current?: string): void => this.send({ t: 'setPin', pin, current })
+
+  // ── Passkeys (Face ID) ─────────────────────────────────────────────────────
+
+  /** Asks the hub for a sign-in challenge now, so a tap can open Face ID right away. */
+  passkeyChallenge = (personId: string): void => this.send({ t: 'passkeyChallenge', personId })
+  signInPasskey(personId: string, passkey: PasskeyAssertion): void {
+    sessionStorage.setItem('sb.chose', personId)
+    useStore.setState({ pinError: null })
+    this.send({ t: 'signIn', personId, passkey })
+  }
+  passkeyStart = (pin: string): Promise<{ options?: PasskeyOptions; error?: string } | null> => this.request((rid) => ({ t: 'passkeyStart', rid, pin }))
+  passkeyAdd = (credential: { id: string; attestationObject: string; clientDataJSON: string }): Promise<{ options?: PasskeyOptions; error?: string } | null> =>
+    this.request((rid) => ({ t: 'passkeyAdd', rid, credential }))
+  passkeyRemove = (id: string, pin: string): void => this.send({ t: 'passkeyRemove', id, pin })
 
   // ── Terminals ──────────────────────────────────────────────────────────────
 

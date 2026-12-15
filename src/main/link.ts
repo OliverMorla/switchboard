@@ -9,6 +9,7 @@ export interface LinkEvents {
   screenStart: [{ id: string; name: string }, StreamStart | undefined]
   screenSignal: [StreamSignal]
   screenStop: []
+  screenForget: [string]
   screenInput: [ScreenInput]
   screenAck: []
   screenPick: [string]
@@ -82,6 +83,8 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
         return void this.emit('screenSignal', m.s)
       case 'screenStop':
         return void this.emit('screenStop')
+      case 'screenForget':
+        return void this.emit('screenForget', m.id)
       case 'screenInput':
         return void this.emit('screenInput', m.e)
       case 'screenAck':

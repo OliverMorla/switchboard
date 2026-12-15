@@ -345,7 +345,7 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
   - projects and settings
   - agent sign-ins
 
-  Each agent gets its own config folder per profile (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …), so histories and logins never mix. A profile picker appears on launch, with an optional PIN per profile.
+  Each agent gets its own config folder per profile (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …), so histories and logins never mix. A profile picker appears on launch, with an optional PIN per profile. A profile with a PIN can add Face ID (a passkey) on each phone; see 8.2.
 - [x] **History you can search.** One searchable history per profile, covering every line's conversation and terminal output, kept on this computer. A combined view across profiles is something each profile owner opts into; it's never on by default.
 - [x] **Each person signs in with their own accounts.** Claude and ChatGPT/Codex consumer plans are for one person, so profiles never share one person's subscription login. For a family member: their own plan, a team plan, or an API key with a monthly spending cap on their profile.
 - [x] **Admin vs member.** The profile that installed Switchboard manages devices, remote access and profiles. Other profiles don't see its lines or history in Switchboard. That's tidiness, not a wall: all lines run as one computer user, who can read every file here.
@@ -424,6 +424,77 @@ Modes: **auto** (router picks), **suggest** (router proposes, you tap to accept)
 - **Secrets:** `.env` files open like any other. Their content is never in logs, the activity timeline, messages or the browser's storage; unsaved edits stay in memory. The timeline names each save, and each env file opened from another device.
 - **Saves** are made next to the file and swapped in, keep its permissions, line endings and encoding, and stop when the file changed since it was opened: you reload or overwrite.
 - **CodeMirror, not Monaco:** Monaco is about 80 MB and needs web workers the content policy would have to allow. CodeMirror loads when the editor is first opened, and each language when it's first needed.
+
+### 8.2 Face ID for a profile: passkeys, and what they do and don't protect
+
+**What it is.** A profile with a PIN can add a passkey (WebAuthn) per device, so the phone's Face ID or Touch ID opens the profile instead of the PIN. `src/main/hub/passkeys.ts` verifies with Node's own crypto, no new dependency. `passkey-gate.ts` holds the hub's rules (what counts as a try, what needs the PIN), apart from `hub.ts` so the tests run in CI, which has no terminals.
+
+**How it's built, and why:**
+
+- **Relying party:** the hub's own Tailscale HTTPS name, exactly (`<machine>.<tailnet>.ts.net`, never the tailnet's name: `ts.net` is on the Public Suffix List, and a passkey for one computer shouldn't work on another). The origin checked is the full `https://<name>:<port>` that `tailscale serve` publishes. In *direct* or *local network* mode (plain HTTP) there is no secure context, so the hub offers no relying party and the page says why.
+- **Adding:** only someone signed in to the profile, who types the profile's PIN at that moment. The PIN buys one challenge, bound to that connection, valid for two minutes, used once. Attestation is `none`: who may add a key is the PIN's question, and an attacker who can't pass the PIN can't add one. Only ES256 (P-256) keys are taken. Credential ids must be new across every profile. Adding one notifies the managing profile like a pairing does.
+- **Signing in:** the page asks for a challenge before the tap, because Safari opens Face ID only from the tap itself and the tap doesn't carry over a WebSocket (it does over `fetch`, for 10 s). The challenge is random, single-use, two minutes, bound to the connection and the profile. The hub checks the type, the challenge, the exact origin, no cross-origin frame, the RP ID's hash, user present, user verified, the user handle when sent, the ES256 signature over `authenticatorData ‖ SHA-256(clientDataJSON)`, that the credential is one of *this* profile's, and the signature counter (refused unless it goes up whenever either side is non-zero; Apple's passkeys always say 0). The challenge is checked first, so anything refused after it was made for this very sign-in.
+- **What counts as a wrong try:** an answer checked against this connection's live challenge, for one of this profile's own passkeys, and found wrong: the wrong site, RP ID or type, no user check, a bad signature, or a counter going back. That includes a forgery. Anyone paired can ask for a challenge, which names the profile's credential ids, and send a made-up signature; that counts like a wrong PIN, so five lock the profile, the same as five wrong PINs, no cheaper and no dearer. What costs nothing is anything turned away before it could be checked: no challenge, an expired or replaced one, junk, a passkey that isn't this profile's, or an `sb` connection (it gets no challenge). That's the rule an empty PIN has followed since 0.5.1, so a script or a stale page can't lock the owner out.
+- **The page:** a challenge belongs to its socket, so the page drops it when the socket closes, on every new welcome and after a refusal, and asks again. The 90-second refresh pauses while Face ID is open, or the hub would replace the challenge being signed.
+- **A passkey opens the lines, not the locks.** A passkey can fall back to the phone's own passcode, so a session it opened (or a ticket it made, after a reconnect) can't change who gets in, what agents run or the computer's settings. Setting, changing or removing the PIN asks for the current PIN whenever there is one, in any session; adding or removing a passkey asks for the PIN. The rest is refused outright (`PIN_SESSION_ONLY`); the table below goes through every message. `sb` is refused all of it too (`USER_ONLY` is a superset, checked by a test), so a line that a passkey session opened can't use its key to get around it.
+- **The PIN stays:** it can't be removed while passkeys exist. Changing it removes every passkey (whoever learnt the old PIN could have added one of their own), signs every other device of the profile out, and drops their notifications; the device that changed it keeps its own. A phone that's still signed in subscribes again by itself.
+- **PIN sign-ins stay PIN sign-ins:** the ticket a device gets when the PIN is typed is a full session for 12 hours, renewed on every reconnect (tickets slide). So a phone that still holds its PIN sign-in opens everything without Face ID; Face ID only limits what a session it opened can do. Signing out (*Switch profile*) drops the ticket.
+- **The screen:** only its viewer, still signed in as the managing profile, can drive it; signing out, switching profile, or being signed out by a passkey's removal or a PIN change stops the share.
+- **Removing a passkey signs out what it opened:** each connection, ticket and push subscription remembers its sign-in (a chain id, kept across reconnects, not a secret) and the passkey that opened it. *Remove* ends those connections (back to the profile picker, stopping a screen share), drops their tickets and their notifications, and does the same for the PIN sign-in the passkey was added from, unless that is the device doing the removing: it just typed the PIN, so it stays (a session Face ID opened gets no such pass). Other PIN sign-ins on the same phone can't be told apart from another device's reliably (Safari and the Home Screen app keep separate storage, and a device id would be the page's word), so they aren't guessed at: Settings says a lost phone also needs a PIN change or *Reset pairing*. *Reset pairing* removes every passkey: it's the button for a lost device, and a passkey belongs to a device. Removing a profile removes its record, passkeys included, its tickets and its notifications.
+- **The last good copy:** removing passkeys, changing the PIN, resetting pairing and removing a profile save twice, so `switchboard.json.bak` doesn't keep what was just taken away.
+- **Agents:** `sb` connections can't add, remove or use passkeys, are refused everything a passkey session is (`USER_ONLY` ⊇ `PIN_SESSION_ONLY`), and can't turn notifications on, off or test them.
+- **Lines keep running:** a lost phone's lines, and anything they started (a background process, a scheduled task, a change to your files), keep going after *Remove*, a PIN change and even *Reset pairing*: none of those stops a line or undoes what it ran. A session Face ID opened can run anything the computer's user can, so after losing a phone, look through your lines and stop any you didn't start.
+- **Stored:** in the profile's record in `switchboard.json`: credential id, public key (SPKI), counter, device name, added, last used, and whether it may be synced. A random user handle per profile, so the passkey says nothing about the person. Nothing secret: the log gets only the kind of refusal, never keys, signatures or challenges.
+
+#### What a Face ID session may do
+
+Every message the hub handles, for a session a passkey opened (or a ticket it made). **PIN** means refused: sign in with the PIN for it (`PIN_SESSION_ONLY` in `access.ts`, which `sb` is refused too, so a line's key is no way around it). `test/access.test.ts` checks this table against `hub.ts` and the rule.
+
+| May it? | What | Messages | Why |
+| --- | --- | --- | --- |
+| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. |
+| **PIN** | What agents and lines run | `saveProfiles`, `remoteAdd`, `addAccount`, `saveTools`, `adoptTool`, `installSkills`, `sendSetup` | They change the commands, models, tools and skills every later line starts with, on this computer or another. |
+| **PIN** | The computer | `setOptions`, `setAutoContinue`, `setPerf`, `setMemory`, `restartComputer`, `shutdown`, `adminShell`, `cpuSensor` | Settings that apply to everyone, power, services, memory caps, an administrator window, a driver. |
+| Asks for the PIN | The locks themselves | `setPin`, `passkeyStart`, `passkeyAdd`, `passkeyRemove` | Allowed in any session, because each checks the PIN typed now (`passkeyAdd` needs the challenge `passkeyStart` gave for it). |
+| Yes | Signing in, the connection | `signIn`, `signOut`, `passkeyChallenge`, `focus`, `refresh`, `clientLog` | Before or around signing in; nothing changes. |
+| Yes | Your own lines | `create`, `duplicate`, `attach`, `detach`, `input`, `resize`, `kill`, `pause`, `pauseIdle`, `restart`, `resume`, `remove`, `rename`, `setName`, `continue`, `send`, `read`, `type`, `say`, `answer`, `dismissLimit`, `switchModel`, `runInChrome`, `switchSide`, `children`, `removed`, `bringBack`, `forgetRemoved`, `chatResume`, `removeShot`, `setupRun`, `stopAll`, `approve` | What Face ID is for. A shell line can already do anything the computer's user can, which is why profiles aren't a wall (README, Profiles), so refusing lines would protect nothing. |
+| Yes | Your own projects and files | `gitRefs`, `gitSwitch`, `gitWorktree`, `files`, `fileIndex`, `fileRead`, `fileSave`, `openEditor`, `openables`, `openPath`, `repo`, `folder`, `scanProjects` | Inside your lines' folders, under the file editor's own rules (8.1). |
+| Yes | Schedules | `saveSchedule`, `pauseSchedule`, `deleteSchedule`, `runSchedule` | Lines that start later; the same as starting them now. |
+| Yes | Reading | `chatWatch`, `chatUnwatch`, `chats`, `chatRead`, `historySearch`, `historyRead`, `storage`, `memory`, `resources`, `watchResources`, `machines`, `sshHosts`, `specs`, `perf`, `logs`, `activity`, `setup`, `setupPreview`, `remoteProbe` | Looks only; `logs` also needs the hub's own computer. |
+| Yes | Your own data | `purgeChats`, `clearCaches`, `savePerson` | Your chats, caches, name, colour and history sharing: yours, like your lines. |
+| Yes | Notifications | `pushSubscribe`, `pushDevices`, `pushRemove`, `pushTest`, `telegramTest` | A subscription is marked with the sign-in that made it, so removing that passkey or changing the PIN takes it away. `sb` can't subscribe, remove or test: an agent's subscription would carry no passkey mark (a line's key signs in fresh), so it would outlive a Remove and keep getting, and answering, approvals. |
+| Yes | The screen | `screen`, `screenPick`, `screenAck`, `screenInput`, `screenClip`, `screenSignal` | The managing profile only, with its bar showing. The computer asks first, unless that device was given *Always allow* there: then nobody has to be at the computer. Removing a passkey, or a PIN change, has the desktop app forget the device ids those sign-ins asked from (sent when it next connects if it's closed; the hub remembers askers only while it runs). Only the viewer, still signed in as the admin, drives it, and signing out or switching profile stops it. |
+| Yes | Waking a computer | `wake` | Sends a wake-up packet to one of your machines; changes nothing. |
+| Not reachable | The hub's own computer only | `openSsh`, `sshAgents`, `rescan`, `saveProjectRoots`, `discoverProjects`, `stopDiscovery`, `addFoundProjects`, `localServer` | They need the computer itself; a passkey session always comes over the Tailscale HTTPS address, so it never is. |
+
+**Decided and left as they are** (from the reviews):
+
+- **Credential ids before the PIN:** a paired device that hasn't picked a profile can ask for a challenge and gets that profile's credential ids, and every device sees how many passkeys each profile has. That's how WebAuthn works when the account is chosen first, and it lets the phone offer only the right passkey. The ids aren't secrets: they can't be registered again anywhere (duplicates are refused) and say nothing without the phone.
+- **Agents see your list:** an `sb` connection signed in as you gets your own passkey list (ids, device names, dates), like the rest of your profile. It can't add, remove or use them.
+- **The backup flag isn't compared at sign-in:** `synced` is only shown in Settings. The spec makes that comparison optional, and nothing here depends on it.
+- **High-S signatures are accepted:** the spec doesn't ask for low-S, and a malleated signature is useless with a single-use challenge. Strict DER is still required.
+- **Attestation isn't checked** (`fmt`, `attStmt`): it isn't trusted either way, as §7.1 allows. The PIN, not the authenticator's maker, decides who may add a key.
+- **Zero-length credential ids are refused.** No shorter limit, since the spec sets none and authenticators differ.
+
+**What it protects against:**
+
+- Someone watching you type the PIN on your phone: you no longer type it there.
+- A stolen phone with Switchboard paired: they need your face or finger, or the phone's passcode, besides the phone.
+- Replays and relays: a captured answer is useless (single-use challenge bound to the connection), and another site can't ask your phone for a Switchboard passkey (RP ID and origin).
+- Guessing: the same lockout as PINs, and a forged signature costs a try like a wrong PIN.
+- A lost phone, once its passkey is removed or the PIN changed: its sessions, tickets, notifications (and the approvals they could answer) and any screen share end, and the computer stops always allowing its screen. Lines it started don't (see *Lines keep running*).
+
+**What it doesn't:**
+
+- **Profiles aren't a wall** (see the Profiles section in the README): anyone who can run a shell line can read `switchboard.json`, and with it everything else. A passkey doesn't change that.
+- **The phone's passcode:** iOS falls back to it when Face ID fails, so anyone who knows the phone's passcode and holds the phone opens the profile, with its lines. That is why such a session can't touch the PIN, passkeys, pairing or the computer's settings.
+- **What a lost phone already ran:** lines it started keep running and nothing undoes what they did; check your lines and stop any you didn't start.
+- **A PIN sign-in still on the phone:** while the phone holds the ticket it got from the PIN (12 hours, renewed on every reconnect), its holder doesn't need Face ID at all.
+- **Synced passkeys:** a passkey in iCloud Keychain or Google Password Manager is on every device of that account. Settings says "also on your other devices"; anyone in that account can open the profile from those devices once paired.
+- **The pairing token** is still what lets a device connect at all. A passkey is only the profile's lock behind it.
+- **A compromised computer:** whoever controls the hub controls what it accepts.
+
+**Not checked on real hardware yet:** Face ID on an iPhone, in Safari and in the Home Screen app (Chrome with a virtual authenticator passes the whole flow), Touch ID and Android, and the Safari tap rule with a slow network.
 
 ## 9. Rules of the road (keep the system legitimate)
 

@@ -38,6 +38,7 @@ export class ScreenShare {
     link.on('screenStart', (d, stream) => void this.start(d, stream))
     link.on('screenSignal', (sig) => this.win?.webContents.send('cap:signal', sig))
     link.on('screenStop', () => this.stop(false))
+    link.on('screenForget', (id) => typeof id === 'string' && this.forget(id))
     link.on('screenAck', () => this.win?.webContents.send('cap:ack'))
     link.on('screenInput', (e) => this.input(e))
     // Straight from the viewer over the peer connection, so checked here as well as in the hub.
