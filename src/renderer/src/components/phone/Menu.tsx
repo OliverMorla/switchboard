@@ -67,7 +67,8 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
                 Refresh lines
               </SheetRow>
               {readings && (
-                <button className="mb-1 block w-full rounded-[14px] px-3 py-2.5 text-left active:bg-raise-2" aria-label={`How busy ${computer} is`} onClick={() => setUsage(true)}>
+                <button className="mb-1 block w-full rounded-[14px] px-3 py-2.5 text-left active:bg-raise-2" onClick={() => setUsage(true)}>
+                  <span className="sr-only">How busy {computer} is: </span>
                   <ResourceStrip large />
                 </button>
               )}
