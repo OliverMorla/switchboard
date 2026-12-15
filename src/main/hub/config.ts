@@ -42,6 +42,8 @@ export interface HubConfig {
   pairPin?: { salt: string; hash: string }
   /** Your other machines' network cards (tailnet name → cards), learned while they were on, to wake them. */
   machines?: Record<string, KnownMachine>
+  /** Pairing was reset while the desktop app was closed: it forgets every “Always allow” screen device when it connects. */
+  screenForgetAll?: boolean
 }
 
 export interface HubOptionsStored {

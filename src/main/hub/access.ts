@@ -119,6 +119,12 @@ export class ScreenAskers {
     return ids
   }
 
+  /** Reset pairing: the desktop app forgets every device, so the ids here don't matter anymore. */
+  forgetAll(): void {
+    this.list = []
+    this.waiting.clear()
+  }
+
   /** What the desktop app still has to forget; sent once. */
   take(): string[] {
     const ids = [...this.waiting]

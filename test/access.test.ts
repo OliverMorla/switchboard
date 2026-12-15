@@ -140,5 +140,11 @@ describe('“Always allow” on the computer', () => {
     const keep = sameSignIn({ chain: 'c-pc' })
     expect(asked.forget((m) => !keep(m))).toEqual(['ipad-1'])
     expect(asked.take()).toEqual(['ipad-1'])
+    // Reset pairing: the desktop app forgets every device at once, so nothing per id is left to send.
+    asked.asked('phone-2', { chain: 'c-x' })
+    asked.forget(() => true)
+    asked.forgetAll()
+    expect(asked.take()).toEqual([])
+    expect(asked.forget(() => true)).toEqual([])
   })
 })
