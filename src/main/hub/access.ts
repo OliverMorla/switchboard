@@ -48,9 +48,10 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
  * What an `sb` connection, so an agent, may not do: answer its own risky steps, the PIN steps, and
  * everything a passkey session may not (an agent in a line that a passkey session opened would
  * otherwise be a way around it). An agent that goes looking can still read the pairing token, so
- * this keeps honest ones honest; it isn't a wall.
+ * this keeps honest ones honest; it isn't a wall. Notifications too: an agent's own subscription would
+ * carry no passkey mark, so it would outlive a Remove and keep getting (and answering) approvals.
  */
-export const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setPin', 'passkeyStart', 'passkeyAdd', 'passkeyRemove', ...PIN_SESSION_ONLY])
+export const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setPin', 'passkeyStart', 'passkeyAdd', 'passkeyRemove', 'pushSubscribe', 'pushRemove', 'pushTest', ...PIN_SESSION_ONLY])
 
 /** What a connection, a ticket or a push subscription remembers about the sign-in behind it. */
 export interface Mark {
@@ -95,4 +96,33 @@ export function refusal(c: { cli: boolean; passkey?: string }, t: ClientMsg['t']
   if (c.cli && USER_ONLY.has(t)) return 'Only the user can do this, from Switchboard itself.'
   if (c.passkey && PIN_SESSION_ONLY.has(t)) return 'Sign in with your PIN to change this. Face ID opens your lines, not the settings that decide who gets in.'
   return null
+}
+
+/**
+ * The devices that asked for the screen, with the sign-in that asked. The desktop app may always
+ * allow a device id; removing a passkey or changing the PIN makes it forget the ids those sign-ins used.
+ */
+export class ScreenAskers {
+  private list: { id: string; mark: Mark }[] = []
+  /** Forgets waiting for the desktop app to connect. */
+  private waiting = new Set<string>()
+
+  asked(id: string, mark: Mark): void {
+    this.list = [...this.list.filter((x) => !(x.id === id && x.mark.chain === mark.chain)), { id, mark: { chain: mark.chain, passkey: mark.passkey } }].slice(-200)
+  }
+
+  /** The ids `which` covers, taken off the list and held until `take`. */
+  forget(which: (m: Mark) => boolean): string[] {
+    const ids = [...new Set(this.list.filter((x) => which(x.mark)).map((x) => x.id))]
+    this.list = this.list.filter((x) => !ids.includes(x.id))
+    for (const id of ids) this.waiting.add(id)
+    return ids
+  }
+
+  /** What the desktop app still has to forget; sent once. */
+  take(): string[] {
+    const ids = [...this.waiting]
+    this.waiting.clear()
+    return ids
+  }
 }

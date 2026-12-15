@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { mayDriveScreen, openedBy, PIN_SESSION_ONLY, refusal, removedWith, sameSignIn, USER_ONLY } from '../src/main/hub/access'
+import { mayDriveScreen, openedBy, PIN_SESSION_ONLY, refusal, removedWith, sameSignIn, ScreenAskers, USER_ONLY } from '../src/main/hub/access'
 import { Push } from '../src/main/hub/push'
 
 const root = path.join(__dirname, '..')
@@ -17,6 +17,12 @@ describe('what a passkey session and `sb` may do', () => {
     expect(missing).toEqual([])
     // The five the review found an agent could still do with a line's key.
     for (const t of ['removePerson', 'telegramLink', 'telegramUnlink', 'pairRemote', 'pairInviteTelegram'] as const) expect(refusal(SB, t)).toMatch(/Only the user/)
+  })
+
+  it('keeps `sb` off notifications: its subscription would carry no passkey mark and outlive a Remove', () => {
+    for (const t of ['pushSubscribe', 'pushRemove', 'pushTest'] as const) expect(refusal(SB, t)).toMatch(/Only the user/)
+    // The phone itself still turns them on.
+    expect(refusal(PASSKEY, 'pushSubscribe')).toBeNull()
   })
 
   it('refuses a passkey session the computer’s settings and what lines run, and lets it work', () => {
@@ -116,5 +122,23 @@ describe('the screen', () => {
     expect(mayDriveScreen(viewer, viewer, 'ada')).toBe(false)
     viewer.personId = 'sam'
     expect(mayDriveScreen(viewer, viewer, 'ada')).toBe(false)
+  })
+})
+
+describe('“Always allow” on the computer', () => {
+  it('forgets the device ids a removed passkey or an old sign-in asked from, once each', () => {
+    const asked = new ScreenAskers()
+    asked.asked('phone-1', { chain: 'c-face', passkey: 'k1' })
+    asked.asked('phone-1', { chain: 'c-pin' })
+    asked.asked('ipad-1', { chain: 'c-ipad' })
+    asked.asked('pc-1', { chain: 'c-pc' })
+    // Removing k1 (added from c-pin), from the computer.
+    expect(asked.forget(removedWith({ id: 'k1', addedChain: 'c-pin' }, { chain: 'c-pc' }))).toEqual(['phone-1'])
+    expect(asked.take()).toEqual(['phone-1'])
+    expect(asked.take()).toEqual([])
+    // A PIN change on the computer forgets the others, not the computer.
+    const keep = sameSignIn({ chain: 'c-pc' })
+    expect(asked.forget((m) => !keep(m))).toEqual(['ipad-1'])
+    expect(asked.take()).toEqual(['ipad-1'])
   })
 })

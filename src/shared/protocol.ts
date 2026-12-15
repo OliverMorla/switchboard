@@ -1435,6 +1435,8 @@ export type HubMsg =
   | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
   | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart }
   | { t: 'screenStop' }
+  /** Stop always allowing this device: its passkey was removed, or the PIN changed. */
+  | { t: 'screenForget'; id: string }
   | { t: 'screenPick'; display: string }
   | { t: 'screenInput'; e: ScreenInput }
   | { t: 'screenAck' }

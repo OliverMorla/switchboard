@@ -224,9 +224,12 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     await moved
 
     const stopped = desktop.next('screenStop')
+    const forgot = desktop.next('screenForget')
     const pc = await signedIn({})
     await remove(pc, a)
     await stopped
+    // The desktop app stops always allowing the lost phone.
+    expect((await forgot).id).toBe('p1')
     const before = desktop.msgs.filter((m) => m.t === 'screenInput').length
     viewer.send({ t: 'screenInput', e: { k: 'move', dx: 5, dy: 5 } })
     viewer.send({ t: 'screenClip', text: 'typed by a signed-out phone' })
@@ -257,11 +260,13 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     expect(hub.config.data.autoContinue).toBe(false)
   })
 
-  it('`sb` is refused everything a Face ID session is', async () => {
+  it('`sb` is refused everything a Face ID session is, and notifications', async () => {
     const cli = await signedIn({}, '&role=cli')
-    for (const m of [{ t: 'removePerson', personId: bob }, { t: 'telegramUnlink' }, { t: 'setAutoContinue', on: true }] as ClientMsg[]) {
+    const sub = { endpoint: 'https://push.example/agent', keys: { p256dh, auth } }
+    for (const m of [{ t: 'removePerson', personId: bob }, { t: 'telegramUnlink' }, { t: 'setAutoContinue', on: true }, { t: 'pushSubscribe', rid: 1, sub, device: 'x' }, { t: 'pushRemove', rid: 2, id: 'x' }, { t: 'pushTest' }] as ClientMsg[]) {
       expect((await cli.ask('error', m)).message).toMatch(/Only the user/)
     }
+    expect(endpoints()).not.toContain('https://push.example/agent')
     expect(hub.config.data.people.some((p) => p.id === bob)).toBe(true)
     expect(hub.config.data.autoContinue).toBe(false)
   })

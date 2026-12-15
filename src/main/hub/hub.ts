@@ -70,7 +70,7 @@ import { allocName, baseName, checkName } from './names'
 import { Attempts, checkPin, hashPin, myPasskeys, personInfo, PIN_RE, type PersonRecord } from './people'
 import { relyingParty } from './passkeys'
 import { PasskeyGate } from './passkey-gate'
-import { mayDriveScreen, refusal, removedWith, sameSignIn } from './access'
+import { mayDriveScreen, refusal, removedWith, sameSignIn, ScreenAskers, type Mark } from './access'
 import { defaultRoots, keepKnown, MAX_ROOTS, projectLaunch, sanitizeRoots, scanRoots, wslAvailable } from './projects'
 import { isContainer, localStarts, planRoots, walkLocal, walkWsl } from './discover'
 import { dropMcpFiles, mcpLaunch, shellQuote } from './mcp'
@@ -324,6 +324,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private gitAt = new Map<string, number>()
   /** `on`: the desktop app said sharing started, so whoever sits there has agreed to it. */
   private screen: { viewer: Client; device: { id: string; name: string }; on?: boolean } | null = null
+  /** Who asked for the screen from which device id, so Remove and a PIN change can undo an “Always allow”. */
+  private screenAskers = new ScreenAskers()
   /** Files copied on this computer during a screen share, offered to the viewer (`/clip/<id>`). */
   private clipFiles = new ClipFiles()
   private shotWaiters = new Map<number, (r: { data?: string; error?: string; meta?: ShotMeta }) => void>()
@@ -1468,6 +1470,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const people = this.config.data.people
     if (!desktop && people.length === 1 && !people[0]!.pin) this.bind(c, people[0]!.id)
     else this.welcome(c)
+    if (desktop) this.flushScreenForgets()
     if (remote || desktop) this.broadcastHub()
     // The `sb` command comes and goes many times a minute; that says nothing.
     const label = desktop ? 'the desktop app' : device
@@ -2475,6 +2478,7 @@ export class Hub extends EventEmitter<HubEvents> {
         if (c.ticket && c.chain) this.tickets.set(c.ticket, { personId: me.id, at: Date.now(), chain: c.chain })
         // Notifications too: an old device must not keep getting (and answering) approvals. This one keeps its own.
         const keep = sameSignIn(c)
+        this.forgetScreens((x) => !keep(x))
         if (this.push.drop(me.id, (x) => !keep(x))) this.log(me.id, 'device', 'Notifications off for the other devices, with the PIN change', { by: c })
         this.log(me.id, 'pin', m.pin ? (had ? 'Changed the PIN' : 'Set a PIN') : 'Removed the PIN', { by: c })
         // Everywhere else it's asked for right away, not only the next time.
@@ -4960,9 +4964,20 @@ export class Hub extends EventEmitter<HubEvents> {
     }
     if (this.screen && this.screen.viewer !== c) this.send(this.screen.viewer, { t: 'screen', viewing: false, error: 'Another device took over the screen.', control: false })
     this.screen = { viewer: c, device: dev }
+    this.screenAskers.asked(dev.id, c)
     this.log('system', 'screen.start', `${dev.name} asked to see this computer’s screen`, { by: c })
     this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} asked to see the screen on ${os.hostname()}.`)
     this.toDesktop({ t: 'screenStart', device: dev, stream: streamStart(stream) })
+  }
+
+  /** Has the desktop app forget “Always allow” for the devices those sign-ins asked from (now, or when it connects). */
+  private forgetScreens(which: (m: Mark) => boolean): void {
+    if (this.screenAskers.forget(which).length) this.flushScreenForgets()
+  }
+
+  private flushScreenForgets(): void {
+    const d = this.desktopClient()
+    if (d) for (const id of this.screenAskers.take()) this.send(d, { t: 'screenForget', id })
   }
 
   private stopScreen(): void {
@@ -5106,6 +5121,7 @@ export class Hub extends EventEmitter<HubEvents> {
     for (const [k, v] of this.tickets) if (v.personId === me.id && mine(v)) this.tickets.delete(k)
     for (const other of [...this.clients]) if (other.personId === me.id && mine(other)) this.bind(other, null)
     const pushes = this.push.drop(me.id, mine)
+    this.forgetScreens(mine)
     if (pushes) this.log(me.id, 'device', `Notifications off for the device whose passkey was removed`, { by: c })
     this.log(me.id, 'passkey.remove', `Removed the passkey on a ${r.key.device}`, { by: c.remote ? c : 'this computer' })
     this.send(c, { t: 'notice', message: `Removed the passkey on ${r.key.device}. That device is signed out.` })

@@ -217,7 +217,7 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
       )}
       {list.length > 0 && (
         <p className="max-w-[520px] text-[12.5px] leading-relaxed text-fog">
-          Lost a phone? Remove its passkey here: that signs it out and stops its notifications. If it was also signed in with your PIN another way, change your PIN too. Reset pairing on the computer stops it connecting at all.
+          Lost a phone? Remove its passkey here: that signs it out and stops its notifications. If it was also signed in with your PIN another way, change your PIN too. Reset pairing on the computer stops it connecting at all. Lines it started keep running after any of these: check your lines and stop any you didn’t start.
         </p>
       )}
 
