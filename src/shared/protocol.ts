@@ -756,6 +756,18 @@ export interface ChatItem {
   removed?: number
 }
 
+/**
+ * Where a conversation left off, for a paused line: the last thing you said and the agent's last
+ * reply, read from the end of its transcript (hub API 12). `answered`: the reply came after your
+ * message (otherwise it stopped before answering). `tools`: what it did in between.
+ */
+export interface ChatGlance {
+  you?: { text: string; at?: number }
+  agent?: { text: string; at?: number }
+  answered: boolean
+  tools: number
+}
+
 /** A question an agent is showing as a menu on its screen, to answer with a tap or by voice. */
 export interface ScreenMenu {
   question: string
@@ -996,7 +1008,7 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode, 12 where a paused line's conversation left off (chatGlance). */
   api?: number
   /** Work, gaming or focus mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1391,6 +1403,7 @@ export type ClientMsg =
   | { t: 'telegramTest'; rid: number }
   | { t: 'pairInviteTelegram'; rid: number }
   | { t: 'tailscaleFix'; rid: number; step: 'login' | 'up' }
+  | { t: 'chatGlance'; rid: number; id: string }
   | {
       t: 'chatRead'
       rid: number
@@ -1454,6 +1467,7 @@ export type HubMsg =
   | { t: 'shot'; id: string; name: string; shot: Shot }
   | { t: 'history'; rid: number; hits: HistoryHit[]; more: boolean }
   | ({ t: 'chatRead'; rid: number } & ChatRead)
+  | { t: 'chatGlance'; rid: number; id: string; glance: ChatGlance | null }
   /**
    * A line's conversation: everything with `reset`, else only new and changed entries. `status` says
    * why it's empty: nothing said yet, or an agent that keeps no conversation Switchboard can read.

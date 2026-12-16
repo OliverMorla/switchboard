@@ -31,14 +31,15 @@ import {
   MessagesSquare,
   Sparkles
 } from 'lucide-react'
-import type { SessionInfo } from '@shared/protocol'
+import type { ChatGlance, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { isShell, kindLabel, limitLabel, removeLines, targetLabel, targets } from '@/lib/lines'
 import { openEditor } from '@/lib/editor'
 import { useRepo } from '@/lib/repo'
 import { hasPanel, openLink, otherPlace, placesOf } from '@/lib/browser'
-import { shortPath } from '@/lib/platform'
+import { ago, shortPath } from '@/lib/platform'
+import { plainText, useGlance } from '@/lib/glance'
 import { useCanPause } from '@/lib/resources'
 import { setAgents, useCanSsh } from '@/lib/ssh'
 import { closePane, focusPane, showSession, splitPane, toast, useStore } from '@/lib/store'
@@ -548,6 +549,8 @@ function HandedBar({ s }: { s: SessionInfo }) {
 }
 
 function EndedBar({ s }: { s: SessionInfo }) {
+  // Paused with a conversation to come back to: show where it left off, so you know without resuming.
+  const glance = useGlance(s, !!s.paused && !!s.resumable && !s.ssh)
   return (
     <motion.div
       // Above xterm's own layers (up to z-index 11): its link canvas otherwise swallows the clicks.
@@ -557,6 +560,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
       exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }}
       transition={{ duration: 0.24, ease }}
     >
+      {glance && <LeftOff g={glance} name={s.name} />}
       <span className="min-w-0 flex-1 text-[13px] text-fog">
         {s.ssh ? (
           s.exitCode === 255 || s.restored ? `Not connected to ${s.ssh.host}. It may be asleep or offline.` : `Signed out of ${s.ssh.host}`
@@ -590,6 +594,37 @@ function EndedBar({ s }: { s: SessionInfo }) {
         </button>
       )}
     </motion.div>
+  )
+}
+
+/** The last thing you said and the agent's last reply, a few lines of each, above a paused line's buttons. */
+function LeftOff({ g, name }: { g: ChatGlance; name: string }) {
+  const you = g.you && plainText(g.you.text)
+  const agent = g.agent && plainText(g.agent.text)
+  const at = g.answered ? (g.agent?.at ?? g.you?.at) : (g.you?.at ?? g.agent?.at)
+  const did = g.tools ? ` after ${g.tools} step${g.tools === 1 ? '' : 's'}` : ''
+  return (
+    <section aria-label="Where it left off" className="flex w-full flex-col gap-1.5 border-b border-rail-2 pb-3">
+      <h3 className="label">
+        Where it left off{at ? <span className="font-normal"> · {ago(at) === 'now' ? 'just now' : `${ago(at)} ago`}</span> : null}
+      </h3>
+      {you && (
+        <p className="line-clamp-2 text-[12.5px] leading-relaxed text-fog">
+          <span className="font-medium text-chalk">You </span>
+          {you}
+        </p>
+      )}
+      {g.answered && agent ? (
+        <p className="line-clamp-4 text-[13px] leading-relaxed text-chalk">
+          <span className="font-medium text-flame">@{name} </span>
+          {agent}
+        </p>
+      ) : (
+        <p className="text-[12.5px] text-fog">
+          @{name} was stopped before it replied{did}.
+        </p>
+      )}
+    </section>
   )
 }
 

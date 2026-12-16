@@ -1,6 +1,6 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import type { ChatAgent, ChatItem } from '../../shared/protocol'
+import type { ChatAgent, ChatGlance, ChatItem } from '../../shared/protocol'
 import { isImageName, splitMessage } from '../../shared/say'
 import { patchFiles, shellCommand, textOf, typed } from './transcript'
 
@@ -406,6 +406,28 @@ export function lastOf(u: FeedUpdate, n: number): FeedUpdate {
   return { reset: true, items: u.items.slice(-n), more: true }
 }
 
+/** A paused line's glance starts with the end of the transcript, and reads at most this much. */
+export const GLANCE_WINDOW = 256 * 1024
+const GLANCE_LIMIT = 4 * 1024 * 1024
+const YOU_CHARS = 400
+const AGENT_CHARS = 1500
+
+/** The last thing you said and the agent's last reply, out of a conversation's entries. Null: neither yet. */
+export function glanceOf(items: ChatItem[]): ChatGlance | null {
+  const you = items.findLastIndex((i) => i.k === 'you')
+  const agent = items.findLastIndex((i) => i.k === 'agent')
+  if (you < 0 && agent < 0) return null
+  const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t)
+  const y = items[you]
+  const a = items[agent]
+  return {
+    ...(y ? { you: { text: cut(y.text, YOU_CHARS), ...(y.at ? { at: y.at } : {}) } } : {}),
+    ...(a ? { agent: { text: cut(a.text, AGENT_CHARS), ...(a.at ? { at: a.at } : {}) } } : {}),
+    answered: agent > you,
+    tools: items.slice(you + 1).filter((i) => i.k === 'tool').length
+  }
+}
+
 /** Follows a transcript file as the agent appends to it. Poll it; it reads only what's new. */
 export class FeedFile {
   private feed: ChatFeed
@@ -441,6 +463,16 @@ export class FeedFile {
   /** Everything so far, for a device that starts watching. */
   all(): FeedUpdate {
     return { reset: true, items: this.feed.items.slice(-MAX_ITEMS), more: this.cut && this.window < MAX_WINDOW }
+  }
+
+  /** Where it left off (`glanceOf`), reading back further only until both you and the agent turn up. */
+  async glance(): Promise<ChatGlance | null> {
+    for (;;) {
+      await this.read()
+      const g = glanceOf(this.feed.items)
+      if ((g?.you && g.agent) || !this.cut || this.window >= GLANCE_LIMIT) return g
+      this.earlier()
+    }
   }
 
   async poll(): Promise<FeedUpdate | null> {

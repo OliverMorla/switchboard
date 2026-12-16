@@ -18,6 +18,7 @@ import {
   type SshHost,
   type SetupReport,
   type SetupSummary,
+  type ChatGlance,
   type HistoryPage,
   type HubMsg,
   type PasskeyAssertion,
@@ -286,6 +287,12 @@ class HubClient {
     this.waiters.delete(rid)
   }
 
+  /** Where a paused line's conversation left off (hub API 12); null when there's nothing, or no connection. */
+  chatGlance(id: string): Promise<ChatGlance | null> {
+    if (useStore.getState().conn !== 'open') return Promise.resolve(null)
+    return this.request<ChatGlance | null>((rid) => ({ t: 'chatGlance', rid, id }))
+  }
+
   /** A request the hub answers with `done` (message, optional line id) or an `error` with the same rid. */
   ask = (build: (rid: number) => ClientMsg): Promise<{ message?: string; id?: string; needsPin?: boolean } | null> => this.request(build)
 
@@ -397,6 +404,8 @@ class HubClient {
       }
       case 'sent':
         return this.settle(m.rid, { id: m.id, name: m.name })
+      case 'chatGlance':
+        return this.settle(m.rid, m.glance)
       case 'history':
         return this.settle(m.rid, { hits: m.hits, more: m.more })
       case 'historyPage':

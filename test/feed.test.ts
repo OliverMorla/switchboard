@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { CHAT_FIRST, ChatFeed, describeTool, FeedFile, lastOf, toolName, uploadId } from '../src/main/hub/feed'
+import { CHAT_FIRST, ChatFeed, describeTool, FeedFile, glanceOf, lastOf, toolName, uploadId } from '../src/main/hub/feed'
+import { plainText } from '../src/renderer/src/lib/plain'
 import { screenMenu } from '../src/main/hub/menu'
 import { cleanSpeechUrl, defaultSpeech, speechInfo, transcribe } from '../src/main/hub/speech'
 import { composeMessage, splitMessage } from '../src/shared/say'
@@ -144,6 +145,46 @@ describe('following a file', () => {
     expect(a.items.at(-1)!.text).toBe('m499')
     f.earlier()
     expect((await f.poll())!.items.length).toBeGreaterThan(a.items.length)
+  })
+})
+
+describe('where a paused line left off', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-glance-'))
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const you = (t: string): object => ({ type: 'user', timestamp: at, message: { role: 'user', content: t } })
+  const said = (t: string): object => ({ type: 'assistant', timestamp: at, message: { content: [{ type: 'text', text: t }] } })
+  const ran = (n: number, out = ''): object => ({ type: 'assistant', timestamp: at, message: { content: [{ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command: `echo ${n}${out}` } }] } })
+
+  it('is your last message and the reply after it, with what was done in between', () => {
+    const g = glanceOf(claude(you('first'), said('old answer'), you('Fix the login bug'), ran(1), ran(2), said('Fixed: the token expired early. ' + 'x'.repeat(2000))).items)!
+    expect(g.you).toEqual({ text: 'Fix the login bug', at: Date.parse(at) })
+    expect(g.answered).toBe(true)
+    expect(g.tools).toBe(2)
+    expect(g.agent!.text.startsWith('Fixed: the token expired early.')).toBe(true)
+    expect(g.agent!.text.length).toBeLessThanOrEqual(1501)
+    expect(g.agent!.text.endsWith('…')).toBe(true)
+  })
+
+  it('says when it was stopped before replying, and is nothing for an empty conversation', () => {
+    const g = glanceOf(claude(you('first'), said('old answer'), you('Now deploy it'), ran(1)).items)!
+    expect([g.you!.text, g.answered, g.tools]).toEqual(['Now deploy it', false, 1])
+    expect(glanceOf([])).toBeNull()
+  })
+
+  it('reads only the end of a long transcript, going back only until both turn up', async () => {
+    const file = path.join(dir, 'long.jsonl')
+    const pad = ` ${'y'.repeat(1000)}`
+    const rows = [you('the very first message'), said('hello'), you('Refactor the parser'), ...Array.from({ length: 400 }, (_, i) => ran(i, pad)), said('Done: the parser is split in three.')]
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    const g = (await new FeedFile('claude', file, undefined, 4000).glance())!
+    expect([g.you!.text, g.agent!.text, g.answered, g.tools]).toEqual(['Refactor the parser', 'Done: the parser is split in three.', true, 400])
+  })
+})
+
+describe('a message as a line of preview', () => {
+  it('drops Markdown, code and line breaks', () => {
+    expect(plainText('## Done\n\n**Fixed** the `login` bug, see [the PR](https://x.y/1).\n\n```ts\nconst a = 1\n```\n- one\n- two')).toBe('Done Fixed the login bug, see the PR. [code] one two')
+    expect(plainText('| a | b |\n|---|---|\n| 1 | 2 |')).toBe('| a | b | | 1 | 2 |')
   })
 })
 

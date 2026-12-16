@@ -19,6 +19,7 @@ import {
   type AgentDef,
   type ApprovalInfo,
   type ApprovalRule,
+  type ChatGlance,
   type ChatInfo,
   type ChildLine,
   type RemovedLine,
@@ -102,7 +103,7 @@ import { FileProblem, Files, type FilePlace } from './files-edit'
 import { isEnvFile } from '../../shared/files'
 import { repoPage, type RepoPage } from '../../shared/repo'
 import { cleanFileName, ClipFiles, freeName, MAX_ATTACHMENT, MAX_UPLOAD } from './transfer'
-import { CHAT_FIRST, FeedFile, lastOf, uploadId, type FeedUpdate } from './feed'
+import { CHAT_FIRST, FeedFile, GLANCE_WINDOW, glanceOf, lastOf, uploadId, type FeedUpdate } from './feed'
 import { closedText, hostFor, parseSshConfig, sshProfile } from './ssh'
 import { cleanSpeechUrl, defaultSpeech, MAX_AUDIO, speechInfo, speechReady, transcribe } from './speech'
 import { hostPublic } from '../host'
@@ -786,6 +787,40 @@ export class Hub extends EventEmitter<HubEvents> {
       w.feed.earlier()
     }
     void this.pollChat(s)
+  }
+
+  /** Glances already read, by line: kept while the transcript's size and time stay the same. Memory only. */
+  private glances = new Map<string, { key: string; g: ChatGlance | null }>()
+
+  /**
+   * Where a line's conversation left off: the last thing you said and the agent's last reply, read
+   * from the end of the transcript the agent keeps anyway (nothing new is stored). For paused lines.
+   */
+  private async glance(s: Session): Promise<ChatGlance | null> {
+    const kind = s.base.kind
+    if (kind !== 'claude' && kind !== 'codex' && kind !== 'opencode') return null
+    // Being watched already (the phone's chat view): it has the entries.
+    const watched = this.feeds.get(s.id)?.feed
+    if (watched && !watched.empty && this.feeds.get(s.id)?.chatId === s.chatId) return glanceOf(watched.all().items)
+    const me = this.config.data.people.find((p) => p.id === s.personId)
+    const id = me && (s.chatId ?? (await this.chatOf(s)))
+    const at = id ? await this.chats.locate(kind, await this.chatRoots(me), id) : undefined
+    if (!id || !at) return null
+    if (at.db) {
+      const f = this.chats.openCodeFeed(at.dir, id, () => undefined)
+      await f.poll()
+      return glanceOf(f.all().items)
+    }
+    const st = await fs.promises.stat(at.file).catch(() => null)
+    const key = `${id}:${st?.size}:${st?.mtimeMs}`
+    const had = this.glances.get(s.id)
+    if (had?.key === key) return had.g
+    const g = await new FeedFile(kind, at.file, undefined, GLANCE_WINDOW).glance()
+    this.glances.delete(s.id)
+    this.glances.set(s.id, { key, g })
+    // A few hundred lines' worth at most: the oldest go first.
+    if (this.glances.size > 300) this.glances.delete(this.glances.keys().next().value!)
+    return g
   }
 
   private unwatchChat(c: Client, id?: string): void {
@@ -1922,6 +1957,8 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'chatUnwatch':
         if (typeof m.id === 'string') this.unwatchChat(c, m.id)
         return
+      case 'chatGlance':
+        return this.send(c, { t: 'chatGlance', rid: num(m.rid, 0), id: String(m.id), glance: s ? await this.glance(s).catch(() => null) : null })
       case 'say': {
         if (!s) fail('That line is gone.')
         return this.send(c, { t: 'done', rid: num(m.rid, 0), ...(await this.sayTo(c, s!, m)) })
@@ -5858,7 +5895,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 11,
+      api: 12,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
