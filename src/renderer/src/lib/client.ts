@@ -54,6 +54,9 @@ const LAST_PERSON = 'sb.person'
 const CONNECT_MS = 8000
 /** Nothing heard for this long: worth asking whether the hub is still there. */
 const QUIET_MS = 5000
+
+/** The screen is open and not showing, with no answer that ends it: once connected again, ask for it. */
+export const waitsForScreen = (s: { open: boolean; viewing: boolean; error?: string } | null | undefined): boolean => !!s?.open && !s.viewing && !s.error
 /** How long it may take to answer that, and how long a new connection may take before we say it failed. */
 const ANSWER_MS = 2500
 const REOPEN_MS = 8000
@@ -246,9 +249,10 @@ class HubClient {
     })
   }
 
+  /** The connection to the hub went: the hub ends the screen with it, so it's asked for again once back (`resumeScreen`). */
   private screenGone(): void {
     const s = useStore.getState().screen
-    if (s) useStore.setState({ screen: { ...s, viewing: false } })
+    if (s) useStore.setState({ screen: { ...s, viewing: false, resuming: s.open && !s.error } })
   }
 
   private startOver(): void {
@@ -330,6 +334,9 @@ class HubClient {
         else useStore.setState({ panes: st.panes.map((p) => (p && sessions[p] ? p : null)) })
         openLineFromHash()
         if (m.me) void resyncPush()
+        // Watching the screen, or waiting for it, when the connection went (a phone that slept, or
+        // Try again pressed while offline): ask for it again. Not after an answer like "not allowed".
+        if (m.me?.admin && samePerson && waitsForScreen(useStore.getState().screen)) this.resumeScreen()
         if (m.me) for (const [id, sink] of this.sinks) if (sessions[id]) this.send({ t: 'attach', id, ...sink.size() })
         // Several people: come back as the last one, unless they use a PIN.
         if (!m.me && m.people.length > 1) {
@@ -513,7 +520,9 @@ class HubClient {
             audio: m.audio,
             pads: m.pads,
             secure: m.secure,
-            clip: m.viewing ? cur?.clip : undefined
+            clip: m.viewing ? cur?.clip : undefined,
+            // Still coming back: the hub's "stopped" for the old connection isn't the end.
+            resuming: !m.viewing && !m.error && cur?.resuming ? true : undefined
           }
         })
         return
@@ -872,10 +881,50 @@ class HubClient {
    * its settings and codecs; `basic` asks for pictures over the hub (after a direct connection failed).
    */
   screenStart(device: { id: string; name: string }, basic = false): void {
+    this.screenAsked = { device, basic }
     useStore.setState({ screen: { open: true, viewing: false, control: false } })
+    this.askScreen(device, basic)
+  }
+  private screenAsked?: { device: { id: string; name: string }; basic: boolean }
+  /**
+   * The same screen again, as it was asked for: after the connection came back, or when the direct
+   * stream died while the phone slept. The computer lets the same device back in without asking
+   * again for a few minutes, on the monitor it was showing.
+   */
+  resumeScreen(): void {
+    const s = useStore.getState().screen
+    const asked = this.screenAsked
+    if (!s?.open || !asked) return
+    useStore.setState({ screen: { ...s, viewing: false, error: undefined, resuming: true } })
+    this.askScreen(asked.device, asked.basic, true)
+  }
+  /** The direct stream didn't work, so pictures come over the hub: coming back asks for those too. */
+  screenFellBack(): void {
+    if (this.screenAsked) this.screenAsked.basic = true
+  }
+  /**
+   * Reconnect, asked for by you (the pointer stuck, the picture froze): let go of every button and
+   * key the computer may still hold for you, try the direct stream again, and ask for the screen
+   * anew; over a new connection to the hub if this one has gone quiet.
+   */
+  reconnectScreen(): void {
+    const s = useStore.getState().screen
+    if (!s?.open || !this.screenAsked) return
+    if (useStore.getState().conn === 'open') this.screenInput({ k: 'release' })
+    this.screenAsked.basic = false
+    if (useStore.getState().conn === 'open') {
+      this.resumeScreen()
+      // Gone quiet: make sure the connection is really there. If not, a new one's welcome asks again (waitsForScreen).
+      if (Date.now() - this.heard > QUIET_MS) void this.refresh(false)
+      return
+    }
+    useStore.setState({ screen: { ...s, viewing: false, error: undefined, resuming: true } })
+    this.startOver()
+  }
+  private askScreen(device: { id: string; name: string }, basic: boolean, resume = false): void {
     void (basic ? Promise.resolve(null) : viewerCaps().catch(() => null)).then((caps) => {
       const stream = caps ? { settings: { ...loadSettings(), fit: screenFit() }, ...caps } : undefined
-      this.send({ t: 'screen', action: 'start', device, stream })
+      this.send({ t: 'screen', action: 'start', device, stream, ...(resume ? { resume: true } : {}) })
     })
   }
   screenSignal = (s: StreamSignal): void => this.send({ t: 'screenSignal', s })

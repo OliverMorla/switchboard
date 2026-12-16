@@ -12,7 +12,8 @@ import { Row, Section, Switch } from './ui'
 const ABOUT: Record<PerfOn, string> = {
   game: 'Clears the way for a game. It helps most when the processor or memory is what holds a game back, and does little when the graphics card already runs flat out.',
   focus: 'Coding and gaming at once. Agents keep working, behind the game, and what you don’t need closes: the browser, chat apps, NordVPN and Parsec.',
-  work: 'For agents that run while you’re away. Lines that gaming mode paused carry on.'
+  work: 'For agents that run while you’re away. Lines that gaming mode paused carry on.',
+  night: 'Cooler and quieter while you sleep. Agents keep working a little slower, the fans stay low, and you can still reach the computer from your phone.'
 }
 
 function Item({ item, which, busy }: { item: PerfItem; which: PerfOn; busy: boolean }) {
@@ -80,15 +81,17 @@ function Modes() {
   const asks = items.some((i) => i.admin && i.on)
   return (
     <Section title="Modes" hint="Changes this computer until you switch back, restarts included. Every setting’s old value is kept and put back afterwards. Security, updates and sound are never touched, and networking only by focus mode closing NordVPN.">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex h-9 rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Mode to look at">
+      <div className="@container flex flex-wrap items-center gap-3">
+        <div className="flex h-9 max-w-full rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Mode to look at">
           {offered.map((m) => {
             const Icon = MODE_ICON[m]
+            // On a phone four don't fit with their names: the others show only their icon (named for screen readers).
+            const small = which !== m ? '@max-[440px]:sr-only' : ''
             return (
-              <button key={m} aria-pressed={which === m} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[0.8125rem] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
-                <Icon size={14} className={mode === m ? 'text-flame' : ''} aria-hidden />
-                {MODE_NAME[m]}
-                {mode === m && <span className="text-[0.75rem] font-normal text-success">On</span>}
+              <button key={m} aria-pressed={which === m} title={MODE_NAME[m]} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[0.8125rem] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
+                <Icon size={14} className={`flex-none ${mode === m ? 'text-flame' : ''}`} aria-hidden />
+                <span className={small}>{MODE_NAME[m]}</span>
+                {mode === m && <span className={`text-[0.75rem] font-normal text-success ${small}`}>On</span>}
               </button>
             )
           })}

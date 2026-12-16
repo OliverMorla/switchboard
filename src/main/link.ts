@@ -8,7 +8,8 @@ export interface LinkEvents {
   input: [{ x?: number; y?: number; e?: ScreenInput }]
   screenStart: [{ id: string; name: string }, StreamStart | undefined]
   screenSignal: [StreamSignal]
-  screenStop: []
+  /** Whether Stop was pressed on the viewer (rather than its connection dropping). */
+  screenStop: [boolean]
   screenForget: [string]
   screenForgetAll: []
   screenInput: [ScreenInput]
@@ -54,7 +55,7 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
       if (this.ws !== ws) return
       this.ws = null
       this.hub = null
-      this.emit('screenStop')
+      this.emit('screenStop', false)
       this.retry()
     })
     ws.on('error', () => {})
@@ -83,7 +84,7 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
       case 'screenSignal':
         return void this.emit('screenSignal', m.s)
       case 'screenStop':
-        return void this.emit('screenStop')
+        return void this.emit('screenStop', m.byViewer === true)
       case 'screenForget':
         return void this.emit('screenForget', m.id)
       case 'screenForgetAll':

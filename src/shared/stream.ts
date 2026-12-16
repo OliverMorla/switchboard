@@ -252,6 +252,8 @@ export function isScreenInput(e: unknown): e is ScreenInput {
       return typeof x.key === 'string' && (x.mods === undefined || (Array.isArray(x.mods) && x.mods.every((m) => ['ctrl', 'alt', 'shift', 'win'].includes(m as string))))
     case 'kb':
       return int(x.sc, 1, 0x7f) && typeof x.down === 'boolean' && (x.ext === undefined || typeof x.ext === 'boolean')
+    case 'release':
+      return true
   }
   return false
 }

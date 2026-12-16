@@ -235,8 +235,9 @@ export interface SystemSpecs {
 /**
  * `normal`: the computer's own settings, as they were before a mode changed any. `focus`: coding and
  * gaming at once, so lines keep working while everything else you don't need closes (hub API 10).
+ * `night`: cooler and quieter overnight, lines still working (hub API 11).
  */
-export type PerfMode = 'normal' | 'work' | 'game' | 'focus'
+export type PerfMode = 'normal' | 'work' | 'game' | 'focus' | 'night'
 /** A mode that changes something. */
 export type PerfOn = Exclude<PerfMode, 'normal'>
 
@@ -274,6 +275,8 @@ export interface PerfState {
   game: PerfItem[]
   /** Hub API 10. */
   focus?: PerfItem[]
+  /** Hub API 11. */
+  night?: PerfItem[]
   apps: PerfApp[]
   /** Changes a mode made that couldn't be put back yet (permission was refused). */
   left: string[]
@@ -993,7 +996,7 @@ export interface RemoteStatus {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share. */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode. */
   api?: number
   /** Work, gaming or focus mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1119,6 +1122,8 @@ export type ScreenInput =
   | { k: 'key'; key: string; mods?: ('ctrl' | 'alt' | 'shift' | 'win')[] }
   /** A physical key going down or up, by set-1 scancode (`ext` for the E0 keys): what games read. */
   | { k: 'kb'; sc: number; ext?: boolean; down: boolean }
+  /** Let go of every mouse button and key the viewer still holds down (after a dropped connection, or Reconnect). */
+  | { k: 'release' }
 
 /** How the remote screen is streamed. Chosen on the viewer, applied on the computer being shared. */
 export interface StreamSettings {
@@ -1328,7 +1333,8 @@ export type ClientMsg =
   | { t: 'deleteSchedule'; rid: number; id: string }
   /** Run a schedule now, once, without changing when it runs next. Answered with `done` and the line's id. */
   | { t: 'runSchedule'; rid: number; id: string }
-  | { t: 'screen'; action: 'start' | 'stop'; device?: { id: string; name: string }; stream?: StreamStart }
+  /** `resume`: the same device asking again by itself (after its connection dropped), not a new request. */
+  | { t: 'screen'; action: 'start' | 'stop'; device?: { id: string; name: string }; stream?: StreamStart; resume?: boolean }
   /** Peer-to-peer stream setup: from the viewer to the computer, or (desktop app) back. */
   | { t: 'screenSignal'; s: StreamSignal }
   | { t: 'gitRefs'; rid: number; id: string }
@@ -1492,7 +1498,8 @@ export type HubMsg =
   /** Agent desktop control: move to a point in physical pixels, then do `e`. */
   | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
   | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart }
-  | { t: 'screenStop' }
+  /** `byViewer`: Stop was pressed there, so it asks again next time (not a dropped connection). */
+  | { t: 'screenStop'; byViewer?: boolean }
   /** Stop always allowing this device: its passkey was removed, or the PIN changed. */
   | { t: 'screenForget'; id: string }
   /** Pairing was reset: always allow no device. */

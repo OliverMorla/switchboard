@@ -66,7 +66,10 @@ export interface StreamStats {
   sharp?: boolean
 }
 
-export type StreamPhase = 'connecting' | 'live' | 'failed'
+/** `failed`: never connected (fall back to pictures over the hub). `lost`: it worked, then the path went (a phone that slept): ask again. */
+export type StreamPhase = 'connecting' | 'live' | 'failed' | 'lost'
+/** No word from the computer's encoder for this long, in view: the picture froze. */
+export const FROZEN_MS = 5000
 
 type Send = (s: StreamSignal) => void
 
@@ -89,6 +92,11 @@ export class ViewerStream {
   private sharpBytes = 0
   private padSeq = 0
   private failTimer?: ReturnType<typeof setTimeout>
+  private lostTimer?: ReturnType<typeof setTimeout>
+  /** When the computer last said how its encoder is doing (every second while it sends), and when the page was last shown. */
+  private heardTx?: number
+  private shownAt = performance.now()
+  private shown = (): void => void (document.visibilityState === 'visible' && (this.shownAt = performance.now()))
   phase: StreamPhase = 'connecting'
 
   onPhase: ((p: StreamPhase) => void) | null = null
@@ -111,12 +119,34 @@ export class ViewerStream {
     pc.ondatachannel = (e) => this.adopt(e.channel)
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState
-      if (s === 'connected') this.setPhase('live')
-      else if (s === 'failed') this.setPhase('failed')
+      if (s === 'connected') {
+        clearTimeout(this.lostTimer)
+        this.setPhase('live')
+      } else if (this.phase === 'live' && s === 'failed') this.setPhase('lost')
+      // Disconnected often comes back by itself (a moment of bad signal); a few seconds of it means gone.
+      else if (this.phase === 'live' && s === 'disconnected') {
+        clearTimeout(this.lostTimer)
+        this.lostTimer = setTimeout(() => this.phase === 'live' && this.pc.connectionState !== 'connected' && this.setPhase('lost'), 5000)
+      } else if (s === 'failed') this.setPhase('failed')
     }
     // No direct path within 12 s (a firewall, or Tailscale relaying over TCP): give up so the caller can fall back.
     this.failTimer = setTimeout(() => this.phase === 'connecting' && this.setPhase('failed'), 12_000)
-    this.statsTimer = setInterval(() => void this.stats(), 1000)
+    this.statsTimer = setInterval(() => {
+      this.frozen()
+      void this.stats()
+    }, 1000)
+    document.addEventListener('visibilitychange', this.shown)
+  }
+
+  /**
+   * The computer says how its encoder is doing every second. Silence for longer than `FROZEN_MS`
+   * while the page is in view means the picture froze, even if the connection still looks up (it can
+   * take ICE 10 s or more to notice): the same as lost, so it's asked for again. Only once it has
+   * spoken at all, and not counting time the page was hidden (timers sleep then).
+   */
+  private frozen(): void {
+    if (this.phase !== 'live' || this.heardTx === undefined || document.visibilityState !== 'visible') return
+    if (performance.now() - Math.max(this.heardTx, this.shownAt) > FROZEN_MS) this.setPhase('lost')
   }
 
   private setPhase(p: StreamPhase): void {
@@ -124,6 +154,12 @@ export class ViewerStream {
     this.phase = p
     clearTimeout(this.failTimer)
     this.onPhase?.(p)
+  }
+
+  /** Is the direct path still there? Asked when the page comes back into view. */
+  get alive(): boolean {
+    const s = this.pc.connectionState
+    return s === 'connected' || s === 'connecting' || s === 'new'
   }
 
   attach(video: HTMLVideoElement | null, canvas: HTMLCanvasElement | null): void {
@@ -175,6 +211,7 @@ export class ViewerStream {
   private onCtrl(m: Record<string, unknown>): void {
     switch (m.t) {
       case 'tx':
+        this.heardTx = performance.now()
         this.tx = {
           enc: typeof m.enc === 'string' ? m.enc : undefined,
           hwEncode: typeof m.hw === 'boolean' ? m.hw : undefined,
@@ -291,8 +328,10 @@ export class ViewerStream {
   }
 
   close(): void {
+    document.removeEventListener('visibilitychange', this.shown)
     clearInterval(this.statsTimer)
     clearTimeout(this.failTimer)
+    clearTimeout(this.lostTimer)
     this.sharp?.close()
     this.pc.close()
     this.media.getTracks().forEach((t) => t.stop())

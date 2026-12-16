@@ -92,6 +92,20 @@ export function parsePlans(out: string): { id: string; name: string; active: boo
 }
 const BALANCED = '381b4222-f694-41f0-9685-ff5bb260df2e'
 const HIGH = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+/** Night mode's own plan: a copy of Balanced, made when the mode starts and deleted when it ends. */
+export const NIGHT_PLAN = '5b0a1d3e-9c2f-4e7a-8b61-2f4d6e8a1c09'
+/** Processor settings, and "Processor performance boost mode" in them (hidden in Control Panel). */
+const SUB_PROCESSOR = '54533251-82be-4824-96c1-47b60b740d00'
+const BOOST_MODE = 'be337238-0d82-4146-a960-4f3749d470c7'
+
+/**
+ * The plugged-in value of one setting from `powercfg /query`. Its words are translated, so it's read
+ * from the end: every answer closes with the plugged-in value, then the battery one.
+ */
+export function acIndex(out: string): number | null {
+  const all = [...out.matchAll(/0x([0-9a-f]{8})\b/gi)]
+  return all.length >= 2 ? parseInt(all[all.length - 2]![1]!, 16) : null
+}
 
 /**
  * The plan games run best on. Ryzen chips with two halves and 3D cache on only one (7900X3D to
@@ -484,6 +498,39 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       }
     },
     {
+      id: 'quiet',
+      label: 'Quiet power plan',
+      hint: 'The processor stops boosting past its normal top speed. On a Ryzen 7 9800X3D at full load that was 61 °C instead of 85 °C, about 8% slower, so the fans stay low. Agents keep working. The computer doesn’t sleep while plugged in, and the screens turn off as they do now.',
+      platforms: ['win32'],
+      modes: { night: true },
+      plan: async () => {
+        const was = (await plans()).find((p) => p.active)?.id
+        if (!was) return { note: 'Windows didn’t say which power plan is on.' }
+        if (was === NIGHT_PLAN) return { note: 'Already on.' }
+        return { saved: { was, video: acIndex((await sys.run('powercfg.exe', ['/query', was, 'SUB_VIDEO', 'VIDEOIDLE'])).out) } }
+      },
+      apply: async (s: { was: string; video: number | null }) => {
+        const pc = async (...args: string[]): Promise<void> => {
+          if (!(await sys.run('powercfg.exe', args)).ok) throw new Error('Windows didn’t accept the quiet power plan.')
+        }
+        const list = await plans()
+        if (!list.some((p) => p.id === NIGHT_PLAN)) await pc('/duplicatescheme', list.some((p) => p.id === BALANCED) ? BALANCED : s.was, NIGHT_PLAN)
+        await pc('/changename', NIGHT_PLAN, 'Switchboard Night', 'Cooler and quieter: no processor boost. Switchboard deletes it when night mode ends.')
+        await pc('/setacvalueindex', NIGHT_PLAN, SUB_PROCESSOR, BOOST_MODE, '0')
+        await pc('/setdcvalueindex', NIGHT_PLAN, SUB_PROCESSOR, BOOST_MODE, '0')
+        await pc('/setacvalueindex', NIGHT_PLAN, 'SUB_SLEEP', 'STANDBYIDLE', '0')
+        await pc('/setacvalueindex', NIGHT_PLAN, 'SUB_SLEEP', 'HIBERNATEIDLE', '0')
+        if (typeof s.video === 'number') await pc('/setacvalueindex', NIGHT_PLAN, 'SUB_VIDEO', 'VIDEOIDLE', String(s.video))
+        await usePlan(NIGHT_PLAN)
+      },
+      undo: async (s: { was: string }) => {
+        const list = await plans()
+        // Switched to another plan since: that's the newer wish, and only ours goes.
+        if (list.find((p) => p.active)?.id === NIGHT_PLAN) await usePlan(list.some((p) => p.id === s?.was) ? s.was : BALANCED)
+        if (list.some((p) => p.id === NIGHT_PLAN)) await sys.run('powercfg.exe', ['/delete', NIGHT_PLAN])
+      }
+    },
+    {
       id: 'gamemode',
       label: 'Windows Game Mode',
       hint: 'Windows puts the game first, and holds back driver installs and restart prompts while it runs.',
@@ -611,11 +658,29 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
       }
     },
     {
+      id: 'lowpower',
+      label: 'Low Power Mode',
+      hint: 'The Mac runs cooler and its fans quieter. Agents keep working, a little slower.',
+      platforms: ['darwin'],
+      modes: { night: true },
+      plan: async () => {
+        const now = await pmset()
+        if (now.powermode !== undefined) return now.powermode === 1 ? { note: 'Already on Low Power.' } : { saved: { key: 'powermode', was: now.powermode, set: 1 } }
+        if (now.lowpowermode !== undefined) return now.lowpowermode === 1 ? { note: 'Already on.' } : { saved: { key: 'lowpowermode', was: now.lowpowermode, set: 1 } }
+        return { note: 'This Mac has no Low Power Mode.' }
+      },
+      admin: {
+        on: (s: { key: string; set: number }) => `/usr/bin/pmset -a ${s.key === 'powermode' ? 'powermode' : 'lowpowermode'} ${Number(s.set)}`,
+        off: (s: { key: string; was: number }) => `/usr/bin/pmset -a ${s.key === 'powermode' ? 'powermode' : 'lowpowermode'} ${Number(s.was)}`,
+        check: async (s: { key: string; was: number; set: number }, on) => (await pmset())[s.key] === (on ? s.set : s.was)
+      }
+    },
+    {
       id: 'awake',
       label: 'Keep the computer awake',
       hint: 'While lines are running it doesn’t go to sleep, so agents finish and you can reach them from your phone. The screen still turns off.',
       platforms: ['win32', 'darwin'],
-      modes: { work: true, focus: false },
+      modes: { work: true, focus: false, night: true },
       plan: async () => ({ saved: {} })
     }
   ]
@@ -643,8 +708,8 @@ interface Stored {
   later?: string[]
   freed?: number
 }
-const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {}, focus: {} }, apps: [], saved: {}, closed: [], notes: {} })
-const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode', focus: 'Focus mode' }
+const EMPTY = (): Stored => ({ mode: 'normal', seen: false, picks: { work: {}, game: {}, focus: {}, night: {} }, apps: [], saved: {}, closed: [], notes: {} })
+const NAMES: Record<PerfMode, string> = { normal: 'Standard', work: 'Work mode', game: 'Gaming mode', focus: 'Focus mode', night: 'Night mode' }
 /** Modes that close programs. */
 const CLOSES = (m: PerfMode): m is 'game' | 'focus' => m === 'game' || m === 'focus'
 
@@ -657,10 +722,10 @@ function load(file: string): Stored {
     const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Stored>
     const obj = <T extends object>(x: T | undefined, or: T): T => (x && typeof x === 'object' && !Array.isArray(x) ? x : or)
     return {
-      mode: v.mode === 'work' || v.mode === 'game' || v.mode === 'focus' ? v.mode : 'normal',
+      mode: v.mode === 'work' || v.mode === 'game' || v.mode === 'focus' || v.mode === 'night' ? v.mode : 'normal',
       ...(typeof v.since === 'number' ? { since: v.since } : {}),
       seen: v.seen === true,
-      picks: { work: obj(v.picks?.work, {}), game: obj(v.picks?.game, {}), focus: obj(v.picks?.focus, {}) },
+      picks: { work: obj(v.picks?.work, {}), game: obj(v.picks?.game, {}), focus: obj(v.picks?.focus, {}), night: obj(v.picks?.night, {}) },
       apps: Array.isArray(v.apps) ? v.apps.filter((x): x is string => typeof x === 'string') : [],
       ...(Array.isArray(v.focusApps) ? { focusApps: v.focusApps.filter((x): x is string => typeof x === 'string') } : {}),
       saved: obj(v.saved, {}),
@@ -783,6 +848,7 @@ export class Modes {
       work: items('work'),
       game: items('game'),
       focus: items('focus'),
+      night: items('night'),
       apps,
       left: this.all.filter((s) => s.id in this.s.saved && !this.wants(s, this.s.mode)).map((s) => s.label)
     }

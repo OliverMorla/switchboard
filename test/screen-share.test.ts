@@ -1,0 +1,157 @@
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScreenInput } from '../src/shared/protocol'
+
+/** The sharing bar windows made, in order. */
+const wins: FakeWin[] = []
+class FakeWin {
+  destroyed = false
+  sent: string[] = []
+  webContents = { send: (ch: string) => void this.sent.push(ch) }
+  constructor() {
+    wins.push(this)
+  }
+  setAlwaysOnTop(): void {}
+  setVisibleOnAllWorkspaces(): void {}
+  on(): void {}
+  showInactive(): void {}
+  isDestroyed = (): boolean => this.destroyed
+  destroy(): void {
+    this.destroyed = true
+  }
+}
+const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scaleFactor: 1, size: { width: 1920, height: 1080 } }
+const asked: string[] = []
+/** Gamepad support, answered when a test says so: a start waits here. */
+let padsReady: () => void = () => {}
+
+vi.mock('electron', () => ({
+  BrowserWindow: FakeWin,
+  dialog: { showMessageBox: async (o: { message: string }) => (asked.push(o.message), { response: 0 }) },
+  desktopCapturer: { getSources: async () => [{ id: 'screen:1', display_id: '1' }] },
+  ipcMain: { on: () => {} },
+  powerMonitor: { on: () => {} },
+  screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display], getCursorScreenPoint: () => ({ x: 0, y: 0 }), dipToScreenPoint: (p: unknown) => p },
+  clipboard: { readText: async () => '', has: async () => false, read: async () => [] },
+  Notification: { isSupported: () => false },
+  shell: {}
+}))
+const input: ScreenInput[] = []
+vi.mock('../src/main/input', () => ({
+  inputSupported: true,
+  sendInput: (e: ScreenInput) => void input.push(e),
+  moveCursorTo: () => {},
+  warmInput: () => {}
+}))
+vi.mock('../src/main/gamepad', () => ({
+  padSupport: () => new Promise((r) => (padsReady = () => r('ok'))),
+  Pads: class {
+    reset(): void {}
+    update(): void {}
+    unplug(): void {}
+  }
+}))
+vi.mock('../src/main/host', () => ({ hostPublic: () => null, hostLive: async () => null }))
+
+const { ScreenShare } = await import('../src/main/screen')
+
+class Link extends EventEmitter {
+  sent: unknown[] = []
+  send(m: unknown): void {
+    this.sent.push(m)
+  }
+  sendBinary(): void {}
+}
+
+describe('sharing the screen on the computer', () => {
+  let dir = ''
+  let link: Link
+  let share: InstanceType<typeof ScreenShare>
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-share-'))
+    wins.length = 0
+    asked.length = 0
+    input.length = 0
+    link = new Link()
+    share = new ScreenShare(link as never, path.join(dir, 'prefs.json'), { preload: '', load: async () => {} }, () => {})
+  })
+  afterEach(() => {
+    share.stop(false)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const phone = { id: 'phone-1', name: 'Phone' }
+
+  it('lets the newer of two overlapping starts win, with one sharing bar and the other gone', async () => {
+    const a = share.start(phone)
+    await settle()
+    const first = padsReady
+    // A second start (Try again tapped twice, or two resumes) while the first still loads.
+    const b = share.start(phone)
+    await settle()
+    first()
+    padsReady()
+    await Promise.all([a, b])
+    expect(wins.length).toBe(2)
+    expect(wins[0]!.destroyed).toBe(true)
+    expect(wins[0]!.sent).not.toContain('cap:start')
+    expect(wins[1]!.destroyed).toBe(false)
+    expect(wins[1]!.sent).toContain('cap:start')
+  })
+
+  it('gives up on a start that a stop overtook', async () => {
+    const a = share.start(phone)
+    await settle()
+    link.emit('screenStop', true)
+    padsReady()
+    await a
+    expect(wins.every((w) => w.destroyed)).toBe(true)
+    expect(wins.flatMap((w) => w.sent)).not.toContain('cap:start')
+  })
+
+  it('lets go of buttons and keys still held, on release and on every stop', async () => {
+    const a = share.start(phone)
+    await settle()
+    padsReady()
+    await a
+    link.emit('screenInput', { k: 'button', b: 'left', down: true })
+    link.emit('screenInput', { k: 'kb', sc: 0x2a, down: true })
+    link.emit('screenInput', { k: 'kb', sc: 0x1d, ext: true, down: true })
+    link.emit('screenInput', { k: 'kb', sc: 0x1d, ext: true, down: false })
+    input.length = 0
+    link.emit('screenInput', { k: 'release' })
+    expect(input).toEqual([
+      { k: 'button', b: 'left', down: false },
+      { k: 'kb', sc: 0x2a, ext: undefined, down: false }
+    ])
+    // Nothing held any more: nothing more to let go of.
+    input.length = 0
+    link.emit('screenInput', { k: 'release' })
+    expect(input).toEqual([])
+    // Held when the connection drops: the stop lets go.
+    link.emit('screenInput', { k: 'button', b: 'right', down: true })
+    input.length = 0
+    link.emit('screenStop', false)
+    expect(input).toEqual([{ k: 'button', b: 'right', down: false }])
+  })
+
+  it('lets a dropped viewer back without asking, but asks again after Stop on the viewer', async () => {
+    const run = async (): Promise<void> => {
+      const p = share.start(phone)
+      await settle()
+      padsReady()
+      await p
+    }
+    await run()
+    expect(asked.length).toBe(1)
+    link.emit('screenStop', false)
+    await run()
+    expect(asked.length).toBe(1)
+    link.emit('screenStop', true)
+    await run()
+    expect(asked.length).toBe(2)
+  })
+})

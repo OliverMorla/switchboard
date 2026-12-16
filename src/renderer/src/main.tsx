@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client'
 import { App, Desktop } from './App'
 import { Crash } from './components/Crash'
 import { Pairing } from './components/Pairing'
+import { TooltipProvider } from './components/ui/tooltip'
 import { hub } from './lib/client'
 import { resolveTarget } from './lib/hubs'
 import { isPhone } from './lib/phone'
@@ -52,7 +53,9 @@ async function boot(): Promise<void> {
   app.render(
     <StrictMode>
       <Crash>
-        <App />
+        <TooltipProvider>
+          <App />
+        </TooltipProvider>
       </Crash>
     </StrictMode>
   )

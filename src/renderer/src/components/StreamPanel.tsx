@@ -316,7 +316,7 @@ export function StatsOverlay({ s }: { s: StreamStats | null }) {
     if (s.limit && s.limit !== 'none') rows.push(['Held back by', s.limit === 'bandwidth' ? 'the network' : s.limit === 'cpu' ? 'the processor' : s.limit])
   }
   return (
-    <div className="glass-sheet pointer-events-none absolute top-[calc(env(safe-area-inset-top)+64px)] left-3 z-10 rounded-[14px] px-3.5 py-3" role="status" aria-label="Stream stats">
+    <div className="glass-sheet pointer-events-none absolute top-[calc(env(safe-area-inset-top)+64px)] left-3 z-10 rounded-[14px] px-3.5 py-3" role="group" aria-label="Stream stats">
       {rows.length ? (
         <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-[12.5px] tabular-nums">
           {rows.map(([k, v]) => (

@@ -99,6 +99,8 @@ export function commandsFor(e: ScreenInput): string[] {
       return [`mouse ${clamp(e.dx, 4000)} ${clamp(e.dy, 4000)} 1 0`]
     case 'to':
       return [] // needs the shared monitor's bounds: ScreenShare places it
+    case 'release':
+      return [] // ScreenShare knows what it pressed, and lets go of it
     case 'button': {
       const [d, u, data] = BUTTON[e.b] ?? BUTTON.left!
       return [`mouse 0 0 ${e.down ? d : u} ${data}`]

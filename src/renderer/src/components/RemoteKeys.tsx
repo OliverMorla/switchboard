@@ -252,3 +252,76 @@ export function useRealKeyboard(on: boolean, send: Send): boolean {
   }, [on, hit])
   return used
 }
+
+/** What the hidden field always holds, so the phone's Backspace has something to delete (iOS says nothing about Backspace in an empty field). */
+const KEEP = '\u200b'
+
+/**
+ * Typing with the phone's own keyboard. A field the computer's keys come out of: each letter, space,
+ * Backspace and Return is sent as it's typed, and the field is emptied again. Focused straight from
+ * a tap (`TypeIn.open`), which is the only way iOS shows its keyboard. Autocorrect and capitals are
+ * off, since a correction would arrive as extra keys. `onOpen` says whether the keyboard is up.
+ */
+export function TypeIn({ send, host, field, onOpen }: { send: Send; host: string; field: React.RefObject<HTMLInputElement | null>; onOpen: (on: boolean) => void }) {
+  const sendRef = useRef(send)
+  sendRef.current = send
+  useEffect(() => {
+    const el = field.current
+    if (!el) return
+    const reset = (): void => {
+      el.value = KEEP
+      el.setSelectionRange(KEEP.length, KEEP.length)
+    }
+    reset()
+    const before = (e: InputEvent): void => {
+      // Letters made by composing (Japanese, Chinese, some Android keyboards) arrive when it ends.
+      if (e.isComposing || e.inputType === 'insertCompositionText') return
+      e.preventDefault()
+      if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText' || e.inputType === 'insertFromPaste') {
+        const s = e.data ?? e.dataTransfer?.getData('text/plain') ?? ''
+        if (s) sendRef.current({ k: 'text', s })
+      } else if (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteWordBackward') sendRef.current({ k: 'key', key: 'Backspace', ...(e.inputType === 'deleteWordBackward' && { mods: ['ctrl'] }) })
+      else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') sendRef.current({ k: 'key', key: 'Enter' })
+      reset()
+    }
+    const composed = (e: CompositionEvent): void => {
+      if (e.data) sendRef.current({ k: 'text', s: e.data })
+      reset()
+    }
+    // Return in a one-line field is a key, not an input.
+    const down = (e: KeyboardEvent): void => {
+      if (e.isComposing) return
+      if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape' || e.key.startsWith('Arrow')) {
+        e.preventDefault()
+        sendRef.current({ k: 'key', key: e.key })
+      }
+    }
+    el.addEventListener('beforeinput', before)
+    el.addEventListener('compositionend', composed)
+    el.addEventListener('keydown', down)
+    el.addEventListener('input', reset)
+    return () => {
+      el.removeEventListener('beforeinput', before)
+      el.removeEventListener('compositionend', composed)
+      el.removeEventListener('keydown', down)
+      el.removeEventListener('input', reset)
+    }
+  }, [field])
+  return (
+    <input
+      ref={field}
+      aria-label={`Type on ${host}`}
+      // Off screen but focusable: iOS opens its keyboard only for a field that can be seen as focused.
+      className="pointer-events-none fixed top-0 left-0 h-px w-px opacity-0"
+      type="text"
+      inputMode="text"
+      enterKeyHint="send"
+      autoCapitalize="off"
+      autoCorrect="off"
+      autoComplete="off"
+      spellCheck={false}
+      onFocus={() => onOpen(true)}
+      onBlur={() => onOpen(false)}
+    />
+  )
+}

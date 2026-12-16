@@ -12,6 +12,7 @@ import { Pane } from './Pane'
 import { EditorButton, LinesButton, RailButton } from './PanelControls'
 import { Rail } from './Rail'
 import { Resizer } from './Resizer'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 // CodeMirror and everything that needs it: fetched the first time the editor is opened.
 const EditorPanel = lazy(() => import('./EditorPanel'))
@@ -141,9 +142,14 @@ function TopBar({ panels, squeezed }: { panels: boolean; squeezed: boolean }) {
         <Kbd s={{ a: 'palette' }} />
       </button>
       {other && conn === 'open' && (
-        <button className="btn no-drag !h-[30px] flex-none" onClick={() => hub.screenStart(deviceInfo())} title={`See and control ${other}’s screen`}>
-          <ScreenShare size={14} aria-hidden /> <span className="max-w-[160px] truncate">{other}’s screen</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button className="icon-btn no-drag flex-none" aria-label={`See and control ${other}’s screen`} onClick={() => hub.screenStart(deviceInfo())}>
+              <ScreenShare size={16} aria-hidden />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">See and control {other}’s screen</TooltipContent>
+        </Tooltip>
       )}
       <div className="flex-1" />
       {conn !== 'open' && (

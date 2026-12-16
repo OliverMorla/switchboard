@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Awake, bestPlan, macApps, Modes, parsePlans, servicesScript, vendorsScript, windowsApps, type Lines, type Sys } from '../src/main/hub/modes'
+import { acIndex, Awake, bestPlan, macApps, Modes, NIGHT_PLAN, parsePlans, servicesScript, vendorsScript, windowsApps, type Lines, type Sys } from '../src/main/hub/modes'
 
 const dirs: string[] = []
 const tmp = (): string => {
@@ -24,6 +24,11 @@ class Pc implements Sys {
   memGb = 32
   reg = new Map<string, number>([[GAMEBAR, 0], [CAPTURE, 1]])
   plan = BAL
+  /** Power plans: name, and settings by "SUB SETTING ac|dc". */
+  plans = new Map<string, { name: string; set: Record<string, number> }>([
+    [BAL, { name: 'Ausbalanciert', set: { 'SUB_VIDEO VIDEOIDLE ac': 600 } }],
+    [HIGH, { name: 'Höchstleistung', set: { 'SUB_VIDEO VIDEOIDLE ac': 900 } }]
+  ])
   running = new Set(['WSearch', 'SysMain', 'DiagTrack'])
   apps = ['chrome', 'Discord']
   stubborn = new Set<string>()
@@ -70,8 +75,18 @@ class Pc implements Sys {
       return ok()
     }
     if (cmd === 'powercfg.exe') {
-      if (args[0] === '/setactive') return (this.plan = args[1]!), ok()
-      return ok([[BAL, 'Ausbalanciert'], [HIGH, 'Höchstleistung']].map(([id, n]) => `Power Scheme GUID: ${id}  (${n})${id === this.plan ? ' *' : ''}`).join('\r\n'))
+      const [verb, id = '', a = '', b = '', c = ''] = args
+      const plan = this.plans.get(id)
+      if (verb === '/setactive') return plan ? ((this.plan = id), ok()) : { ok: false, out: 'Invalid' }
+      if (verb === '/duplicatescheme') return plan ? (this.plans.set(a, { name: plan.name, set: { ...plan.set } }), ok(`Power Scheme GUID: ${a}  (${plan.name})`)) : { ok: false, out: 'Invalid' }
+      if (verb === '/changename') return plan ? ((plan.name = a), ok()) : { ok: false, out: 'Invalid' }
+      if (verb === '/setacvalueindex' || verb === '/setdcvalueindex') return plan ? ((plan.set[`${a} ${b} ${verb === '/setacvalueindex' ? 'ac' : 'dc'}`] = Number(c)), ok()) : { ok: false, out: 'Invalid' }
+      if (verb === '/delete') return plan && id !== this.plan ? (this.plans.delete(id), ok()) : { ok: false, out: 'Invalid' }
+      if (verb === '/query') {
+        const hex = (n = 0): string => `0x${n.toString(16).padStart(8, '0')}`
+        return plan ? ok(`Energieschema-GUID: ${id}\r\n  Mindestwert: 0x00000000\r\n  Aktueller Wechselstrom-Einstellungsindex: ${hex(plan.set[`${a} ${b} ac`])}\r\n  Aktueller Gleichstrom-Einstellungsindex: ${hex(plan.set[`${a} ${b} dc`])}\r\n`) : { ok: false, out: 'Invalid' }
+      }
+      return ok([...this.plans].map(([pid, { name }]) => `Power Scheme GUID: ${pid}  (${name})${pid === this.plan ? ' *' : ''}`).join('\r\n'))
     }
     if (cmd === 'sc.exe') return ok(`        STATE              : ${this.running.has(args[1]!) ? '4  RUNNING' : '1  STOPPED'}`)
     if (cmd === 'taskkill.exe') {
@@ -287,6 +302,55 @@ describe('gaming mode on Windows', () => {
     const file = tmp()
     fs.writeFileSync(file, '{"mode":"game","saved":[1],')
     expect(make(file).m.mode).toBe('normal')
+  })
+})
+
+describe('night mode on Windows', () => {
+  const BOOST = '54533251-82be-4824-96c1-47b60b740d00 be337238-0d82-4146-a960-4f3749d470c7'
+
+  it('switches to a cooler copy of Balanced with no boost and no sleep, and deletes it afterwards', async () => {
+    const { m, pc, lines } = make(tmp())
+    pc.plan = HIGH
+    const before = JSON.stringify(pc.look())
+    expect(await m.set({ mode: 'night' })).toBe('Night mode is on.')
+    expect(pc.plan).toBe(NIGHT_PLAN)
+    expect(pc.plans.get(NIGHT_PLAN)).toEqual({
+      name: 'Switchboard Night',
+      // Balanced's own settings, with the screens turning off when they did on the plan before.
+      set: { 'SUB_VIDEO VIDEOIDLE ac': 900, [`${BOOST} ac`]: 0, [`${BOOST} dc`]: 0, 'SUB_SLEEP STANDBYIDLE ac': 0, 'SUB_SLEEP HIBERNATEIDLE ac': 0 }
+    })
+    // Nothing a prompt is needed for, and lines keep working.
+    expect(pc.prompts).toEqual([])
+    expect(lines.paused).toEqual([])
+    expect((await m.state()).night?.find((i) => i.id === 'awake')).toMatchObject({ on: true, active: true })
+    expect(await m.set({ mode: 'normal' })).toBe('Back to your own settings.')
+    expect(JSON.stringify(pc.look())).toBe(before)
+    expect(pc.plans.has(NIGHT_PLAN)).toBe(false)
+  })
+
+  it('leaves a plan you picked since alone, and still deletes its own', async () => {
+    const { m, pc } = make(tmp())
+    await m.set({ mode: 'night' })
+    pc.plan = HIGH
+    await m.set({ mode: 'normal' })
+    expect(pc.plan).toBe(HIGH)
+    expect(pc.plans.has(NIGHT_PLAN)).toBe(false)
+  })
+
+  it('goes from gaming to night with the lines back and the gaming plan undone', async () => {
+    const { m, pc, lines } = make(tmp())
+    await m.set({ mode: 'game' })
+    expect(pc.plan).toBe(HIGH)
+    await m.set({ mode: 'night' })
+    expect(pc.plan).toBe(NIGHT_PLAN)
+    expect(lines.resumed).toEqual(['a', 'b'])
+    await m.set({ mode: 'normal' })
+    expect(pc.plan).toBe(BAL)
+  })
+
+  it('reads the plugged-in value from the end of a translated answer', () => {
+    expect(acIndex('Aktueller Wechselstrom-Einstellungsindex: 0x00000384\r\nAktueller Gleichstrom-Einstellungsindex: 0x0000012c')).toBe(900)
+    expect(acIndex('Mögliche Einstellung: 000\r\nnothing here')).toBeNull()
   })
 })
 

@@ -10,11 +10,12 @@ interface Modes {
 }
 export const useModes = create<Modes>(() => ({ state: null, busy: false }))
 
-export const MODE_NAME: Record<PerfMode, string> = { normal: 'Standard', work: 'Work', game: 'Gaming', focus: 'Focus' }
+export const MODE_NAME: Record<PerfMode, string> = { normal: 'Standard', work: 'Work', game: 'Gaming', focus: 'Focus', night: 'Night' }
 
-/** The modes this hub has that change something, in the order they're offered (focus from hub API 10). */
-export const useModesOn = (): PerfOn[] => useStore((s) => ((s.hub?.api ?? 1) >= 10 ? ON_ALL : ON_OLD))
-const ON_ALL: PerfOn[] = ['game', 'focus', 'work']
+/** The modes this hub has that change something, in the order they're offered (focus from hub API 10, night from 11). */
+export const useModesOn = (): PerfOn[] => useStore((s) => { const api = s.hub?.api ?? 1; return api >= 11 ? ON_ALL : api >= 10 ? ON_10 : ON_OLD })
+const ON_ALL: PerfOn[] = ['game', 'focus', 'night', 'work']
+const ON_10: PerfOn[] = ['game', 'focus', 'work']
 const ON_OLD: PerfOn[] = ['game', 'work']
 
 /** This hub has modes, and you manage its computer. */

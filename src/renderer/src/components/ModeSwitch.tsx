@@ -1,12 +1,12 @@
-import { Gamepad2, Gauge, Hammer, Zap } from 'lucide-react'
+import { Gamepad2, Gauge, Hammer, Moon, Zap } from 'lucide-react'
 import type { PerfMode } from '@shared/protocol'
 import { MODE_NAME, pickMode, useHasModes, useModes, useModesOn } from '@/lib/modes'
 import { useStore } from '@/lib/store'
 
-export const MODE_ICON = { normal: Gauge, work: Hammer, game: Gamepad2, focus: Zap }
-const TITLE: Record<PerfMode, string> = { normal: 'Your own settings', work: 'Keeps the computer awake for agents', game: 'Makes room for a game', focus: 'Coding and gaming at once: agents keep working, the rest gets out of the way' }
+export const MODE_ICON = { normal: Gauge, work: Hammer, game: Gamepad2, focus: Zap, night: Moon }
+const TITLE: Record<PerfMode, string> = { normal: 'Your own settings', work: 'Keeps the computer awake for agents', game: 'Makes room for a game', focus: 'Coding and gaming at once: agents keep working, the rest gets out of the way', night: 'Cooler and quieter overnight: agents keep working, a little slower' }
 
-/** Standard, Work, Gaming or Focus, at the foot of the sidebar. */
+/** Standard, Work, Gaming, Focus or Night, at the foot of the sidebar. */
 export function ModeSwitch() {
   const mode = useStore((s) => s.hub?.mode ?? 'normal')
   const busy = useModes((s) => s.busy)
@@ -19,7 +19,7 @@ export function ModeSwitch() {
         {all.map((m) => {
           const Icon = MODE_ICON[m]
           const on = mode === m
-          // Four don't fit with their names: the others show only their icon (named for screen readers and on hover).
+          // Four or more don't fit with their names: the others show only their icon (named for screen readers and on hover).
           const small = all.length > 3 && !on
           return (
             <button

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, screen, shell } from 'electron'
+import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, powerMonitor, screen, shell } from 'electron'
 import type { DesktopLink } from './link'
 import type { PadSupport, ScreenDisplay, ScreenInput, ShotMeta, StreamStart } from '../shared/protocol'
 import { cleanSignal, isPadState, isScreenInput } from '../shared/stream'
@@ -28,6 +28,13 @@ export class ScreenShare {
   /** Controllers on the viewer, as virtual Xbox pads here. */
   private pads = new Pads()
   private padState: PadSupport = 'unsupported'
+  /**
+   * The device that was just watching, let back in without asking until `until`: a phone that
+   * slept or lost its connection asks for the screen again by itself. Not after Stop on this computer.
+   */
+  private recent?: { id: string; until: number }
+  /** The monitor each device watched last, while Switchboard runs: coming back shows it again. */
+  private lastDisplay = new Map<string, string>()
 
   constructor(
     private link: DesktopLink,
@@ -37,7 +44,7 @@ export class ScreenShare {
   ) {
     link.on('screenStart', (d, stream) => void this.start(d, stream))
     link.on('screenSignal', (sig) => this.win?.webContents.send('cap:signal', sig))
-    link.on('screenStop', () => this.stop(false))
+    link.on('screenStop', (byViewer) => this.stop(false, byViewer))
     link.on('screenForget', (id) => typeof id === 'string' && this.forget(id))
     link.on('screenForgetAll', () => this.savePrefs({ screenDevices: [] }))
     link.on('screenAck', () => this.win?.webContents.send('cap:ack'))
@@ -56,6 +63,9 @@ export class ScreenShare {
     ipcMain.on('cap:padOff', (e, i: unknown) => {
       if (this.win && e.sender === this.win.webContents && typeof i === 'number') this.pads.unplug(i)
     })
+    // Windows' lock screen is on a secure desktop capture can't see: say so, even without Switchboard Host.
+    powerMonitor.on('lock-screen', () => this.setLocked(true))
+    powerMonitor.on('unlock-screen', () => this.setLocked(false))
     this.pads.onRumble = (i, large, small) => this.win?.webContents.send('cap:rumble', { i, large, small })
     this.pads.onMissing = () => {
       this.padState = 'driver'
@@ -87,6 +97,30 @@ export class ScreenShare {
   private audio = false
   /** A lock screen, sign-in screen or admin prompt is up (seen by Switchboard Host; capture can't show those). */
   private secure = false
+  /** The computer is locked (from the system, which says so with or without Switchboard Host). */
+  private locked = false
+  /**
+   * Mouse buttons and keys the viewer pressed and hasn't let go of yet. A connection that drops
+   * mid-drag or mid-key would leave them down on this computer; `release` (and every stop and start)
+   * lets go of them.
+   */
+  private held = { buttons: new Set<'left' | 'right' | 'middle' | 'back' | 'forward'>(), keys: new Map<string, { sc: number; ext?: boolean }>() }
+  /** Counts starts and stops: a start whose dialog or loading outlived a newer start or a stop gives up. */
+  private gen = 0
+
+  private setLocked(on: boolean): void {
+    if (this.locked === on) return
+    this.locked = on
+    this.announce()
+  }
+
+  private release(): void {
+    if (!inputSupported) return this.held.buttons.clear(), this.held.keys.clear()
+    for (const b of this.held.buttons) sendInput({ k: 'button', b, down: false })
+    for (const k of this.held.keys.values()) sendInput({ k: 'kb', sc: k.sc, ext: k.ext, down: false })
+    this.held.buttons.clear()
+    this.held.keys.clear()
+  }
   private watchTimer?: NodeJS.Timeout
   /** The clipboard as last seen or set here, so changes go to the viewer once and its own text doesn't echo back. */
   private clipText = ''
@@ -95,7 +129,7 @@ export class ScreenShare {
   /** Tell the viewer what it's watching and what works here. */
   private announce(): void {
     if (this.win)
-      this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: this.display, rtc: this.rtc, audio: this.audio, pads: this.padState, secure: this.secure })
+      this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: this.display, rtc: this.rtc, audio: this.audio, pads: this.padState, secure: this.secure || this.locked })
   }
 
   /** While shared: notice secure screens (through Switchboard Host) and clipboard changes. */
@@ -160,8 +194,15 @@ export class ScreenShare {
 
   private input(e: ScreenInput): void {
     if (!this.win || !inputSupported) return
-    if (e.k === 'to') this.pointTo(e.x, e.y)
-    else sendInput(e)
+    if (e.k === 'to') return this.pointTo(e.x, e.y)
+    if (e.k === 'release') return this.release()
+    if (e.k === 'button') e.down ? this.held.buttons.add(e.b) : this.held.buttons.delete(e.b)
+    if (e.k === 'kb') {
+      const id = `${e.sc}:${e.ext ? 1 : 0}`
+      if (e.down) this.held.keys.set(id, { sc: e.sc, ext: e.ext })
+      else this.held.keys.delete(id)
+    }
+    sendInput(e)
   }
 
   private prefs(): Prefs {
@@ -187,7 +228,11 @@ export class ScreenShare {
 
   async start(device: { id: string; name: string }, stream?: StreamStart): Promise<void> {
     this.stop(false)
-    const known = this.devices().some((d) => d.id === device.id)
+    const gen = ++this.gen
+    // Another start, or a stop, came while this one waited: that one wins.
+    const stale = (): boolean => gen !== this.gen
+    const back = this.recent?.id === device.id && Date.now() < this.recent.until
+    const known = back || this.devices().some((d) => d.id === device.id)
     if (!known) {
       const r = await dialog.showMessageBox({
         type: 'question',
@@ -201,13 +246,16 @@ export class ScreenShare {
           ? 'It will see everything on screen and can use the mouse and keyboard. A bar at the top of the screen shows while it watches; click Stop there to end it.'
           : 'It will see everything on screen. A bar at the top of the screen shows while it watches; click Stop there to end it.'
       })
+      if (stale()) return
       if (r.response === 2) return this.link.send({ t: 'screenState', viewing: false, error: 'Not allowed on the computer.' })
       if (r.response === 1) this.savePrefs({ screenDevices: [...this.devices(), { ...device, at: Date.now() }] })
     }
 
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+    if (stale()) return
     const primary = screen.getPrimaryDisplay()
-    const source = sources.find((s) => s.display_id === String(primary.id)) ?? sources[0]
+    const was = this.lastDisplay.get(device.id)
+    const source = (was ? sources.find((s) => s.display_id === was) : undefined) ?? sources.find((s) => s.display_id === String(primary.id)) ?? sources[0]
     if (!source) return this.link.send({ t: 'screenState', viewing: false, error: 'No screen to share.' })
     this.display = source.display_id || String(primary.id)
 
@@ -243,9 +291,12 @@ export class ScreenShare {
       }
     })
     this.padState = await padSupport()
+    if (stale()) return void (win.isDestroyed() || win.destroy())
     this.rtc = false
     this.audio = false
     await this.paths.load(win)
+    if (stale()) return void (win.isDestroyed() || win.destroy())
+    this.locked = false
     win.showInactive()
     win.webContents.send('cap:start', { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform })
     warmInput()
@@ -304,7 +355,15 @@ export class ScreenShare {
     this.link.send({ t: 'screenCursor', x, y })
   }
 
-  stop(tellHub: boolean): void {
+  /** `tellHub`: Stop pressed here. `byViewer`: Stop pressed on the viewer. Either way the next start asks again. */
+  stop(tellHub: boolean, byViewer = false): void {
+    this.gen++
+    this.release()
+    if (this.device) {
+      if (this.display) this.lastDisplay.set(this.device.id, this.display)
+      // Only a dropped connection comes back without asking.
+      this.recent = tellHub || byViewer ? undefined : { id: this.device.id, until: Date.now() + RESUME_MS }
+    }
     clearInterval(this.cursorTimer)
     clearInterval(this.watchTimer)
     this.pads.reset()
@@ -316,6 +375,9 @@ export class ScreenShare {
     this.onChange()
   }
 }
+
+/** How long a device that was just watching may come back without being asked again. */
+const RESUME_MS = 10 * 60_000
 
 /** Explorer's FileNameW: the first file copied, kept next to the full list (CF_HDROP). */
 const FILE_NAME_W = 'electron application/osclipboard;format="FileNameW"'

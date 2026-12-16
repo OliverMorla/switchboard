@@ -1897,3 +1897,23 @@ html[data-motion='off'] *::after {
     transform: none;
   }
 }
+
+/* ── Tooltips (components/ui/tooltip.tsx) ─────────────────────────────────── */
+.sb-tooltip {
+  transform-origin: var(--radix-tooltip-content-transform-origin);
+}
+.sb-tooltip[data-state='delayed-open'],
+.sb-tooltip[data-state='instant-open'] {
+  animation: sb-tooltip-in 140ms var(--ease-out-strong);
+}
+@keyframes sb-tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-tooltip[data-state] {
+    animation: none;
+  }
+}

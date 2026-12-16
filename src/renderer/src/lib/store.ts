@@ -98,6 +98,8 @@ interface State {
     secure?: boolean
     /** What was last copied on the computer: text, or files to download. */
     clip?: { text?: string; files?: ClipFile[]; at: number }
+    /** The connection dropped (the phone slept, say) and the screen is being asked for again. */
+    resuming?: boolean
   } | null
   /** Error from the last PIN entry. */
   pinError: string | null

@@ -970,6 +970,55 @@ describe.skipIf(!pty)('hub end to end', () => {
     desk.ws.close()
   }, 15000)
 
+  it('tells the computer a Stop came from the viewer, and lets a viewer whose connection dropped come back without a new alert', async () => {
+    const desk = new Client(hub.port, 'tok&role=desktop')
+    await desk.open()
+    const log = async (rid: number): Promise<string[]> => {
+      c.send({ t: 'activity', rid })
+      return (await c.wait('activity', (m) => m.rid === rid)).entries.map((x) => x.text)
+    }
+    const starts = (): number => desk.msgs.filter((m) => m.t === 'screenStart').length
+
+    // Stop pressed on the phone: the computer hears it was the viewer, so it asks next time.
+    c.send({ t: 'screen', action: 'start', device: { id: 'phone-r', name: 'Pocket' } })
+    await desk.wait('screenStart', (m) => m.device.id === 'phone-r')
+    c.send({ t: 'screen', action: 'stop' })
+    expect(await desk.wait('screenStop')).toEqual({ t: 'screenStop', byViewer: true })
+
+    // A phone that slept: its connection drops while it watches.
+    const phone = new Client(hub.port, 'tok')
+    await phone.open()
+    await phone.wait('welcome')
+    phone.send({ t: 'screen', action: 'start', device: { id: 'phone-r', name: 'Pocket' } })
+    await until(() => starts() === 2)
+    phone.ws.close()
+    await until(() => desk.msgs.filter((m) => m.t === 'screenStop').length === 2)
+    expect(desk.msgs.filter((m) => m.t === 'screenStop').at(-1)).toEqual({ t: 'screenStop' })
+
+    // Back over a new connection, by itself: logged as coming back, not as a new request.
+    const back = new Client(hub.port, 'tok')
+    await back.open()
+    await back.wait('welcome')
+    back.send({ t: 'screen', action: 'start', device: { id: 'phone-r', name: 'Pocket' }, resume: true })
+    await until(() => starts() === 3)
+    expect((await log(931)).filter((t) => t.includes('Pocket')).slice(0, 2)).toEqual(['Pocket came back to this computer’s screen', 'Pocket stopped viewing the screen'])
+
+    // Reconnect pressed while watching: the same.
+    back.send({ t: 'screen', action: 'start', device: { id: 'phone-r', name: 'Pocket' }, resume: true })
+    await until(() => starts() === 4)
+    expect((await log(932))[0]).toBe('Pocket came back to this computer’s screen')
+
+    // After Stop, "resume" is a new request again: someone pressed Stop on purpose.
+    back.send({ t: 'screen', action: 'stop' })
+    await until(() => desk.msgs.filter((m) => m.t === 'screenStop').length === 3)
+    back.send({ t: 'screen', action: 'start', device: { id: 'phone-r', name: 'Pocket' }, resume: true })
+    await until(() => starts() === 5)
+    expect((await log(933))[0]).toBe('Pocket asked to see this computer’s screen')
+    back.send({ t: 'screen', action: 'stop' })
+    back.ws.close()
+    desk.ws.close()
+  }, 15000)
+
   it('relays the peer-to-peer stream setup between the viewer and the computer, checked', async () => {
     const desk = new Client(hub.port, 'tok&role=desktop')
     await desk.open()

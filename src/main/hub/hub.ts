@@ -219,6 +219,8 @@ const CSP =
 
 const EMPTY_PROJECTS = (): ProjectsState => ({ roots: [], list: [], scanning: false, scannedAt: 0, missing: [], editors: [] })
 const MAX_SHOTS = 40
+/** How long a viewer whose connection dropped may come back without a new security notice (the desktop app lets it in without asking for as long). */
+const SCREEN_RESUME_MS = 10 * 60_000
 /** How long a device that comes back can sign in without the PIN. */
 const TICKET_MS = 12 * 3600_000
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
@@ -281,7 +283,7 @@ export class Hub extends EventEmitter<HubEvents> {
       wslCapGb: (await hasWsl()) ? wslCapGb() : null,
       owners: { roots: new Map(live.flatMap((x) => (x.pid && !x.inWsl ? [[x.pid, x.id] as const] : []))), ids: new Set(live.map((x) => x.id)) }
     }
-  }, { every: () => (this.modes.mode === 'game' || this.modes.mode === 'focus' ? 15_000 : 3000) })
+  }, { every: () => (this.modes.mode === 'game' || this.modes.mode === 'focus' || this.modes.mode === 'night' ? 15_000 : 3000) })
   /** The budget lines on Windows and WSL share, GB: 0 while they have caps of their own, or there's no WSL. */
   private sharedGb = 0
   private sharedAt = 0
@@ -2493,8 +2495,8 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         const was = this.modes.mode
         const message = await this.modes.set({
-          ...(m.mode === 'normal' || m.mode === 'work' || m.mode === 'game' || m.mode === 'focus' ? { mode: m.mode } : {}),
-          ...(m.which === 'work' || m.which === 'game' || m.which === 'focus' ? { which: m.which } : {}),
+          ...(m.mode === 'normal' || m.mode === 'work' || m.mode === 'game' || m.mode === 'focus' || m.mode === 'night' ? { mode: m.mode } : {}),
+          ...(m.which === 'work' || m.which === 'game' || m.which === 'focus' || m.which === 'night' ? { which: m.which } : {}),
           ...(m.items && typeof m.items === 'object' ? { items: m.items } : {}),
           ...(Array.isArray(m.apps) ? { apps: m.apps } : {})
         })
@@ -2621,8 +2623,8 @@ export class Hub extends EventEmitter<HubEvents> {
         return this.send(c, { t: 'notice', message: n ? `Stopped ${n} line${n === 1 ? '' : 's'}` : 'Nothing was running' })
       }
       case 'screen':
-        if (m.action === 'stop') return this.stopScreen()
-        return this.startScreen(c, m.device, m.stream)
+        if (m.action === 'stop') return this.stopScreen(true)
+        return this.startScreen(c, m.device, m.stream, m.resume === true)
       case 'screenPick':
         if (this.drives(c) && typeof m.display === 'string') this.toDesktop({ t: 'screenPick', display: m.display.slice(0, 40) })
         return
@@ -3391,7 +3393,7 @@ export class Hub extends EventEmitter<HubEvents> {
       this.sharedAt = now
       void this.rebalance()
     }
-    const gitEvery = this.modes.mode === 'game' || this.modes.mode === 'focus' ? 20_000 : 4000
+    const gitEvery = this.modes.mode === 'game' || this.modes.mode === 'focus' || this.modes.mode === 'night' ? 20_000 : 4000
     for (const s of this.sessions.values()) {
       // Its folder is on another computer, and its screen isn't kept.
       if (!s.alive || s.base.ssh) continue
@@ -5062,7 +5064,7 @@ export class Hub extends EventEmitter<HubEvents> {
     return mayDriveScreen(c, this.screen?.viewer, this.config.admin.id)
   }
 
-  private startScreen(c: Client, device: unknown, stream?: unknown): void {
+  private startScreen(c: Client, device: unknown, stream?: unknown, resume = false): void {
     const me = this.person(c)
     if (!me.admin) fail(`Only ${this.config.admin.name}'s profile can see this computer's screen.`)
     if (!this.desktopClient()) fail('Open Switchboard on the computer to share its screen.')
@@ -5071,11 +5073,15 @@ export class Hub extends EventEmitter<HubEvents> {
       id: typeof d?.id === 'string' ? d.id.slice(0, 64) : 'unknown',
       name: typeof d?.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 60) : 'A device'
     }
+    // The device that was watching until its connection dropped, or that is watching and reconnects:
+    // back by itself, so logged but not news.
+    const back = resume && ((this.droppedViewer?.id === dev.id && Date.now() < this.droppedViewer.until) || (this.screen?.viewer === c && this.screen.device.id === dev.id))
     if (this.screen && this.screen.viewer !== c) this.send(this.screen.viewer, { t: 'screen', viewing: false, error: 'Another device took over the screen.', control: false })
     this.screen = { viewer: c, device: dev }
     this.screenAskers.asked(dev.id, c)
-    this.log('system', 'screen.start', `${dev.name} asked to see this computer’s screen`, { by: c })
-    this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} asked to see the screen on ${os.hostname()}.`)
+    this.droppedViewer = undefined
+    this.log('system', 'screen.start', back ? `${dev.name} came back to this computer’s screen` : `${dev.name} asked to see this computer’s screen`, { by: c })
+    if (!back) this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} asked to see the screen on ${os.hostname()}.`)
     this.toDesktop({ t: 'screenStart', device: dev, stream: streamStart(stream) })
   }
 
@@ -5095,13 +5101,18 @@ export class Hub extends EventEmitter<HubEvents> {
     for (const id of this.screenAskers.take()) this.send(d, { t: 'screenForget', id })
   }
 
-  private stopScreen(): void {
+  /** The device whose screen connection dropped, and until when coming back by itself isn't announced again. */
+  private droppedViewer?: { id: string; until: number }
+
+  /** `byViewer`: Stop pressed there. Otherwise its connection went, and it may come back by itself. */
+  private stopScreen(byViewer = false): void {
     if (!this.screen) return
     this.log('system', 'screen.stop', `${this.screen.device.name} stopped viewing the screen`)
     const v = this.screen.viewer
+    this.droppedViewer = byViewer ? undefined : { id: this.screen.device.id, until: Date.now() + SCREEN_RESUME_MS }
     this.screen = null
     this.clipFiles.clear()
-    this.toDesktop({ t: 'screenStop' })
+    this.toDesktop({ t: 'screenStop', ...(byViewer ? { byViewer: true } : {}) })
     this.send(v, { t: 'screen', viewing: false, control: false })
   }
 
@@ -5847,7 +5858,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 10,
+      api: 11,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

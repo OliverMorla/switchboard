@@ -29,7 +29,7 @@ const HISTORY = 'this text in the history: '
 const WSL_DOWN = 'wsl is not answering'
 
 /** What each mode answers to in the palette. */
-const PALETTE_WORDS: Record<PerfOn, string> = { game: 'gaming game fps boost', focus: 'focus coding gaming both close chrome discord vpn', work: 'work agent awake' }
+const PALETTE_WORDS: Record<PerfOn, string> = { game: 'gaming game fps boost', focus: 'focus coding gaming both close chrome discord vpn', work: 'work agent awake', night: 'night overnight quiet fans cool sleep eco low power' }
 
 export function CommandPalette() {
   const mode = useStore((s) => s.palette)
@@ -357,7 +357,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
               {modes &&
                 modesOn.map((m) => (
                   <Command.Item key={m} value={`${PALETTE_WORDS[m]} mode performance turn ${host?.mode === m ? 'off' : 'on'}`} onSelect={run(() => pickMode(host?.mode === m ? 'normal' : m))}>
-                    {m === 'game' ? <Gamepad2 size={15} /> : m === 'focus' ? <Zap size={15} /> : <Hammer size={15} />}
+                    {m === 'game' ? <Gamepad2 size={15} /> : m === 'focus' ? <Zap size={15} /> : m === 'night' ? <Moon size={15} /> : <Hammer size={15} />}
                     <span className="flex-1">
                       Turn {host?.mode === m ? 'off' : 'on'} {MODE_NAME[m].toLowerCase()} mode
                     </span>
