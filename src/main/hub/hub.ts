@@ -89,6 +89,7 @@ import { PeerProbe, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
 import { AgentMemoryCap, applyWslDefault, CAP_STEPS, ensureReclaim, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, sharedDefaultFor, sharedWindowsLimit, windowsDefaultFor, wslCapGb } from './memory'
+import { AppControl, appSummary, type AppRequest } from './apps'
 import { placeName, ResourceMonitor } from './resources'
 import { gained, Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
 import { systemSpecs } from './specs'
@@ -357,6 +358,10 @@ export class Hub extends EventEmitter<HubEvents> {
   /** The last agent screenshot per line, so its click coordinates can be mapped to the screen. */
   private shotMeta = new Map<string, ShotMeta>()
   private inputAt = new Map<string, number>()
+  /** Background computer use: UI Automation without the user's cursor, keys or foreground (apps.ts). */
+  private apps = new AppControl()
+  /** When each line last had a read of an app logged (reads are logged once a minute, changes always). */
+  private appReadAt = new Map<string, number>()
   private shotRid = 0
   private saveTimer?: NodeJS.Timeout
   private saveBy?: number
@@ -547,6 +552,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.memCap.close()
     this.modes.stop()
     this.resources.close()
+    this.apps.stop()
     if (this.remote.enabled && this.remote.mode === 'serve') await serveOff(this.config.data.httpsPort)
     for (const d of this.direct) d.close()
     for (const c of this.clients) c.ws.terminate()
@@ -5173,6 +5179,8 @@ export class Hub extends EventEmitter<HubEvents> {
         case 'type':
         case 'key':
           return await this.desktopCommand(s, r.cmd, r.args)
+        case 'app':
+          return await this.appCommand(s, r.args[0])
         case 'peers':
           return { ok: true, message: this.peersOf(s, Math.min(120, Math.max(0, Number(r.args[0] ?? 20) || 0))) }
         case 'lines': {
@@ -5305,6 +5313,31 @@ export class Hub extends EventEmitter<HubEvents> {
       }
     }
     return { ok: false, message: `Unknown desktop command ${cmd}.` }
+  }
+
+  /**
+   * Background computer use: the agent drives an app through UI Automation (apps.ts), with no
+   * physical input and no change of foreground. Behind the same switch as the pixel tools, and in
+   * the same audit log: every change, and reads once a minute per line. Values typed aren't logged,
+   * only their length.
+   */
+  private async appCommand(s: Session, json: string | undefined): Promise<InboxReply> {
+    if (!this.config.data.options.desktopControl) fail('Desktop control is off. Turn on “Let agents see and use the screen” in Switchboard → Settings → Setup.')
+    if (process.platform !== 'win32') fail('Background app control works on Windows hubs for now.')
+    let req: AppRequest
+    try {
+      req = JSON.parse(json ?? '') as AppRequest
+    } catch {
+      return fail('Update sb: this request came in a form the hub doesn’t read.')
+    }
+    if (!req || typeof req !== 'object' || typeof req.op !== 'string') fail('Update sb: this request came in a form the hub doesn’t read.')
+    const r = await this.apps.run(req)
+    const now = Date.now()
+    if (r.changes || req.op === 'park' || now - (this.appReadAt.get(s.id) ?? 0) > 60_000) {
+      if (!r.changes && req.op !== 'park') this.appReadAt.set(s.id, now)
+      this.log(s.personId, 'desktop.app', `@${s.name} ${appSummary(req)}${r.ok ? '' : ' (failed)'}${r.moved?.length ? ' — the foreground moved while it ran' : ''}`, { sessionId: s.id })
+    }
+    return { ok: r.ok, message: r.message }
   }
 
   // ── Remote screen ───────────────────────────────────────────────────────────
