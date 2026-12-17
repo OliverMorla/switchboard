@@ -851,8 +851,8 @@ const ops = {
       if (!a.to) {
         const list = await devices()
         if (!list.length) return ok('None of your other devices can take files right now: they need Switchboard, or Taildrop (Send Files in the Tailscale admin console).', { devices: [] })
-        const row = (m) => `- ${m.name} (${m.os}${m.online ? '' : ', offline'}): ${m.switchboard ? 'its Switchboard Inbox' : 'Taildrop'}`
-        return ok(`Your devices that can take files:\n${list.map(row).join('\n')}`, { devices: list.map((m) => ({ name: m.name, os: m.os, online: m.online, via: m.switchboard ? 'switchboard' : 'taildrop' })) })
+        const row = (m) => `- ${m.name}${m.hostName && m.hostName.toLowerCase() !== m.name.toLowerCase() ? ` (“${m.hostName}”)` : ''}, ${m.os}${m.online ? '' : ', offline'}: ${m.switchboard ? 'its Switchboard Inbox' : 'Taildrop'}`
+        return ok(`Your devices that can take files:\n${list.map(row).join('\n')}`, { devices: list.map((m) => ({ name: m.name, ...(m.hostName ? { hostName: m.hostName } : {}), os: m.os, online: m.online, via: m.switchboard ? 'switchboard' : 'taildrop' })) })
       }
       const files = (Array.isArray(a.files) ? a.files : [a.files]).filter(Boolean).map(String)
       if (!files.length) throw new SbError('Name at least one file to send.')
@@ -2083,7 +2083,7 @@ TOOLS.push(
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'The device’s name, as listed (e.g. "my-laptop"). Leave out to list them.' },
+        to: { type: 'string', description: 'The device’s tailnet name, as listed (e.g. "my-laptop"); the name it gives itself ("My Laptop") or its address work too. Leave out to list them.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Paths of the files to send.' },
         wait_seconds: { type: 'number', description: 'Wait up to this long for them to arrive (default 0: return once they’re on their way).' }
       }

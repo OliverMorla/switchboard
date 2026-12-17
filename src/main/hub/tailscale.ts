@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { which } from './env'
 import { peerHealth, tailnetWarnings, type PeerHealth, type TailnetWarning } from './tailnet-health'
 import { parseWhois, type WhoisInfo } from './tailnet-id'
+import { deviceName, usefulHostName } from './device-name'
 import { isRouter, parseBool, sharedSubnets } from './home-routes'
 
 function binary(): string | null {
@@ -41,7 +42,7 @@ export interface TailnetSelf {
   ip?: string
   /** The Tailscale account this machine is signed in to (you@example.com). */
   login?: string
-  peers: ({ name: string; os: string; online: boolean; dnsName?: string; ips?: string[] } & PeerHealth)[]
+  peers: ({ name: string; hostName?: string; os: string; online: boolean; dnsName?: string; ips?: string[] } & PeerHealth)[]
   /** What's wrong or worth knowing (key expiring, update, Tailscale's own warnings), worst first. */
   warnings?: TailnetWarning[]
   /** This computer's own key expiry (ms), when it has one. */
@@ -101,8 +102,9 @@ export async function tailnetStatus(): Promise<TailnetSelf | TailnetProblem> {
       ip: (self.TailscaleIPs as string[] | undefined)?.find((ip) => ip.includes('.')),
       login: (j.User?.[String(self.UserID)]?.LoginName as string | undefined) || undefined,
       peers: Object.values((j.Peer ?? {}) as Record<string, { HostName: string; OS: string; Online: boolean; DNSName?: string; TailscaleIPs?: string[] }>).map((p) => ({
-        // Windows' automatic names (WIN-8C3K1XZ7Q2M, DESKTOP-…) say nothing; the tailnet name does.
-        name: /^(WIN|DESKTOP|LAPTOP)-[A-Z0-9]{5,}$/i.test(p.HostName) && p.DNSName ? String(p.DNSName).split('.')[0]! : p.HostName,
+        // Its MagicDNS name, as the admin console shows it (see device-name.ts); its own name too, to match on.
+        name: deviceName(p),
+        hostName: usefulHostName(p.HostName),
         os: p.OS,
         online: !!p.Online,
         dnsName: p.DNSName ? String(p.DNSName).replace(/\.$/, '') : undefined,

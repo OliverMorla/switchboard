@@ -1,4 +1,5 @@
 import type { ExitNodeInfo } from '../../shared/protocol'
+import { sameDevice } from './device-name'
 
 /**
  * "Route through home": this computer's internet traffic goes out through one of your machines at
@@ -14,11 +15,10 @@ const osRank = (os: string): number => (/linux/i.test(os) ? 0 : /mac/i.test(os) 
 
 /** Exit nodes in the order to try them. */
 export function rankExitNodes(nodes: ExitNodeInfo[], prefer?: string): ExitNodeInfo[] {
-  const pref = prefer?.toLowerCase()
   return nodes
     .filter((n) => !/ios|android/i.test(n.os))
     .slice()
-    .sort((a, b) => Number(b.online) - Number(a.online) || Number(b.name.toLowerCase() === pref) - Number(a.name.toLowerCase() === pref) || osRank(a.os) - osRank(b.os) || a.name.localeCompare(b.name))
+    .sort((a, b) => Number(b.online) - Number(a.online) || Number(sameDevice(b.name, prefer)) - Number(sameDevice(a.name, prefer)) || osRank(a.os) - osRank(b.os) || a.name.localeCompare(b.name))
 }
 
 export function pickExitNode(nodes: ExitNodeInfo[], prefer?: string): ExitNodeInfo | undefined {
@@ -35,8 +35,8 @@ export function exitPlan(nodes: ExitNodeInfo[], prefer: string | undefined, acti
   if (!active) return { do: 'stop' }
   const best = pickExitNode(nodes, prefer)
   if (!best) return { do: 'none' }
-  if (!active.online) return best.name === active.name ? { do: 'none' } : { do: 'use', node: best }
+  if (!active.online) return sameDevice(best.name, active.name) ? { do: 'none' } : { do: 'use', node: best }
   // Back on the one you prefer once it's online again.
-  if (prefer && best.name.toLowerCase() === prefer.toLowerCase() && active.name?.toLowerCase() !== prefer.toLowerCase()) return { do: 'use', node: best }
+  if (prefer && sameDevice(best.name, prefer) && !sameDevice(active.name, prefer)) return { do: 'use', node: best }
   return { do: 'none' }
 }

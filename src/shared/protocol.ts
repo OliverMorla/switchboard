@@ -582,7 +582,10 @@ export interface PeerHealth {
 
 /** Another computer on your tailnet, and whether Switchboard runs there. */
 export interface MachineInfo extends PeerHealth {
+  /** Its MagicDNS name (adas-mac-studio), as the admin console shows it; else its HostName or address. */
   name: string
+  /** The name it gives itself ("Ada’s Mac Studio"), when that says something (not an iPhone's "localhost"). */
+  hostName?: string
   os: string
   online: boolean
   dnsName?: string

@@ -13,6 +13,28 @@ function fake(script: string): void {
 }
 afterEach(() => delete process.env.SB_TAILSCALE)
 
+describe('device names', () => {
+  it('names peers by MagicDNS name and never "localhost", keeping their own name when it says something', async () => {
+    const j = {
+      BackendState: 'Running',
+      Self: { DNSName: 'desk.tail1.ts.net.' },
+      Peer: {
+        a: { HostName: 'Ada’s Mac Studio', DNSName: 'adas-mac-studio.tail1.ts.net.', OS: 'macOS', Online: true },
+        b: { HostName: 'localhost', DNSName: 'my-iphone.tail1.ts.net.', OS: 'iOS', Online: true }
+      }
+    }
+    const f = path.join(dir, 'names.json')
+    fs.writeFileSync(f, JSON.stringify(j))
+    fake(`cat '${f}'`)
+    const s = await tailnetStatus()
+    if ('error' in s) throw new Error(s.error)
+    expect(s.peers.map((p) => [p.name, p.hostName])).toEqual([
+      ['adas-mac-studio', 'Ada’s Mac Studio'],
+      ['my-iphone', undefined]
+    ])
+  })
+})
+
 describe('the Mac app’s CLI', () => {
   it('is told to answer as the CLI on macOS, and only there', () => {
     expect(cliEnv('darwin', { PATH: '/usr/bin' })).toEqual({ PATH: '/usr/bin', TAILSCALE_BE_CLI: '1' })

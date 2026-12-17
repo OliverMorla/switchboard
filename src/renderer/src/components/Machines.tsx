@@ -246,7 +246,7 @@ export function Machines() {
                       <span className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ${live.length ? 'bg-success' : m.online ? 'bg-smoke' : 'bg-rail-2'}`} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className={`block truncate text-[0.8125rem] ${m.online ? 'text-chalk' : 'text-fog'}`}>{m.name}</span>
+                      <span className={`block truncate text-[0.8125rem] ${m.online ? 'text-chalk' : 'text-fog'}`} title={m.hostName && m.hostName.toLowerCase() !== m.name.toLowerCase() ? `${m.name} (“${m.hostName}”)` : undefined}>{m.name}</span>
                       <span className="block truncate text-[0.71875rem] text-smoke">
                         {sub}
                         {machineHealth(m) && <span className={machineHealth(m)!.bad ? 'text-flame-ink' : undefined}> · {machineHealth(m)!.text}</span>}

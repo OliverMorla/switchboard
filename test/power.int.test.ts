@@ -92,7 +92,9 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
         people: [{ id: adminId, name: 'Ada', color: '#E8875D', admin: true, createdAt: 1 }],
         machines: {
           nas: { name: 'nas', nics: [{ mac: 'aa:bb:cc:dd:ee:f0', ip: '192.168.1.50', netmask: '255.255.255.0' }], seenAt: 1 },
-          studio: { name: 'studio', nics: [{ mac: 'aa:bb:cc:dd:ee:60', ip: '192.168.1.60', netmask: '255.255.255.0' }], seenAt: 1, unlock: { user: 'ada', hostKey: HOST_KEY } }
+          studio: { name: 'studio', nics: [{ mac: 'aa:bb:cc:dd:ee:60', ip: '192.168.1.60', netmask: '255.255.255.0' }], seenAt: 1, unlock: { user: 'ada', hostKey: HOST_KEY } },
+          // Learnt by 0.5.12, which named machines by the name they give themselves.
+          'ada’s mac studio': { name: 'Ada’s Mac Studio', dnsName: 'adas-mac-studio.example.ts.net', nics: [{ mac: 'aa:bb:cc:dd:ee:70', ip: '192.168.1.70', netmask: '255.255.255.0' }], seenAt: 1, unlock: { user: 'ada', hostKey: HOST_KEY } }
         },
         spaces: {
           [adminId]: {
@@ -274,6 +276,49 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
       expect(text.includes(RIGHT) || text.includes(WRONG), f).toBe(false)
     }
   }, 30000)
+
+  it('still wakes and unlocks a machine stored under the name it had before (now its MagicDNS name)', async () => {
+    c.send({ t: 'wake', rid: 350, name: 'adas-mac-studio' })
+    expect(await c.answer(350)).toMatchObject({ t: 'done', message: expect.stringMatching(/Sent a wake-up to/) })
+    expect(packets).toContainEqual({ mac: 'aa:bb:cc:dd:ee:70', broadcast: '192.168.1.255' })
+    c.send({ t: 'wake', rid: 351, name: 'Ada’s Mac Studio' })
+    expect(await c.answer(351)).toMatchObject({ t: 'done' })
+    const before = unlocks.length
+    c.send({ t: 'unlockMachine', rid: 352, name: 'adas-mac-studio', password: RIGHT })
+    expect(await c.answer(352)).toMatchObject({ t: 'done', message: expect.stringMatching(/is unlocked/) })
+    expect(unlocks.slice(before)).toEqual([{ host: '192.168.1.70', user: 'ada' }])
+
+    // Seen on the tailnet under its new name: what was learnt moves to it, and it still wakes.
+    const status = path.join(dir, 'status.json')
+    fs.writeFileSync(
+      status,
+      JSON.stringify({
+        BackendState: 'Running',
+        Self: { DNSName: 'desk.example.ts.net.', TailscaleIPs: ['100.64.0.1'] },
+        Peer: {
+          a: { HostName: 'Ada’s Mac Studio', DNSName: 'adas-mac-studio.example.ts.net.', OS: 'macOS', Online: false, TailscaleIPs: ['100.64.0.2'] },
+          b: { HostName: 'localhost', DNSName: 'my-iphone.example.ts.net.', OS: 'iOS', Online: false, TailscaleIPs: ['100.64.0.3'] }
+        }
+      })
+    )
+    const bin = path.join(dir, 'tailscale')
+    fs.writeFileSync(bin, `#!/bin/sh\n[ "$1" = status ] && cat '${status}'\n`, { mode: 0o755 })
+    process.env.SB_TAILSCALE = bin
+    try {
+      c.send({ t: 'machines', rid: 353, fresh: true })
+      const got = await c.wait('machines', (m) => m.rid === 353)
+      expect(got.machines.map((m) => m.name).sort()).toEqual(['adas-mac-studio', 'my-iphone'])
+      const mac = got.machines.find((m) => m.name === 'adas-mac-studio')!
+      expect(mac).toMatchObject({ hostName: 'Ada’s Mac Studio', fileVault: true, wake: { via: 'this computer' } })
+      expect(got.machines.find((m) => m.name === 'my-iphone')!.hostName).toBeUndefined()
+      const saved = JSON.parse(fs.readFileSync(path.join(data, 'switchboard.json'), 'utf8')) as { machines: Record<string, { name: string }> }
+      expect(saved.machines['adas-mac-studio']).toMatchObject({ name: 'adas-mac-studio', nics: [{ ip: '192.168.1.70' }] })
+      expect(saved.machines['ada’s mac studio']).toBeUndefined()
+      expect(saved.machines.studio).toBeDefined()
+    } finally {
+      delete process.env.SB_TAILSCALE
+    }
+  }, 20000)
 
   it('restarts a FileVault Mac so it comes back signed in, only when given the password', async () => {
     const before = restarts

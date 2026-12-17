@@ -97,6 +97,7 @@ import { acceptRoutes, PeerProbe, serveOff, serveOn, setAcceptRoutes, setExitNod
 import { identify, ownDeviceRefusal } from './tailnet-id'
 import { checkStart, XferError, XferReceiver, XFER_MAX } from './xfer'
 import { Sends, type SendTarget } from './sends'
+import { bookKey, findDevice, sameDevice } from './device-name'
 import { exitPlan, pickExitNode } from './exit-node'
 import { decideHomeRoutes, localNets, onSharedSubnet } from './home-routes'
 import { gatewayMac } from './gateway'
@@ -972,7 +973,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Where "Send to <name>" goes: its Switchboard, else Taildrop when it takes files that way. */
   private async sendTarget(name: string): Promise<SendTarget> {
     const { machines, error } = await this.findMachines()
-    const m = machines.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()) ?? fail(error ?? `There’s no device called ${name} on your tailnet.`)
+    const m = findDevice(machines, name) ?? fail(error ?? `There’s no device called ${name} on your tailnet.`)
     if (!m!.online) fail(`${m!.name} is offline.`)
     if (m!.switchboard) return { name: m!.name, via: 'switchboard', address: m!.switchboard.url }
     const addr = m!.ips?.find((ip) => ip.includes('.')) ?? m!.dnsName
@@ -1457,6 +1458,43 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   /** Ask a machine's Switchboard for its network cards and remember them (they change rarely). */
+  /**
+   * What Switchboard knows about waking or unlocking a machine (its network cards, how to unlock
+   * it), by any of its names: a machine stored under the name it had before still counts.
+   */
+  private bookEntry(who: string | { name: string; hostName?: string; dnsName?: string }): KnownMachine | undefined {
+    const book = this.config.data.machines ?? {}
+    const names = typeof who === 'string' ? [who] : [who.name, who.hostName, who.dnsName]
+    for (const n of names) if (n && book[bookKey(n)]) return book[bookKey(n)]
+    const all = Object.values(book)
+    for (const n of names) {
+      const found = n ? findDevice(all, n) : undefined
+      if (found) return found
+    }
+    return undefined
+  }
+
+  /**
+   * Machines are named by their MagicDNS name after 0.5.12 (until then: the name they gave themselves,
+   * "Ada’s Mac Studio"). Move what was learnt under an old name to the new one, so waking and
+   * unlocking keep working.
+   */
+  private renameBook(machines: MachineInfo[]): void {
+    const book = this.config.data.machines
+    if (!book) return
+    let moved = false
+    for (const m of machines) {
+      const key = bookKey(m.name)
+      if (book[key]) continue
+      const old = Object.keys(book).find((k) => k !== key && (sameDevice(k, m.hostName) || (!!m.dnsName && book[k]!.dnsName === m.dnsName)))
+      if (!old) continue
+      book[key] = { ...book[old]!, name: m.name }
+      delete book[old]
+      moved = true
+    }
+    if (moved) this.config.save()
+  }
+
   private async learnNics(name: string, dnsName: string | undefined, url: string): Promise<void> {
     try {
       const r = await fetch(new URL('/wake', url), { redirect: 'error', signal: AbortSignal.timeout(3500) })
@@ -1484,9 +1522,8 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Who can wake `target`: this computer, or another of your machines on its network that's on now. */
   private wakeRoute(target: KnownMachine, online: MachineInfo[]): { local?: boolean; url?: string; via?: string; why?: string } {
     if (wakeRoutes(target.nics, this.power.nics()).length) return { local: true, via: 'this computer' }
-    const book = this.config.data.machines ?? {}
     for (const m of online) {
-      const k = book[m.name.toLowerCase()]
+      const k = this.bookEntry(m)
       if (!m.online || !m.switchboard || !k || k === target) continue
       if (wakeRoutes(target.nics, k.nics).length) return { url: m.switchboard.url, via: m.name }
     }
@@ -1498,7 +1535,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Send the magic packet for a sleeping machine, from this computer or one on its network. */
   private async wakeMachine(name: string, by: Client): Promise<string> {
     const target =
-      this.config.data.machines?.[name.toLowerCase()] ??
+      this.bookEntry(name) ??
       fail('Switchboard doesn’t know how to wake that machine yet. It learns while the machine is on with Switchboard running.')
     const { machines } = await this.findMachines()
     const route = this.wakeRoute(target!, machines)
@@ -1543,9 +1580,8 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Who can unlock a Mac after a restart: a computer on its home network (ssh there is local only). */
   private unlockRoute(target: KnownMachine, online: MachineInfo[]): { local?: boolean; url?: string; via?: string; why?: string } {
     if (sharedAddresses(target.nics, this.power.nics()).length) return { local: true, via: 'this computer' }
-    const book = this.config.data.machines ?? {}
     for (const m of online) {
-      const k = book[m.name.toLowerCase()]
+      const k = this.bookEntry(m)
       if (!m.online || !m.switchboard || !k || k === target) continue
       if (sharedAddresses(target.nics, k.nics).length) return { url: m.switchboard.url, via: m.name }
     }
@@ -1582,10 +1618,10 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Unlock a Mac after a restart, from this computer or another of yours on its network. */
   private async unlockMachine(name: string, password: string, by: Client): Promise<string> {
-    const target = this.config.data.machines?.[name.toLowerCase()]
+    const target = this.bookEntry(name)
     if (!target?.unlock) fail('Switchboard doesn’t know how to unlock that machine. It learns while the Mac is on with Switchboard running (macOS 26 or later, FileVault and Remote Login on).')
     const { machines } = await this.findMachines(true)
-    if (machines.find((m) => m.name.toLowerCase() === name.toLowerCase())?.switchboard) fail(`${target!.name} is already running.`)
+    if (machines.find((m) => sameDevice(m.name, target!.name) || sameDevice(m.name, name))?.switchboard) fail(`${target!.name} is already running.`)
     const route = this.unlockRoute(target!, machines)
     let message: string
     if (route.local) message = await this.unlockHere(target!, password)
@@ -1913,10 +1949,11 @@ export class Hub extends EventEmitter<HubEvents> {
           return { ...p, switchboard }
         })
       )
-      for (const m of machines) if (this.config.data.machines?.[m.name.toLowerCase()]?.unlock) m.fileVault = true
+      this.renameBook(machines)
+      for (const m of machines) if (this.bookEntry(m)?.unlock) m.fileVault = true
       // Asleep, and we know its cards: who could wake it.
       for (const m of machines) {
-        const k = !m.online ? this.config.data.machines?.[m.name.toLowerCase()] : undefined
+        const k = !m.online ? this.bookEntry(m) : undefined
         if (!k) continue
         const r = this.wakeRoute(k, machines)
         m.wake = { via: r.via, why: r.why, seenAt: k.seenAt }
