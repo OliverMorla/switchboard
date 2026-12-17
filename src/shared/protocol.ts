@@ -101,6 +101,8 @@ export interface HubOptionsInfo {
   pauseIdleMinutes: number
   /** Agents may take screenshots and use the mouse and keyboard (switchboard_desktop_* tools). */
   desktopControl: boolean
+  /** Agents may drive Chrome through Switchboard's own extension (switchboard_browser_* tools), on sites you allow. */
+  browserControl: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
   handoffAt: number
   /** Ask you, on any device, before a Claude Code line runs a risky command. */
@@ -326,14 +328,17 @@ export interface ResearchServerInfo {
 /** Checks Switchboard makes before an agent runs a risky command (Claude Code lines). */
 export type ApprovalRule = 'push' | 'destroy' | 'publish' | 'database'
 
+/** What an approval is about: a risky command, or a site an agent wants to use in Chrome. */
+export type ApprovalKind = ApprovalRule | 'browser'
+
 /** A risky step waiting for your yes or no. */
 export interface ApprovalInfo {
   id: string
   sessionId: string
   line: string
   project?: string
-  rule: ApprovalRule
-  /** What the agent wants to run. */
+  rule: ApprovalKind
+  /** What the agent wants to run (for `browser`, the site: https://shop.example). */
   command: string
   at: number
   /** When it's denied by itself. */
@@ -1054,8 +1059,19 @@ export interface RemoteStatus {
   tailnet?: { dnsName: string; ip?: string; peers: { name: string; os: string; online: boolean; dnsName?: string }[] }
 }
 
+/** Switchboard's Chrome extension, as Settings shows it. */
+export interface BrowserInfo {
+  /** A paired extension is connected now. */
+  connected: boolean
+  browsers: { id: string; name: string; at: number; connected: boolean }[]
+  /** The code to type into the extension's popup, while pairing is open. */
+  pairing?: { code: string; until: number }
+  /** Where the extension's folder is on this computer, for Load unpacked. */
+  folder?: string
+}
+
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode, 12 where a paused line's conversation left off (chatGlance). */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode, 12 where a paused line's conversation left off (chatGlance), 13 pinned lines, 14 the Chrome extension (browser bridge). */
   api?: number
   /** Work, gaming or focus mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1072,6 +1088,8 @@ export interface HubInfo {
   canRestart?: boolean
   /** Devices connected over the tailnet right now (admin, on the hub machine only). */
   devices?: { device: string; who?: string; since: number }[]
+  /** Switchboard's Chrome extension: paired browsers and the pairing code, for the managing profile on this computer. */
+  browser?: BrowserInfo
   remote: RemoteStatus
   homeDir: string
   /** Set when lines run through Windows ConPTY: terminals showing them pass it to xterm.js. */
@@ -1445,6 +1463,9 @@ export type ClientMsg =
     }
   /** Your answer to a risky step (from any of your devices). */
   | { t: 'approve'; id: string; allow: boolean }
+  /** Chrome extension: show a pairing code, take it back, or forget a paired browser (managing profile, this computer). */
+  | { t: 'browserPair'; action: 'start' | 'cancel' }
+  | { t: 'browserForget'; id: string }
   /** Notifications on this device while Switchboard is closed (Web Push). */
   | { t: 'pushSubscribe'; rid: number; sub: { endpoint: string; keys: { p256dh: string; auth: string } }; device: string }
   | { t: 'pushDevices'; rid: number }

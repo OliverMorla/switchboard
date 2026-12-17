@@ -27,6 +27,8 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
   'sharePort',
   // A drop key reaches the Inbox from anywhere on the tailnet, without signing in.
   'dropKeyCreate',
+  'browserPair',
+  'browserForget',
   // Agents and what lines run
   'saveProfiles',
   'remoteAdd',

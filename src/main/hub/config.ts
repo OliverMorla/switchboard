@@ -64,6 +64,8 @@ export interface HubOptionsStored {
   /** Before 0.5.3, in hours. Read once, to carry a choice over. */
   pauseIdleHours?: number
   desktopControl: boolean
+  /** Agents may drive Chrome through Switchboard's extension, on sites the person allows (browser-bridge.ts). */
+  browserControl: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
   /**
@@ -112,6 +114,7 @@ export const defaultOptions = (): HubOptionsStored => ({
   autoResume: false,
   pauseIdleMinutes: 5,
   desktopControl: false,
+  browserControl: false,
   handoffAt: 90,
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
   dailyBudget: 0,

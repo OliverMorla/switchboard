@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Switchboard</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Switchboard</h1>
+      <p id="status" class="status" role="status"><span class="dot" aria-hidden="true"></span><span id="status-text">Connecting…</span></p>
+
+      <section id="pair" hidden aria-labelledby="pair-title">
+        <h2 id="pair-title">Pair with Switchboard</h2>
+        <p class="hint">In Switchboard, open Settings, then Setup, and press Pair a browser. Type the code it shows.</p>
+        <form id="pair-form" class="row">
+          <label for="code" class="sr-only">Pairing code</label>
+          <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" placeholder="6-digit code" required />
+          <button type="submit" class="primary">Pair</button>
+        </form>
+        <p id="pair-error" class="error" role="alert"></p>
+      </section>
+
+      <section id="ready" hidden aria-labelledby="ready-title">
+        <h2 id="ready-title" class="sr-only">Agents</h2>
+        <ul id="driving" class="driving" aria-label="Agents driving now"></ul>
+        <p id="idle" class="hint">No agent is using this browser right now. When one does, its tabs sit in a group named after its line, and the page shows a Stop button.</p>
+        <button id="stop-all" type="button" class="danger" hidden>Stop all agents</button>
+      </section>
+
+      <div class="toggle">
+        <label for="enabled">Let agents drive this browser</label>
+        <input id="enabled" type="checkbox" role="switch" />
+      </div>
+
+      <details>
+        <summary>Connection</summary>
+        <form id="port-form" class="row">
+          <label for="port">Switchboard port</label>
+          <input id="port" name="port" inputmode="numeric" size="6" />
+          <button type="submit">Save</button>
+        </form>
+        <p id="port-error" class="error" role="alert"></p>
+      </details>
+    </main>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>
