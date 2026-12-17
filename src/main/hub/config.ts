@@ -42,6 +42,14 @@ export interface HubConfig {
   pairPin?: { salt: string; hash: string }
   /** Your other machines' network cards (tailnet name → cards), learned while they were on, to wake them. */
   machines?: Record<string, KnownMachine>
+  /** "Route through home" is on: keep this computer on an exit node (`prefer` first while it's online). */
+  routeHome?: { on: boolean; prefer?: string }
+  /**
+   * Home-aware "Use Tailscale subnets": off at home, on away (hub/home-routes.ts). `lastSet`: what
+   * Switchboard last set it to, so a change made by hand is noticed. `gateways`: each shared
+   * network's home gateway MAC, to tell home from a café using the same addresses.
+   */
+  homeRoutes?: { on: boolean; lastSet?: boolean; gateways?: Record<string, string> }
   /** Pairing was reset while the desktop app was closed: it forgets every “Always allow” screen device when it connects. */
   screenForgetAll?: boolean
 }

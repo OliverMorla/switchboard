@@ -32,6 +32,11 @@ import {
   type HubInfo,
   type HubMsg,
   type MachineInfo,
+  type TailnetWarning,
+  type SendJob,
+  type ExitState,
+  type ExitNodeInfo,
+  type HomeRoutesState,
   type SshHost,
   type ScheduleInfo,
   type PersonInfo,
@@ -73,7 +78,7 @@ import { titleFile, writeTitle, type LineTitle } from './linetitle'
 import { briefName, buildBrief, handoffDir, pickupMessage, toWslPath, writeBrief } from './handoff'
 import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
-import { Drops } from './drops'
+import { Drops, safeName } from './drops'
 import { allocName, baseName, checkName } from './names'
 import { Attempts, checkPin, hashPin, myPasskeys, personInfo, PIN_RE, type PersonRecord } from './people'
 import { relyingParty } from './passkeys'
@@ -88,7 +93,13 @@ import { installScript, removeScript, sensorInstalled, sensorSays, sensorTemp, s
 import { diag } from './diag'
 import { WslTools, wslExe } from './wsl-tools'
 import { imageType, LineStore } from './store'
-import { PeerProbe, serveOff, serveOn, sharePort, tailnetStatus, tailscaleSignIn, unsharePort, whoisLogin, type TailnetSelf } from './tailscale'
+import { acceptRoutes, PeerProbe, serveOff, serveOn, setAcceptRoutes, setExitNode, sharePort, taildropSend, tailnetStatus, tailscaleSignIn, unsharePort, whois, type TailnetSelf } from './tailscale'
+import { identify, ownDeviceRefusal } from './tailnet-id'
+import { checkStart, XferError, XferReceiver, XFER_MAX } from './xfer'
+import { Sends, type SendTarget } from './sends'
+import { exitPlan, pickExitNode } from './exit-node'
+import { decideHomeRoutes, localNets, onSharedSubnet } from './home-routes'
+import { gatewayMac } from './gateway'
 import { Invites, onTailnet, PAIR_PIN_RE, pairRefusal, type Caller } from './pairing'
 import { isPrivateV4, lanAddresses } from './lan'
 import { AgentMemoryCap, applyWslDefault, CAP_STEPS, ensureReclaim, GiB, hasWsl, memoryInfo, runningDistro, setWslMemory, sharedDefaultFor, sharedWindowsLimit, windowsDefaultFor, wslCapGb } from './memory'
@@ -96,7 +107,8 @@ import { AppControl, appSummary, type AppRequest } from './apps'
 import { placeName, ResourceMonitor } from './resources'
 import { gained, Modes, modesFile, type Lines as ModeLines, type Sys } from './modes'
 import { systemSpecs } from './specs'
-import { cleanNics, realPower, restartCommand, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
+import { cleanNics, realPower, restartCommand, sharedAddresses, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
+import { cleanUnlockInfo, type UnlockInfo } from './unlock'
 import { cleanSchedule, clock, describeSchedule, dueAt, LATE_MS, MAX_SCHEDULES, scheduleInfo, type StoredSchedule } from './schedule'
 import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, updateFor, updateScript, wslVersions } from './setup'
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
@@ -325,6 +337,10 @@ export class Hub extends EventEmitter<HubEvents> {
   private inbox: Inbox
   /** The Inbox people see: things sent from one of their devices to another (drops.ts). */
   private drops: Drops
+  /** Files arriving from your other computers ("Send to…"), before they reach the Inbox. */
+  private xferIn: XferReceiver
+  /** Files on their way to your other devices. */
+  private sends: Sends
   private attempts = new Attempts()
   /** Passkeys: challenges, sign-in, adding and removing (passkey-gate.ts). */
   private passkeys = new PasskeyGate<Client>({
@@ -336,6 +352,8 @@ export class Hub extends EventEmitter<HubEvents> {
   })
   /** Wrong pairing PINs, for every device together (so trying from many devices doesn't help). */
   private pairAttempts = new Attempts()
+  /** Wrong FileVault passwords, per Mac: the unlock relay mustn't become a way to guess them. */
+  private unlockAttempts = new Attempts()
   /** One-time pairing links sent through Telegram. */
   private invites = new Invites()
   /** This machine's Tailscale account, looked up now and then. */
@@ -343,7 +361,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private sshCache?: { at: number; list: Promise<SshHost[]> }
   /** WSL's, from the last time it was running. */
   private wslSsh: SshHost[] = []
-  private machineCache?: { at: number; list: Promise<{ machines: MachineInfo[]; error?: string }> }
+  private machineCache?: { at: number; list: Promise<{ machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState }> }
   /** What the Files and links panel found in each line: the only files served from `/file/`. */
   private found = new Map<string, Map<string, Openable>>()
   /** Conversations being followed by a chat view, by line. */
@@ -409,6 +427,14 @@ export class Hub extends EventEmitter<HubEvents> {
     this.modes = new Modes(modesFile(opts.dataDir), this.modeLines(), os.cpus()[0]?.model ?? '', () => this.hubSoon(), opts.modeSys)
     this.inbox = new Inbox(path.join(opts.dataDir, 'inbox'), (r) => this.onInbox(r))
     this.drops = new Drops(path.join(opts.dataDir, 'drops'))
+    this.xferIn = new XferReceiver(path.join(opts.dataDir, 'xfer-in'))
+    this.sends = new Sends(path.join(opts.dataDir, 'sends'), {
+      from: () => (this.remote.tailnet?.dnsName ?? this.tailnetName)?.split('.')[0] || os.hostname(),
+      taildrop: taildropSend,
+      changed: (jobs) => this.sendsChanged(jobs)
+    })
+    this.sends.sweep()
+    this.xferIn.sweep()
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
     this.browser = new BrowserBridge(path.join(opts.dataDir, 'browser.json'), {
       enabled: () => this.config.data.options.browserControl,
@@ -519,6 +545,7 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   async start(): Promise<void> {
+    void this.ownUnlock().then((u) => (this.fileVault = !!u))
     await loadShellEnv()
     this.loadAgents()
     const admin = this.config.admin
@@ -551,10 +578,18 @@ export class Hub extends EventEmitter<HubEvents> {
     // Runs missed while the computer was off happen now; then every 20 seconds, whatever is due.
     this.runDueSchedules()
     this.scheduleTimer = setInterval(() => this.runDueSchedules(), 20_000)
+    this.exitTimer = setInterval(() => void this.keepRoutingHome(), 30_000)
+    // Network changes (another Wi-Fi, waking up) show as new addresses: looked at every 10 s,
+    // acted on once they've held for 5 s; and a full look every minute anyway.
+    this.netTimer = setInterval(() => this.watchNetwork(), 10_000)
+    setTimeout(() => void this.homeRoutesTick('start'), 3000).unref?.()
   }
 
   async stop(): Promise<void> {
     clearInterval(this.scheduleTimer)
+    clearInterval(this.exitTimer)
+    clearInterval(this.netTimer)
+    clearTimeout(this.netSettle)
     clearInterval(this.ticker)
     clearInterval(this.slow)
     clearInterval(this.usageTimer)
@@ -641,7 +676,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private serveHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
     const url = new URL(req.url ?? '/', 'http://hub')
     if (req.method === 'POST' && url.pathname === '/push/answer') return this.pushAnswer(req, res)
-    if ((url.pathname === '/pair' || url.pathname === '/wake') && fromAnotherSite(req)) return req.resume(), this.json(res, 403, { error: 'Open this from Switchboard itself.' })
+    if ((url.pathname === '/pair' || url.pathname === '/wake' || url.pathname === '/unlock') && fromAnotherSite(req)) return req.resume(), this.json(res, 403, { error: 'Open this from Switchboard itself.' })
     if (url.pathname === '/pair' && req.method === 'POST') return void this.pairWithPin(req, res)
     if (url.pathname === '/setup' && req.method === 'POST') return void this.receiveSetup(req, res)
     const upload = /^\/upload\/([a-f0-9]{10})(?:\/([a-f0-9]{12}))?$/.exec(url.pathname)
@@ -650,9 +685,12 @@ export class Hub extends EventEmitter<HubEvents> {
     if (url.pathname === '/screen/upload' && req.method === 'POST') return void this.receiveUpload(req, url, res)
     if (url.pathname === '/drops' && req.method === 'POST') return void this.receiveDrop(req, url, res)
     if (url.pathname === '/drop' && req.method === 'POST') return void this.receiveKeyDrop(req, url, res)
+    if (url.pathname === '/xfer' || url.pathname.startsWith('/xfer/')) return void this.xferHttp(req, url, res)
+    if (url.pathname === '/send-out' && req.method === 'POST') return void this.sendOutHttp(req, url, res)
     if (url.pathname === '/pair' && req.method === 'GET') return void this.pairInfo(req, url.searchParams.has('machines'), res)
     if (url.pathname === '/wake') return void this.wakeHttp(req, res)
     if (url.pathname === '/restart' && req.method === 'POST') return void this.restartHttp(req, res)
+    if (url.pathname === '/unlock' && req.method === 'POST') return void this.unlockHttp(req, res)
     if (req.method !== 'GET') return void res.writeHead(405, this.headers).end()
     if (url.pathname === '/health') {
       res.writeHead(200, { ...this.headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -724,6 +762,263 @@ export class Hub extends EventEmitter<HubEvents> {
     const what = it.kind === 'text' ? (/^https?:\/\/\S+$/.test(it.text ?? '') ? 'a link' : 'some text') : it.name
     this.log(personId, 'drop.add', `Inbox: ${what} from ${it.from}`, { by })
     this.dropsChanged(personId, it)
+  }
+
+  // ── Route through home (exit node) ─────────────────────────────────────────
+
+  private exitNodes(ts: TailnetSelf): ExitNodeInfo[] {
+    return ts.peers.filter((p) => p.exitNode && !p.tags?.length).map((p) => ({ name: p.name, os: p.os, online: p.online, active: !!p.exitNode?.active, address: p.ips?.find((ip) => ip.includes('.')) }))
+  }
+
+  private exitState(ts: TailnetSelf): ExitState {
+    const r = this.config.data.routeHome
+    return { nodes: this.exitNodes(ts), offers: !!ts.offersExit, routeHome: !!r?.on, prefer: r?.prefer, active: ts.exitActive?.name, stalled: ts.exitActive ? !ts.exitActive.online : undefined }
+  }
+
+  /** Turn "Route through home" on (through the preferred exit node while it's online) or off. */
+  private async routeHome(on: boolean, prefer: string | undefined, by: Client): Promise<string> {
+    const ts = await tailnetStatus()
+    if ('error' in ts) fail(ts.error)
+    const t = ts as TailnetSelf
+    const keep = prefer ?? this.config.data.routeHome?.prefer
+    if (!on) {
+      // Off already (only the preference changed): Tailscale is left alone.
+      const r = t.exitActive ? await setExitNode(null) : { ok: true }
+      if (!r.ok) fail(`Couldn’t stop: ${'error' in r ? r.error : ''}`)
+      this.config.data.routeHome = { on: false, ...(keep ? { prefer: keep } : {}) }
+      this.config.save()
+      this.machineCache = undefined
+      this.log('system', 'exit', 'Stopped routing through home: internet goes straight out again', { by })
+      return 'Internet goes straight out again'
+    }
+    if (t.offersExit) fail('This computer is an exit node itself; route through home from your other devices.')
+    const node = pickExitNode(this.exitNodes(t), keep) ?? fail('None of your exit nodes is online. Turn on the computer at home, or make one an exit node in Tailscale.')
+    if (!node!.address) fail(`${node!.name} has no tailnet address.`)
+    const r = await setExitNode(node!.address!)
+    if (!r.ok) fail(`Couldn’t route through ${node!.name}: ${r.error}`)
+    this.config.data.routeHome = { on: true, ...(keep ? { prefer: keep } : {}) }
+    this.config.save()
+    this.machineCache = undefined
+    this.log('system', 'exit', `Routing internet through ${node!.name} (local network still reachable)`, { by })
+    return `Routing through ${node!.name}`
+  }
+
+  /** While routing through home: move off an exit node that went offline, back to the preferred one, or stop if it was turned off elsewhere. */
+  private async keepRoutingHome(): Promise<void> {
+    const r = this.config.data.routeHome
+    if (!r?.on) return
+    const ts = await tailnetStatus()
+    if ('error' in ts) return
+    const plan = exitPlan(this.exitNodes(ts), r.prefer, ts.exitActive)
+    if (plan.do === 'stop') {
+      this.config.data.routeHome = { ...r, on: false }
+      this.config.save()
+      this.log('system', 'exit', 'Route through home was turned off in Tailscale, so Switchboard stopped keeping it on')
+    } else if (plan.do === 'use' && plan.node.address) {
+      const was = ts.exitActive?.name
+      const done = await setExitNode(plan.node.address)
+      this.log('system', 'exit', done.ok ? `Now routing through ${plan.node.name}${was && !ts.exitActive?.online ? ` (${was} went offline)` : ''}` : `Couldn’t move to ${plan.node.name}: ${done.error}`)
+      if (done.ok && was && !ts.exitActive?.online) this.notify('security', `🏠 ${was} went offline, so this computer now routes through ${plan.node.name}.`)
+    }
+    this.machineCache = undefined
+  }
+
+  // ── Home-aware "Use Tailscale subnets" ─────────────────────────────────────
+
+  /** New addresses (another network, waking up): look again once they've held for 5 s; else once a minute. */
+  private watchNetwork(): void {
+    const now = JSON.stringify(localNets(os.networkInterfaces()))
+    if (now !== this.netSeen) {
+      this.netSeen = now
+      clearTimeout(this.netSettle)
+      this.netSettle = setTimeout(() => void this.homeRoutesTick('network'), 5000)
+    } else if (Date.now() - this.netLooked > 60_000) void this.homeRoutesTick('minute')
+  }
+
+  /**
+   * Off at home, on away: see home-routes.ts. Only while the user has it on, never on a router, and
+   * a change made in Tailscale by hand wins (Switchboard lets go and says so).
+   */
+  private async homeRoutesTick(why: 'start' | 'network' | 'minute' | 'asked'): Promise<HomeRoutesState | undefined> {
+    if (this.homeBusy) return this.homeState
+    this.homeBusy = true
+    this.netLooked = Date.now()
+    try {
+      const ts = await tailnetStatus()
+      if ('error' in ts) return (this.homeState = undefined)
+      const cfg = this.config.data.homeRoutes
+      const subnets = ts.sharedSubnets ?? []
+      const here = onSharedSubnet(localNets(os.networkInterfaces()), subnets)
+      const current = subnets.length ? await acceptRoutes() : undefined
+      const enabled = !!cfg?.on
+      const d = decideHomeRoutes({ enabled, router: !!ts.router, subnets, here, gatewayMac: enabled && here ? await gatewayMac() : undefined, homeGatewayMac: here && cfg?.gateways?.[here.subnet], current, lastSet: cfg?.lastSet })
+      let acceptNow = current
+      const remember = 'remember' in d ? d.remember : undefined
+      if (remember && here && cfg) {
+        cfg.gateways = { ...cfg.gateways, [here.subnet]: remember }
+        this.config.save()
+      }
+      if (d.do === 'release' && cfg) {
+        this.config.data.homeRoutes = { on: false, gateways: cfg.gateways }
+        this.config.save()
+        this.log('system', 'routes', d.why)
+      } else if (d.do === 'set' && cfg) {
+        // Never flip back and forth: once in 20 s at most.
+        if (Date.now() - this.homeFlippedAt > 20_000 || why === 'asked') {
+          this.homeFlippedAt = Date.now()
+          const r = await setAcceptRoutes(d.value)
+          if (r.ok) {
+            cfg.lastSet = d.value
+            acceptNow = d.value
+            this.config.save()
+            this.log('system', 'routes', `${d.value ? 'Turned on' : 'Turned off'} “Use Tailscale subnets”: ${d.why}`)
+          } else this.log('system', 'routes', `Couldn’t switch “Use Tailscale subnets”: ${r.error}`)
+        }
+      } else if (enabled && cfg && cfg.lastSet === undefined && current !== undefined) {
+        // Right already when turned on: that's the value to keep an eye on.
+        cfg.lastSet = current
+        this.config.save()
+      }
+      const atHome = 'atHome' in d && d.atHome !== undefined ? d.atHome : !enabled && subnets.length ? !!here : undefined
+      this.homeState = subnets.length || ts.router ? { enabled: !!this.config.data.homeRoutes?.on, router: !!ts.router, subnets, atHome, acceptRoutes: acceptNow, why: d.do === 'release' ? d.why : !enabled ? (here ? `On ${here.subnet} now.` : 'Away from your shared networks now.') : d.why } : undefined
+      return this.homeState
+    } finally {
+      this.homeBusy = false
+    }
+  }
+
+  private async homeRoutes(on: boolean, by: Client): Promise<string> {
+    const had = this.config.data.homeRoutes
+    this.config.data.homeRoutes = { on, gateways: had?.gateways }
+    this.config.save()
+    this.log('system', 'routes', on ? 'Switchboard now switches “Use Tailscale subnets” with where this computer is' : 'Switchboard stopped switching “Use Tailscale subnets”; it stays as it is', { by })
+    const st = await this.homeRoutesTick('asked')
+    this.machineCache = undefined
+    return on ? (st?.why ?? 'On') : 'Stopped; Tailscale’s setting stays as it is'
+  }
+
+  // ── Send to my other computers ─────────────────────────────────────────────
+
+  /** Whose Inbox a file from your other computers lands in: the owner's (the first admin). */
+  private ownerPerson(): PersonRecord | undefined {
+    return this.config.data.people.find((p) => p.admin)
+  }
+
+  /**
+   * Another of your computers sending a file (`POST /xfer` to start or pick up, `PUT /xfer/<id>`
+   * with the bytes, `GET` for how much arrived, `DELETE` to give up). No pairing: Tailscale says
+   * who's calling, and only your own devices (your account, not tagged) may. All it can do is add a
+   * file to the owner's Inbox. Browsers can't: any `Origin` is refused, so no web page can send.
+   */
+  private async xferHttp(req: http.IncomingMessage, url: URL, res: http.ServerResponse): Promise<void> {
+    const reply = (code: number, body: object): void => {
+      req.resume()
+      res.writeHead(code, { ...this.headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
+    }
+    if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined) return reply(403, { error: 'Only another Switchboard can send here.' })
+    const caller = await this.tailnetCaller(req)
+    const refusal = ownDeviceRefusal(caller, await this.ownerLogin())
+    const owner = this.ownerPerson()
+    if (refusal || caller.kind !== 'tailnet' || !caller.login || !owner) {
+      if (req.method === 'POST') this.log('system', 'xfer.denied', `A file send was refused: ${refusal ?? 'no owner here'}`, { by: caller.kind === 'tailnet' ? (caller.node ?? caller.ip) : undefined })
+      return reply(403, { error: refusal ?? 'Nobody here can take files yet.' })
+    }
+    const login = caller.login
+    const id = /^\/xfer\/([0-9a-f]{24})$/.exec(url.pathname)?.[1]
+    try {
+      if (url.pathname === '/xfer' && req.method === 'POST') {
+        if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) return reply(415, { error: 'Send JSON.' })
+        let body = ''
+        for await (const d of req as AsyncIterable<Buffer>) {
+          body += d.toString('utf8')
+          if (body.length > 8192) return reply(413, { error: 'Too long.' })
+        }
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(body)
+        } catch {
+          return reply(400, { error: 'Not JSON.' })
+        }
+        const s = checkStart(parsed)
+        if (typeof s === 'string') return reply(400, { error: s })
+        // Room in the Inbox, before any of it comes.
+        this.drops.reserve(owner.id, s.name, s.type, s.size)
+        return reply(200, this.xferIn.start({ ...s, login }))
+      }
+      if (!id) return reply(404, { error: 'Not here.' })
+      const meta = this.xferIn.meta(id)
+      if (!meta || meta.login.toLowerCase() !== login.toLowerCase()) return reply(404, { error: 'That transfer isn’t here (it may have expired). Send the file again.' })
+      if (req.method === 'GET') return reply(200, { have: this.xferIn.have(id), size: meta.size })
+      if (req.method === 'DELETE') return reply(200, { ok: this.xferIn.cancel(id, login) })
+      if (req.method !== 'PUT') return reply(405, { error: 'No.' })
+      const r = await this.xferIn.append(id, Number(url.searchParams.get('offset')), req as AsyncIterable<Buffer>, login)
+      if (!r.done) return reply(200, { have: r.have })
+      const m = r.done.meta
+      const slot = this.drops.reserve(owner.id, m.name, m.type, m.size)
+      await fs.promises.rename(r.done.file, slot.dest).catch(async () => {
+        await fs.promises.copyFile(r.done!.file, slot.dest)
+        await fs.promises.rm(r.done!.file, { force: true })
+      })
+      const it = this.drops.addFile(owner.id, slot, m.type, m.size, m.from)
+      this.noteDrop(owner.id, it, `${m.from} (${caller.node ?? 'your tailnet'})`)
+      return reply(200, { have: r.have, done: true, inboxId: it.id })
+    } catch (e) {
+      if (e instanceof XferError) return reply(e.status, { error: e.message, ...(e.have !== undefined ? { have: e.have } : {}) })
+      const msg = (e as Error).message
+      return reply(/4 GB|full/.test(msg) ? 507 : 500, { error: msg.slice(0, 200) })
+    }
+  }
+
+  /** Where "Send to <name>" goes: its Switchboard, else Taildrop when it takes files that way. */
+  private async sendTarget(name: string): Promise<SendTarget> {
+    const { machines, error } = await this.findMachines()
+    const m = machines.find((x) => x.name.toLowerCase() === name.trim().toLowerCase()) ?? fail(error ?? `There’s no device called ${name} on your tailnet.`)
+    if (!m!.online) fail(`${m!.name} is offline.`)
+    if (m!.switchboard) return { name: m!.name, via: 'switchboard', address: m!.switchboard.url }
+    const addr = m!.ips?.find((ip) => ip.includes('.')) ?? m!.dnsName
+    if (m!.taildrop && addr) return { name: m!.name, via: 'taildrop', address: addr }
+    return fail(`${m!.name} has no Switchboard, and Taildrop can’t send to it.`)
+  }
+
+  /**
+   * A file to send to another device, from the app (picked or dropped) or `sb send-file` (which
+   * reads it itself, so an agent sends only what it can read): kept here until it has gone.
+   * `?to=` the device, `?name=`, `?k=` a sign-in ticket of an admin, `?line=` the agent's line.
+   */
+  private async sendOutHttp(req: http.IncomingMessage, url: URL, res: http.ServerResponse): Promise<void> {
+    const reply = (code: number, body: object): void => {
+      req.resume()
+      res.writeHead(code, { ...this.headers, 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(body))
+    }
+    const t = this.tickets.get(url.searchParams.get('k') ?? '')
+    const person = t && this.config.data.people.find((p) => p.id === t.personId)
+    if (!person) return reply(403, { error: 'Sign in again to send files.' })
+    if (!person.admin) return reply(403, { error: 'Only the computer’s owner can send to its other devices.' })
+    const name = safeName(url.searchParams.get('name'))
+    if (!name) return reply(400, { error: 'That file has no usable name.' })
+    const size = Number(req.headers['content-length'])
+    if (!Number.isFinite(size) || size < 0) return reply(411, { error: 'The upload didn’t say how big the file is.' })
+    if (size > XFER_MAX) return reply(413, { error: 'Files up to 4 GB can be sent.' })
+    let target: SendTarget
+    try {
+      target = await this.sendTarget(url.searchParams.get('to') ?? '')
+    } catch (e) {
+      return reply(400, { error: (e as Error).message })
+    }
+    const line = this.sessions.get(url.searchParams.get('line') ?? '')
+    const slot = this.sends.stagePath(name)
+    const problem = await this.saveBody(req, size, slot.file)
+    if (problem) {
+      await fs.promises.rm(path.dirname(slot.file), { recursive: true, force: true })
+      return reply(400, { error: problem })
+    }
+    const job = this.sends.start({ file: slot.file, name, size, target, staged: true, by: line ? line.name : undefined })
+    this.log(person.id, 'send', `Sending ${name} to ${target.name}${target.via === 'taildrop' ? ' with Taildrop' : ''}`, { by: line ? `@${line.name}` : undefined })
+    reply(200, { ok: true, id: job.id, via: target.via })
+  }
+
+  private sendsChanged(jobs: SendJob[]): void {
+    for (const c of this.clients) if (c.personId && this.config.data.people.find((p) => p.id === c.personId)?.admin) this.send(c, { t: 'sends', jobs })
   }
 
   /** A file for the Inbox from the app, with the device's sign-in ticket. */
@@ -1084,7 +1379,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private async wakeHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const refusal = pairRefusal(await this.caller(req), await this.ownerLogin())
     if (refusal) return req.resume(), this.json(res, 403, { error: refusal })
-    if (req.method === 'GET') return this.json(res, 200, { nics: this.power.nics() })
+    if (req.method === 'GET') return this.json(res, 200, { nics: this.power.nics(), unlock: (await this.ownUnlock()) ?? undefined })
     if (req.method !== 'POST') return void res.writeHead(405, this.headers).end()
     const body = await this.readJson(req, 4096)
     const name = typeof body?.name === 'string' ? body.name.slice(0, 60) : 'a machine'
@@ -1130,11 +1425,12 @@ export class Hub extends EventEmitter<HubEvents> {
     }
     this.pairAttempts.ok('setup')
     if (this.adminPinMissing(req, res)) return
-    const body = await this.readJson(req, 1024)
+    const body = await this.readJson(req, 2048)
     if (body?.confirm !== true) return this.json(res, 400, { error: 'Confirm the restart first.' })
     const from = typeof body.from === 'string' ? body.from.slice(0, 60) : 'another computer'
+    const authPassword = typeof body.authPassword === 'string' ? body.authPassword : undefined
     try {
-      this.json(res, 200, { ok: true, live: await this.restartNow(`Switchboard on ${from}`) })
+      this.json(res, 200, { ok: true, live: await this.restartNow(`Switchboard on ${from}`, authPassword) })
     } catch (e) {
       this.json(res, 500, { error: (e as Error).message.slice(0, 300) })
     }
@@ -1144,12 +1440,15 @@ export class Hub extends EventEmitter<HubEvents> {
    * Restart this computer: screens saved first, written to Activity. Lines that are running pick
    * up again after it (Settings → Setup → "Pick lines up after a crash or reboot").
    */
-  private async restartNow(by: Client | string): Promise<number> {
+  private async restartNow(by: Client | string, authPassword?: string): Promise<number> {
     const live = this.liveCount
-    this.log('system', 'restart', `Restarting this computer, ${live} line${live === 1 ? '' : 's'} running`, { by })
+    // A Mac with FileVault and its password: restart past the unlock screen, so it comes back signed in.
+    const auth = authPassword !== undefined && !!(await this.ownUnlock())
+    this.log('system', 'restart', `Restarting this computer${auth ? ' (coming back signed in)' : ''}, ${live} line${live === 1 ? '' : 's'} running`, { by })
     this.persist(true)
     try {
-      await this.power.restart()
+      if (auth) await this.power.authRestart(authPassword!)
+      else await this.power.restart()
     } catch (e) {
       this.log('system', 'restart', `Couldn’t restart this computer: ${(e as Error).message.slice(0, 200)}`, { by })
       fail(`Couldn’t restart: ${(e as Error).message.slice(0, 200) || 'the system said no.'}`)
@@ -1162,12 +1461,14 @@ export class Hub extends EventEmitter<HubEvents> {
     try {
       const r = await fetch(new URL('/wake', url), { redirect: 'error', signal: AbortSignal.timeout(3500) })
       if (!r.ok) return
-      const nics = cleanNics(((await r.json()) as { nics?: unknown }).nics)
+      const j = (await r.json()) as { nics?: unknown; unlock?: unknown }
+      const nics = cleanNics(j.nics)
       if (!nics.length) return
+      const unlock = cleanUnlockInfo(j.unlock) ?? undefined
       const book = (this.config.data.machines ??= {})
       const key = name.toLowerCase()
-      const same = JSON.stringify(book[key]?.nics) === JSON.stringify(nics)
-      book[key] = { name, dnsName, nics, seenAt: Date.now() }
+      const same = JSON.stringify(book[key]?.nics) === JSON.stringify(nics) && JSON.stringify(book[key]?.unlock) === JSON.stringify(unlock)
+      book[key] = { name, dnsName, nics, seenAt: Date.now(), ...(unlock ? { unlock } : {}) }
       // Saved when the cards change, or once a day for the "last seen" date.
       if (!same || Date.now() - (this.nicsSavedAt ?? 0) > 86_400_000) {
         this.nicsSavedAt = Date.now()
@@ -1230,6 +1531,104 @@ export class Hub extends EventEmitter<HubEvents> {
     return `Sent a wake-up to ${target!.name} from ${route.via}. It can take a minute to come online.`
   }
 
+  private unlockInfo?: Promise<UnlockInfo | null>
+  /** This is a Mac with FileVault on (known shortly after start). */
+  private fileVault = false
+
+  /** This Mac's FileVault unlock details (looked up once), or null. */
+  private ownUnlock(): Promise<UnlockInfo | null> {
+    return (this.unlockInfo ??= this.power.unlockInfo().catch(() => null))
+  }
+
+  /** Who can unlock a Mac after a restart: a computer on its home network (ssh there is local only). */
+  private unlockRoute(target: KnownMachine, online: MachineInfo[]): { local?: boolean; url?: string; via?: string; why?: string } {
+    if (sharedAddresses(target.nics, this.power.nics()).length) return { local: true, via: 'this computer' }
+    const book = this.config.data.machines ?? {}
+    for (const m of online) {
+      const k = book[m.name.toLowerCase()]
+      if (!m.online || !m.switchboard || !k || k === target) continue
+      if (sharedAddresses(target.nics, k.nics).length) return { url: m.switchboard.url, via: m.name }
+    }
+    return { why: `No computer on ${target.name}’s home network is running Switchboard right now, and a locked Mac only answers on its own network.` }
+  }
+
+  /**
+   * Type a Mac's FileVault password into it over ssh on this network, once. The password lives
+   * only in this call: it isn't saved, logged, or put in Activity.
+   */
+  private async unlockHere(target: KnownMachine, password: string): Promise<string> {
+    const key = target.name.toLowerCase()
+    const wait = this.unlockAttempts.wait(key)
+    if (wait) fail(`Too many wrong passwords for ${target.name}. Try again in ${Math.ceil(wait / 1000)} s.`)
+    const hosts = sharedAddresses(target.nics, this.power.nics())
+    if (!hosts.length || !target.unlock) fail(`${target.name} isn’t on this computer’s network.`)
+    let last = ''
+    for (const host of hosts) {
+      const r = await this.power.unlock(host, target.unlock!, password)
+      if (r.ok) {
+        this.unlockAttempts.ok(key)
+        return `${target.name} is unlocked and finishing starting up. It stops at its login window: sign in there (Screen Sharing on your home network) to bring Tailscale and Switchboard back.`
+      }
+      if (r.reason === 'wrong-password') {
+        this.unlockAttempts.fail(key)
+        fail(r.message)
+      }
+      last = r.message
+      // Unreachable at this address: try its other one, if it has one on this network.
+      if (r.reason !== 'unreachable') break
+    }
+    return fail(last || `Couldn’t reach ${target.name}.`)
+  }
+
+  /** Unlock a Mac after a restart, from this computer or another of yours on its network. */
+  private async unlockMachine(name: string, password: string, by: Client): Promise<string> {
+    const target = this.config.data.machines?.[name.toLowerCase()]
+    if (!target?.unlock) fail('Switchboard doesn’t know how to unlock that machine. It learns while the Mac is on with Switchboard running (macOS 26 or later, FileVault and Remote Login on).')
+    const { machines } = await this.findMachines(true)
+    if (machines.find((m) => m.name.toLowerCase() === name.toLowerCase())?.switchboard) fail(`${target!.name} is already running.`)
+    const route = this.unlockRoute(target!, machines)
+    let message: string
+    if (route.local) message = await this.unlockHere(target!, password)
+    else if (route.url) {
+      let r: Response
+      try {
+        r = await fetch(new URL('/unlock', route.url), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: target!.name, nics: target!.nics, unlock: target!.unlock, password }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(60_000)
+        })
+      } catch {
+        return fail(`Couldn’t reach ${route.via} to unlock ${target!.name}.`)
+      }
+      const j = (await r.json().catch(() => ({}))) as { error?: unknown; message?: unknown }
+      if (!r.ok) fail(typeof j.error === 'string' ? j.error.slice(0, 300) : r.status === 404 || r.status === 405 ? `${route.via}’s Switchboard is too old to unlock Macs. Update it.` : `${route.via} said no (${r.status}).`)
+      message = typeof j.message === 'string' ? j.message.slice(0, 300) : `${target!.name} is unlocked.`
+    } else return fail(route.why!)
+    this.log('system', 'unlock', `Unlocked ${target!.name} after a restart (from ${route.via})`, { by })
+    this.machineCache = undefined
+    return message
+  }
+
+  /** POST from another of your computers: unlock a Mac on this computer's network. Your own account only. */
+  private async unlockHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const refusal = pairRefusal(await this.caller(req), await this.ownerLogin())
+    if (refusal) return req.resume(), this.json(res, 403, { error: refusal })
+    const body = await this.readJson(req, 8192)
+    const name = typeof body?.name === 'string' ? body.name.slice(0, 60) : ''
+    const unlock = cleanUnlockInfo(body?.unlock)
+    const password = typeof body?.password === 'string' ? body.password : ''
+    if (!name || !unlock || !password) return this.json(res, 400, { error: 'Not an unlock request.' })
+    try {
+      const message = await this.unlockHere({ name, nics: cleanNics(body?.nics), unlock, seenAt: 0 }, password)
+      this.log('system', 'unlock', `Unlocked ${name} after a restart, for another of your computers`)
+      this.json(res, 200, { ok: true, message })
+    } catch (e) {
+      this.json(res, e instanceof Problem ? 409 : 500, { error: (e as Error).message.slice(0, 300) })
+    }
+  }
+
   // ── Scheduled lines ─────────────────────────────────────────────────────────
 
   private schedulesOf(personId: string): StoredSchedule[] {
@@ -1290,14 +1689,15 @@ export class Hub extends EventEmitter<HubEvents> {
 
   /** Who is calling over HTTP: this computer, or a tailnet device and its Tailscale account. */
   private async caller(req: http.IncomingMessage): Promise<Caller> {
-    const addr = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '')
-    const loopback = addr === '127.0.0.1' || addr === '::1'
-    const login = req.headers['tailscale-user-login']
-    if (loopback && !login && !req.headers['x-forwarded-for']) return { kind: 'local' }
-    // Behind `tailscale serve`, Tailscale names the account. Called directly, anyone can write that
-    // header, so ask Tailscale who the address is.
-    if (!loopback) return { kind: 'tailnet', login: await whoisLogin(addr) }
-    return { kind: 'tailnet', login: typeof login === 'string' && login ? login.slice(0, 120) : undefined }
+    // Called directly, ask Tailscale who the address is; behind `tailscale serve`, the account it
+    // names must match what Tailscale says about the forwarded address (tailnet-id.ts). Tagged
+    // machines and anything doubtful have no account, so they can't pair with the PIN.
+    const c = await this.tailnetCaller(req)
+    return c.kind === 'local' ? c : { kind: 'tailnet', login: c.doubt ? undefined : c.login }
+  }
+
+  private tailnetCaller(req: http.IncomingMessage): ReturnType<typeof identify> {
+    return identify({ remoteAddress: req.socket.remoteAddress, headers: req.headers }, whois)
   }
 
   private async ownerLogin(): Promise<string | undefined> {
@@ -1488,12 +1888,23 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private peers = new PeerProbe()
+  private exitTimer?: ReturnType<typeof setInterval>
+  private netTimer?: ReturnType<typeof setInterval>
+  private netSettle?: ReturnType<typeof setTimeout>
+  private netSeen = ''
+  private netLooked = 0
+  private homeState?: HomeRoutesState
+  private homeFlippedAt = 0
+  private homeBusy = false
+  /** This computer's tailnet name, as last seen (names it in other computers' Inboxes). */
+  private tailnetName?: string
 
-  private findMachines(fresh = false): Promise<{ machines: MachineInfo[]; error?: string }> {
+  private findMachines(fresh = false): Promise<{ machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState }> {
     if (!fresh && this.machineCache && Date.now() - this.machineCache.at < 30_000) return this.machineCache.list
     const list = (async () => {
       const ts = await tailnetStatus()
       if ('error' in ts) return { machines: [], error: ts.error }
+      this.tailnetName = ts.dnsName
       const port = this.config.data.httpsPort
       const machines: MachineInfo[] = await Promise.all(
         ts.peers.map(async (p) => {
@@ -1502,15 +1913,23 @@ export class Hub extends EventEmitter<HubEvents> {
           return { ...p, switchboard }
         })
       )
+      for (const m of machines) if (this.config.data.machines?.[m.name.toLowerCase()]?.unlock) m.fileVault = true
       // Asleep, and we know its cards: who could wake it.
       for (const m of machines) {
         const k = !m.online ? this.config.data.machines?.[m.name.toLowerCase()] : undefined
         if (!k) continue
         const r = this.wakeRoute(k, machines)
         m.wake = { via: r.via, why: r.why, seenAt: k.seenAt }
+        if (k.unlock) {
+          const u = this.unlockRoute(k, machines)
+          m.unlock = { via: u.via, why: u.why }
+        }
       }
       machines.sort((a, b) => Number(!!b.switchboard) - Number(!!a.switchboard) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
-      return { machines }
+      const exit = this.exitState(ts)
+      // The exit node in use went offline: move now rather than at the next minute's check.
+      if (exit.stalled && exit.routeHome) setTimeout(() => void this.keepRoutingHome(), 0)
+      return { machines, warnings: ts.warnings, exit, homeRoutes: this.homeState }
     })()
     this.machineCache = { at: Date.now(), list }
     return list
@@ -2354,6 +2773,37 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'dropKeyRemove':
         if (typeof m.id === 'string' && this.drops.removeKey(me.id, m.id)) this.log(me.id, 'drop.key', 'Removed a drop key for the Inbox', { by: c })
         return this.send(c, { t: 'dropKeys', rid: num(m.rid, 0), keys: this.drops.keys(me.id) })
+      case 'sends':
+        this.requireAdmin(c)
+        return this.send(c, { t: 'sends', rid: num(m.rid, 0), jobs: this.sends.list() })
+      case 'sendDrops': {
+        const rid = num(m.rid, 0)
+        this.requireAdmin(c)
+        const ids = Array.isArray(m.ids) ? m.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
+        const target = await this.sendTarget(typeof m.to === 'string' ? m.to : '')
+        const items = this.drops.list(me.id).filter((it) => it.kind === 'file' && ids.includes(it.id))
+        if (!items.length) fail('Only files can be sent to another device; pick one in the Inbox.')
+        for (const it of items) this.sends.start({ file: this.drops.path(me.id, it.id)!, name: it.name!, size: it.size ?? 0, target, by: c.cli ? 'an agent' : undefined })
+        this.log(me.id, 'send', `Sending ${items.length === 1 ? items[0]!.name : `${items.length} files`} from the Inbox to ${target.name}`, { by: c })
+        return this.send(c, { t: 'done', rid, message: `Sending to ${target.name}${target.via === 'taildrop' ? ' with Taildrop' : ''}` })
+      }
+      case 'routeHome': {
+        const rid = num(m.rid, 0)
+        this.requireAdmin(c)
+        const prefer = typeof m.prefer === 'string' && m.prefer.trim() ? m.prefer.trim().slice(0, 100) : undefined
+        return this.send(c, { t: 'done', rid, message: await this.routeHome(m.on === true, prefer, c) })
+      }
+      case 'homeRoutes': {
+        const rid = num(m.rid, 0)
+        this.requireAdmin(c)
+        return this.send(c, { t: 'done', rid, message: await this.homeRoutes(m.on === true, c) })
+      }
+      case 'sendCancel':
+      case 'sendResume':
+      case 'sendDismiss':
+        this.requireAdmin(c)
+        if (typeof m.id === 'string') (m.t === 'sendCancel' ? this.sends.cancel(m.id) : m.t === 'sendResume' ? this.sends.resume(m.id) : this.sends.dismiss(m.id))
+        return
       case 'toolSearch': {
         const kit = await this.toolKit(me, typeof m.projectId === 'string' ? m.projectId : undefined)
         const q = typeof m.query === 'string' ? m.query.slice(0, 200) : ''
@@ -2382,11 +2832,18 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.wakeMachine(String(m.name ?? '').slice(0, 80), c) })
       }
+      case 'unlockMachine': {
+        this.requireAdmin(c)
+        const password = typeof m.password === 'string' ? m.password : ''
+        if (!password) fail('Type the Mac’s password.')
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.unlockMachine(String(m.name ?? '').slice(0, 80), password, c) })
+      }
       case 'restartComputer': {
         const rid = num(m.rid, 0)
         this.requireAdmin(c)
+        const authPassword = typeof m.authPassword === 'string' && m.authPassword ? m.authPassword : undefined
         if (m.url === undefined) {
-          const live = await this.restartNow(c)
+          const live = await this.restartNow(c, authPassword)
           return this.send(c, { t: 'done', rid, message: `Restarting this computer in a few seconds${live ? `; ${live} line${live === 1 ? '' : 's'} will pick up after` : ''}.` })
         }
         const self = this.remote.tailnet?.dnsName ?? ((await tailnetStatus()) as { dnsName?: string }).dnsName
@@ -2398,7 +2855,7 @@ export class Hub extends EventEmitter<HubEvents> {
           r = await fetch(new URL('/restart', u!), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${m.token}`, ...pinHeader(m.pin) },
-            body: JSON.stringify({ confirm: true, from: this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname() }),
+            body: JSON.stringify({ confirm: true, from: this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname(), ...(authPassword ? { authPassword } : {}) }),
             redirect: 'error',
             signal: AbortSignal.timeout(20_000)
           })
@@ -6264,7 +6721,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 15,
+      api: 17,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -6275,6 +6732,7 @@ export class Hub extends EventEmitter<HubEvents> {
       remoteClients,
       schedules: c.personId ? this.scheduleList(c.personId) : undefined,
       canRestart: admin && !!restartCommand(),
+      fileVault: admin && this.fileVault,
       remote: !c.remote && admin ? { ...publicRemote, pairUrl, qrSvg } : publicRemote,
       homeDir: os.homedir(),
       windowsPty: WINDOWS_PTY,

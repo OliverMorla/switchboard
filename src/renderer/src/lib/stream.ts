@@ -1,4 +1,5 @@
 import type { PadState, ScreenInput, StreamSettings, StreamSignal, StreamStart } from '@shared/protocol'
+import { streamPath, type NetPath } from './netpath'
 import { cleanSettings, DEFAULT_SETTINGS, fullColor } from '@shared/stream'
 
 // The viewer's side of the peer-to-peer remote screen: answers the computer's offer, shows the
@@ -64,6 +65,8 @@ export interface StreamStats {
   encMs?: number
   limit?: string
   sharp?: boolean
+  /** What the stream runs over: the local network, Tailscale, the internet. */
+  path?: NetPath
 }
 
 /** `failed`: never connected (fall back to pictures over the hub). `lost`: it worked, then the path went (a phone that slept): ask again. */
@@ -315,6 +318,7 @@ export class ViewerStream {
       }
       if (x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded' && typeof x.currentRoundTripTime === 'number') out.rttMs = x.currentRoundTripTime * 1000
     })
+    if (r) out.path = streamPath(r as unknown as Parameters<typeof streamPath>[0])
     this.onStats?.(out)
   }
 

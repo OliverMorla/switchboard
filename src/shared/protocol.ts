@@ -485,8 +485,103 @@ export interface SshHost {
   address?: string
 }
 
+/**
+ * A file on its way to another of your devices ("Send to <computer>"): to its Switchboard's Inbox
+ * (resumable, SHA-256 checked), or with Taildrop to a device without Switchboard (a phone).
+ */
+export interface SendJob {
+  id: string
+  /** The device's name in Machines. */
+  to: string
+  via: 'switchboard' | 'taildrop'
+  name: string
+  size: number
+  /** Bytes sent (or checked, while `checking`). Taildrop reports only what its CLI prints. */
+  done: number
+  state: 'checking' | 'sending' | 'retrying' | 'sent' | 'failed' | 'cancelled'
+  error?: string
+  /** While retrying, why. */
+  why?: string
+  at: number
+  /** A line's call sign, when an agent sent it. */
+  by?: string
+}
+
+/** A machine your traffic can go out through (a Tailscale exit node). */
+export interface ExitNodeInfo {
+  name: string
+  os: string
+  online: boolean
+  /** This computer goes out through it now. */
+  active: boolean
+  /** Its tailnet address, for `tailscale set --exit-node`. */
+  address?: string
+}
+
+/** "Route through home" on this computer (hub/exit-node.ts). */
+export interface ExitState {
+  nodes: ExitNodeInfo[]
+  /** This computer is an exit node itself, so it doesn't route through another. */
+  offers: boolean
+  /** Switchboard is keeping this computer on an exit node (and moves it when that one goes offline). */
+  routeHome: boolean
+  prefer?: string
+  /** The exit node in use now, wherever it was turned on. */
+  active?: string
+  /** The one in use is offline, so internet traffic is stopped. */
+  stalled?: boolean
+}
+
+/** Home-aware "Use Tailscale subnets" on this computer (hub/home-routes.ts). */
+export interface HomeRoutesState {
+  /** Switchboard switches it with where this computer is. */
+  enabled: boolean
+  /** This computer shares a network itself, so it's left alone. */
+  router: boolean
+  subnets: string[]
+  /** At home now (on one of the shared networks, behind the home gateway). */
+  atHome?: boolean
+  /** Tailscale's setting now. */
+  acceptRoutes?: boolean
+  /** What's happening, in a sentence. */
+  why: string
+}
+
+/** Tailscale health, from `tailscale status --json` (hub/tailnet-health.ts). */
+export type TailnetWarningLevel = 'error' | 'warn' | 'info'
+
+export interface TailnetWarning {
+  /** Stable, so the app can remember one was dismissed. */
+  id: string
+  level: TailnetWarningLevel
+  text: string
+  /** A page that fixes it (the admin console, the download page). */
+  actionUrl?: string
+  /** What the link to it says. */
+  actionLabel?: string
+}
+
+/** How traffic reaches a peer right now; `idle` when nothing has been sent lately, so it isn't known. */
+export type PeerPath = { via: 'direct' } | { via: 'relay'; region?: string } | { via: 'peer-relay' } | { via: 'idle' }
+
+/** What a peer adds to the Machines list beyond its name. */
+export interface PeerHealth {
+  path?: PeerPath
+  /** When its key expires (ms), when it does. */
+  keyExpiry?: number
+  expired?: boolean
+  /** Files can be sent to it with Taildrop. */
+  taildrop?: boolean
+  /** It's offered as an exit node (`active`: this computer uses it now). */
+  exitNode?: { active: boolean }
+  /** ACL tags: a tagged machine isn't anyone's, so it never counts as yours. */
+  tags?: string[]
+  /** Tailscale SSH is on there (it published SSH host keys). */
+  tailscaleSsh?: boolean
+}
+
 /** Another computer on your tailnet, and whether Switchboard runs there. */
-export interface MachineInfo {
+export interface MachineInfo extends PeerHealth {
   name: string
   os: string
   online: boolean
@@ -502,6 +597,13 @@ export interface MachineInfo {
    * network); without one, `why` says what's missing.
    */
   wake?: { via?: string; why?: string; seenAt: number }
+  /**
+   * A Mac with FileVault that may be waiting for its password after a restart: `via` is the
+   * computer on its home network that would type it in over ssh; without one, `why` says what's missing.
+   */
+  unlock?: { via?: string; why?: string }
+  /** A Mac with FileVault on, as its Switchboard last said: restarting it can bring it back signed in. */
+  fileVault?: boolean
 }
 
 /** How often a scheduled line runs: once, every day, or Monday to Friday. */
@@ -1086,6 +1188,8 @@ export interface HubInfo {
   schedules?: ScheduleInfo[]
   /** This computer can be restarted from Switchboard (Windows, macOS, Linux). */
   canRestart?: boolean
+  /** A Mac with FileVault on: a restart can come back signed in, given the account's password (admin). */
+  fileVault?: boolean
   /** Devices connected over the tailnet right now (admin, on the hub machine only). */
   devices?: { device: string; who?: string; since: number }[]
   /** Switchboard's Chrome extension: paired browsers and the pairing code, for the managing profile on this computer. */
@@ -1344,6 +1448,17 @@ export type ClientMsg =
   | { t: 'dropKeys'; rid: number }
   | { t: 'dropKeyCreate'; rid: number; label: string }
   | { t: 'dropKeyRemove'; rid: number; id: string }
+  /** Files on their way to your other devices; answered with `sends`, which also comes on every change. */
+  | { t: 'sends'; rid: number }
+  /** Send Inbox items to another of your devices by its name in Machines. Answered with `done`. */
+  | { t: 'sendDrops'; rid: number; to: string; ids: string[] }
+  | { t: 'sendCancel'; id: string }
+  | { t: 'sendResume'; id: string }
+  | { t: 'sendDismiss'; id: string }
+  /** Route this computer's internet through home (an exit node), or stop. `prefer`: the one to use while it's online. Answered with `done`. */
+  | { t: 'routeHome'; rid: number; on: boolean; prefer?: string }
+  /** Switch "Use Tailscale subnets" with where this computer is (off at home, on away), or stop. Answered with `done`. */
+  | { t: 'homeRoutes'; rid: number; on: boolean }
   /** MCP servers and skills on both sides of this computer, all or matching `query` (hub API 13). */
   | { t: 'toolSearch'; rid: number; query?: string; projectId?: string }
   | { t: 'openSsh'; rid: number; host: string; where: 'local' | 'wsl'; cols: number; rows: number }
@@ -1419,9 +1534,14 @@ export type ClientMsg =
   | { t: 'installSkills' }
   | { t: 'shutdown' }
   /** Restart the computer this hub runs on, or (with url and token, admin) a paired one. Answered with `done`. */
-  | { t: 'restartComputer'; rid: number; url?: string; token?: string; pin?: string }
+  | { t: 'restartComputer'; rid: number; url?: string; token?: string; pin?: string; authPassword?: string }
   /** Wake a sleeping machine from the Machines list by its tailnet name. Answered with `done`. */
   | { t: 'wake'; rid: number; name: string }
+  /**
+   * Unlock a Mac's FileVault disk after a restart (macOS 26+), typed in over ssh by a computer on
+   * its home network. The password isn't stored or logged anywhere. Answered with `done`.
+   */
+  | { t: 'unlockMachine'; rid: number; name: string; password: string }
   /** Add or change a schedule (no id: a new one). Answered with `done`. */
   | { t: 'saveSchedule'; rid: number; schedule: Omit<ScheduleInfo, 'id' | 'createdAt' | 'nextAt' | 'lastRunAt' | 'lastLineId' | 'done' | 'projectName'> & { id?: string } }
   | { t: 'pauseSchedule'; rid: number; id: string; paused: boolean }
@@ -1582,11 +1702,12 @@ export type HubMsg =
   | { t: 'logs'; rid: number; lines: string[]; dir?: string }
   | { t: 'perf'; rid: number; state: PerfState; message?: string }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
-  | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
+  | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
   | { t: 'toolSearch'; rid: number; items: KitItem[]; sides: KitSide[] }
   /** The whole Inbox, after any change (newest first); `added`, what just arrived. */
   | { t: 'drops'; rid?: number; items: DropItem[]; added?: DropItem }
+  | { t: 'sends'; rid?: number; jobs: SendJob[] }
   | { t: 'dropKeys'; rid: number; keys: DropKeyInfo[]; created?: { id: string; key: string } }
   | { t: 'wslStatus'; rid: number; status: WslStatus }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }

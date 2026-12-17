@@ -45,7 +45,9 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
   'restartComputer',
   'shutdown',
   'adminShell',
-  'cpuSensor'
+  'cpuSensor',
+  'routeHome',
+  'homeRoutes'
 ])
 
 /**
@@ -55,7 +57,8 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
  * this keeps honest ones honest; it isn't a wall. Notifications too: an agent's own subscription would
  * carry no passkey mark, so it would outlive a Remove and keep getting (and answering) approvals.
  */
-export const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setPin', 'passkeyStart', 'passkeyAdd', 'passkeyRemove', 'pushSubscribe', 'pushRemove', 'pushTest', ...PIN_SESSION_ONLY])
+// `unlockMachine` carries a Mac's own password: only a person types that, never an agent.
+export const USER_ONLY = new Set<ClientMsg['t']>(['approve', 'setPin', 'passkeyStart', 'passkeyAdd', 'passkeyRemove', 'pushSubscribe', 'pushRemove', 'pushTest', 'unlockMachine', ...PIN_SESSION_ONLY])
 
 /** What a connection, a ticket or a push subscription remembers about the sign-in behind it. */
 export interface Mark {

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { PATH_LABEL } from '@/lib/netpath'
 import { createPortal } from 'react-dom'
 import { motion } from 'motion/react'
 import { Check, ChevronDown, X } from 'lucide-react'
@@ -311,7 +312,7 @@ export function StatsOverlay({ s }: { s: StreamStats | null }) {
     if (s.codec) rows.push(['Codec', `${CODEC_LABEL[s.codec.toLowerCase()] ?? s.codec.toUpperCase()} ${s.sharp ? '4:4:4' : '4:2:0'}`])
     if (s.enc || s.hwEncode !== undefined) rows.push(['Encoder', `${s.hwEncode ? 'Hardware' : 'Software'}${short(s.enc) ? ` (${short(s.enc)})` : ''}${s.encMs ? `, ${s.encMs.toFixed(1)} ms` : ''}`])
     if (s.decoder || s.hwDecode !== undefined) rows.push(['Decoder', `${s.hwDecode ? 'Hardware' : 'Software'}${s.decodeMs ? `, ${s.decodeMs.toFixed(1)} ms` : ''}`])
-    if (s.rttMs !== undefined) rows.push(['Network', `${Math.round(s.rttMs)} ms round trip${s.lossPct ? `, ${s.lossPct.toFixed(1)}% lost` : ''}`])
+    if (s.rttMs !== undefined || s.path) rows.push(['Network', [s.path && PATH_LABEL[s.path], s.rttMs !== undefined && `${Math.round(s.rttMs)} ms round trip`, s.lossPct ? `${s.lossPct.toFixed(1)}% lost` : ''].filter(Boolean).join(', ')])
     if (s.bufferMs !== undefined) rows.push(['Buffer', `${Math.round(s.bufferMs)} ms`])
     if (s.limit && s.limit !== 'none') rows.push(['Held back by', s.limit === 'bandwidth' ? 'the network' : s.limit === 'cpu' ? 'the processor' : s.limit])
   }

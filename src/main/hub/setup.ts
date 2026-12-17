@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import type { AgentDef, Profile, SetupState } from '../../shared/protocol'
 import { expandHome, which } from './env'
 import { shellQuote } from './mcp'
+import { tailscaleVersion } from './tailscale'
 
 const isWin = process.platform === 'win32'
 
@@ -187,7 +188,8 @@ export async function scanSetup(o: {
     Promise.all(cmds.map(async (c) => [c, await localVersion(c)] as const)).then((e) => Object.fromEntries(e)),
     o.wsl ? wslVersions(cmds) : Promise.resolve(undefined),
     localModels(),
-    localVersion(isWin && !which('tailscale') ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : 'tailscale')
+    // Through tailscale.ts: on a Mac the app's binary needs to be told to answer as the CLI.
+    tailscaleVersion()
   ])
   // Signed in? Each CLI's own status command, for the default sign-in and every extra account.
   const withStatus = agents.filter((a) => a.status?.length)

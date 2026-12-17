@@ -332,5 +332,111 @@
     return true
   }
 
-  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, armLinks }
+  // ── Without the debugger ────────────────────────────────────────────────
+  // Chrome won't let an extension debug a page that holds another extension's frame. Then input
+  // goes through the page itself: the site sees script events (not trusted ones), which nearly every
+  // page accepts for clicks, typing and Enter in a form.
+
+  const deepAt = (x, y) => {
+    let hit = document.elementFromPoint(x, y)
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y)
+      if (!inner || inner === hit) break
+      hit = inner
+    }
+    return hit
+  }
+
+  function domClick(ref, x, y, button, double) {
+    let el
+    if (ref) {
+      const f = find(ref)
+      if (!f.el) return { ok: false, code: f.code }
+      el = f.el
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+    } else el = deepAt(x, y)
+    if (!el || el.closest('[data-sb-indicator]')) return { ok: false, code: 'not_visible' }
+    const r = el.getBoundingClientRect()
+    const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: button === 'right' ? 2 : 0 }
+    const ptr = { ...at, pointerId: 1, isPrimary: true, pointerType: 'mouse' }
+    el.dispatchEvent(new PointerEvent('pointerdown', ptr))
+    el.dispatchEvent(new MouseEvent('mousedown', at))
+    if (typeof el.focus === 'function') el.focus({ preventScroll: true })
+    el.dispatchEvent(new PointerEvent('pointerup', ptr))
+    el.dispatchEvent(new MouseEvent('mouseup', at))
+    if (button === 'right') {
+      el.dispatchEvent(new MouseEvent('contextmenu', at))
+      return { ok: true }
+    }
+    // A link to a new tab opens as a background tab in the agent's group.
+    const a = el.closest('a[href]')
+    const target = (a?.getAttribute('target') || '').toLowerCase()
+    if (a && /^https?:/.test(a.href) && target && !['_self', '_top', '_parent'].includes(target)) {
+      void chrome.runtime.sendMessage({ t: 'openTab', url: a.href })
+      return { ok: true, opened: true }
+    }
+    // click() also does what a real click does: follows links, ticks boxes, submits forms.
+    el.click()
+    if (double) el.dispatchEvent(new MouseEvent('dblclick', { ...at, detail: 2 }))
+    return { ok: true }
+  }
+
+  const editable = (el) => !!el && (el.isContentEditable || el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color'].includes(el.type)))
+
+  function insert(el, text) {
+    const before = 'value' in el ? el.value : el.textContent
+    let done = false
+    try {
+      done = document.execCommand('insertText', false, text)
+    } catch {
+      /* not editable this way */
+    }
+    const after = 'value' in el ? el.value : el.textContent
+    if (done && after !== before) return
+    if (!('value' in el)) return
+    // Frameworks (React and others) watch the native setter, so set the value through it.
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    const start = el.selectionStart ?? el.value.length
+    const end = el.selectionEnd ?? el.value.length
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, el.value.slice(0, start) + text + el.value.slice(end))
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: text }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  function domType(ref, text, clear) {
+    let el = document.activeElement
+    if (ref) {
+      const f = focus(ref, clear)
+      if (!f.ok) return f
+      el = find(ref).el
+    }
+    if (!editable(el)) return { ok: false, code: 'not_editable' }
+    if (text) insert(el, text)
+    return { ok: true }
+  }
+
+  /** One key, as the page would see it from a person; Enter, Tab, Backspace and Delete also do their job. */
+  function domKey(k, bits) {
+    const el = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body
+    const init = { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, bubbles: true, cancelable: true, composed: true, altKey: !!(bits & 1), ctrlKey: !!(bits & 2), metaKey: !!(bits & 4), shiftKey: !!(bits & 8) }
+    const go = el.dispatchEvent(new KeyboardEvent('keydown', init))
+    if (go) {
+      const shortcut = bits & 7
+      if (k.key === 'Enter' && !shortcut) {
+        if (el instanceof HTMLInputElement && el.form) el.form.requestSubmit()
+        else if (el instanceof HTMLTextAreaElement || el.isContentEditable) insert(el, '\n')
+        else if (el.matches?.('a[href], button, [role="button"], [role="link"], summary')) el.click()
+      } else if (k.key === 'Tab') {
+        const all = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')].filter((n) => n.tabIndex >= 0 && !n.disabled && n.checkVisibility())
+        const i = all.indexOf(el)
+        all.at((i + (bits & 8 ? -1 : 1)) % all.length)?.focus()
+      } else if ((k.key === 'Backspace' || k.key === 'Delete') && editable(el)) {
+        document.execCommand(k.key === 'Backspace' ? 'delete' : 'forwardDelete')
+      } else if (k.text && !shortcut && k.key !== 'Enter' && editable(el)) insert(el, k.text)
+    }
+    el.dispatchEvent(new KeyboardEvent('keyup', init))
+    return { ok: true }
+  }
+
+  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, armLinks, domClick, domType, domKey, ratio: () => devicePixelRatio }
 })()

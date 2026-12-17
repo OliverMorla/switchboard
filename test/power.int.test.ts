@@ -50,6 +50,11 @@ class Client {
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
+// A well-formed ed25519 host key (length-prefixed type name, then 32 key bytes).
+const keyBlob = Buffer.concat([Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 7)])
+const HOST_KEY = `ssh-ed25519 ${keyBlob.toString('base64')}`
+const RIGHT = 'correct horse 7!'
+const WRONG = 'not-it-9f3k2'
 
 describe.skipIf(!pty)('wake, restart and schedules', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-power-'))
@@ -62,6 +67,8 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
   const adminId = 'bbbbbbbbbb'
   const packets: { mac: string; broadcast: string }[] = []
   let restarts = 0
+  const unlocks: { host: string; user: string }[] = []
+  const authRestarts: string[] = []
   // Due yesterday at this time, every day: missed while "the computer was off".
   const missedAt = new Date(Date.now() - 2 * 3600_000)
   const missedTime = `${pad(missedAt.getHours())}:${pad(missedAt.getMinutes())}`
@@ -83,7 +90,10 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
         remote: { enabled: false, mode: 'serve' },
         autoContinue: false,
         people: [{ id: adminId, name: 'Ada', color: '#E8875D', admin: true, createdAt: 1 }],
-        machines: { nas: { name: 'nas', nics: [{ mac: 'aa:bb:cc:dd:ee:f0', ip: '192.168.1.50', netmask: '255.255.255.0' }], seenAt: 1 } },
+        machines: {
+          nas: { name: 'nas', nics: [{ mac: 'aa:bb:cc:dd:ee:f0', ip: '192.168.1.50', netmask: '255.255.255.0' }], seenAt: 1 },
+          studio: { name: 'studio', nics: [{ mac: 'aa:bb:cc:dd:ee:60', ip: '192.168.1.60', netmask: '255.255.255.0' }], seenAt: 1, unlock: { user: 'ada', hostKey: HOST_KEY } }
+        },
         spaces: {
           [adminId]: {
             profiles: [{ id: 'codex', name: 'Codex', kind: 'codex', command: process.execPath, args: [fake], color: '#8EB1FF', enabled: true, agentKeys: true }],
@@ -118,7 +128,14 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
       power: {
         nics: () => [{ mac: '11:22:33:44:55:66', ip: '192.168.1.10', netmask: '255.255.255.0' }],
         magic: async (mac, broadcast) => void packets.push({ mac, broadcast }),
-        restart: async () => void restarts++
+        restart: async () => void restarts++,
+        // This hub plays a Mac with FileVault too, for the restart that comes back signed in.
+        unlockInfo: async () => ({ user: 'ada', hostKey: HOST_KEY }),
+        authRestart: async (pw) => void authRestarts.push(pw),
+        unlock: async (host, info, pw) => {
+          unlocks.push({ host, user: info.user })
+          return pw === RIGHT ? { ok: true } : { ok: false, reason: 'wrong-password', message: 'Wrong password. The Mac is still locked.' }
+        }
       }
     })
     await hub.start()
@@ -209,5 +226,68 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
     // Restarting isn't a deliberate stop: the lines it interrupts are saved as running.
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'lines.json'), 'utf8')) as { running?: boolean }[]
     expect(saved.some((x) => x.running)).toBe(true)
+  }, 20000)
+
+  it('unlocks a Mac after a restart over this network, and keeps the password nowhere', async () => {
+    // What this "Mac" tells the others about itself, so they can unlock it later.
+    const wake = (await (await fetch(`http://127.0.0.1:${hub.port}/wake`)).json()) as { unlock?: unknown }
+    expect(wake.unlock).toEqual({ user: 'ada', hostKey: HOST_KEY })
+
+    c.send({ t: 'unlockMachine', rid: 330, name: 'studio', password: WRONG })
+    expect(await c.answer(330)).toMatchObject({ t: 'error', message: 'Wrong password. The Mac is still locked.' })
+    c.send({ t: 'unlockMachine', rid: 331, name: 'studio', password: RIGHT })
+    expect(await c.answer(331)).toMatchObject({ t: 'done', message: expect.stringMatching(/studio is unlocked/) })
+    expect(unlocks).toEqual([
+      { host: '192.168.1.60', user: 'ada' },
+      { host: '192.168.1.60', user: 'ada' }
+    ])
+    c.send({ t: 'unlockMachine', rid: 332, name: 'nas', password: RIGHT })
+    expect(await c.answer(332)).toMatchObject({ t: 'error', message: expect.stringMatching(/doesn’t know how to unlock/) })
+
+    // Another of your computers asking this one to do it (same home network only).
+    const url = `http://127.0.0.1:${hub.port}/unlock`
+    const body = (name: string, ip: string, password: string): string =>
+      JSON.stringify({ name, nics: [{ mac: 'aa:bb:cc:dd:ee:61', ip, netmask: '255.255.255.0' }], unlock: { user: 'ada', hostKey: HOST_KEY }, password })
+    expect((await fetch(url, { method: 'POST', body: body('mini', '192.168.1.61', RIGHT) })).status).toBe(200)
+    expect((await fetch(url, { method: 'POST', body: body('far', '10.9.0.4', RIGHT) })).status).toBe(409)
+    expect((await fetch(url, { method: 'POST', body: JSON.stringify({ name: 'mini', password: RIGHT }) })).status).toBe(400)
+
+    // Guessing is cut off: five wrong ones lock that Mac out, even for the right one.
+    for (let i = 0; i < 5; i++) await fetch(url, { method: 'POST', body: body('guessed', '192.168.1.62', WRONG) })
+    const locked = await fetch(url, { method: 'POST', body: body('guessed', '192.168.1.62', RIGHT) })
+    expect(locked.status).toBe(409)
+    expect(((await locked.json()) as { error: string }).error).toMatch(/Too many wrong passwords/)
+
+    c.send({ t: 'activity', rid: 333 })
+    const log = await c.wait('activity', (m) => m.rid === 333)
+    expect(log.entries.some((e) => e.kind === 'unlock' && /Unlocked studio after a restart/.test(e.text))).toBe(true)
+    await sleep(600)
+    // Nothing the hub wrote anywhere (settings, Activity, logs, saved lines) holds either password.
+    const files: string[] = []
+    const walk = (d: string): void => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : files.push(path.join(d, e.name))
+    }
+    walk(dir)
+    expect(files.length).toBeGreaterThan(3)
+    for (const f of files) {
+      const text = fs.readFileSync(f).toString('latin1')
+      expect(text.includes(RIGHT) || text.includes(WRONG), f).toBe(false)
+    }
+  }, 30000)
+
+  it('restarts a FileVault Mac so it comes back signed in, only when given the password', async () => {
+    const before = restarts
+    c.send({ t: 'restartComputer', rid: 340, authPassword: RIGHT })
+    expect(await c.answer(340)).toMatchObject({ t: 'done', message: expect.stringMatching(/Restarting this computer/) })
+    expect(authRestarts).toEqual([RIGHT])
+    expect(restarts).toBe(before)
+    c.send({ t: 'activity', rid: 341 })
+    const log = await c.wait('activity', (m) => m.rid === 341)
+    expect(log.entries.some((e) => e.kind === 'restart' && /coming back signed in/.test(e.text))).toBe(true)
+    expect(JSON.stringify(log.entries)).not.toContain(RIGHT)
+    // Asked by another machine with this hub's pairing token, the same way.
+    const r = await fetch(`http://127.0.0.1:${hub.port}/restart`, { method: 'POST', headers: { Authorization: 'Bearer tok' }, body: JSON.stringify({ confirm: true, from: 'laptop', authPassword: RIGHT }) })
+    expect(r.status).toBe(200)
+    expect(authRestarts).toEqual([RIGHT, RIGHT])
   }, 20000)
 })

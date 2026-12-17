@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { findLoginUrl, PeerProbe, type PeerSwitchboard, stateProblem, tailnetStatus, tailscaleSignIn } from '../src/main/hub/tailscale'
+import { cliEnv, findLoginUrl, PeerProbe, type PeerSwitchboard, stateProblem, tailnetStatus, tailscaleSignIn, tailscaleVersion } from '../src/main/hub/tailscale'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-ts-'))
 /** A stand-in `tailscale` that prints what the real one would. */
@@ -12,6 +12,35 @@ function fake(script: string): void {
   process.env.SB_TAILSCALE = bin
 }
 afterEach(() => delete process.env.SB_TAILSCALE)
+
+describe('the Mac app’s CLI', () => {
+  it('is told to answer as the CLI on macOS, and only there', () => {
+    expect(cliEnv('darwin', { PATH: '/usr/bin' })).toEqual({ PATH: '/usr/bin', TAILSCALE_BE_CLI: '1' })
+    expect(cliEnv('win32', { PATH: 'x' })).toEqual({ PATH: 'x' })
+    expect(cliEnv('linux', { PATH: 'x' }).TAILSCALE_BE_CLI).toBeUndefined()
+  })
+
+  it('passes it to every call on a Mac (status here)', async () => {
+    const was = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      // Answers as the CLI only when told to, like the Standalone app's binary without a terminal.
+      fake(`[ "$TAILSCALE_BE_CLI" = 1 ] && echo '{"BackendState":"Running","Self":{"DNSName":"mac.tail1.ts.net."}}' || echo 'The Tailscale GUI failed to start'`)
+      expect(await tailnetStatus()).toMatchObject({ dnsName: 'mac.tail1.ts.net' })
+    } finally {
+      Object.defineProperty(process, 'platform', was)
+    }
+  })
+
+  it('says what Tailscale printed when it isn’t status JSON', async () => {
+    fake(`echo 'The Tailscale GUI failed to start: The operation couldn’t be completed. (Tailscale.CLIError error 3.)'`)
+    expect(await tailnetStatus()).toEqual({ error: expect.stringMatching(/^Tailscale answered as its app instead of its command line: The Tailscale GUI failed to start/) })
+    fake(`echo; echo 'something odd'`)
+    expect(await tailnetStatus()).toEqual({ error: 'Tailscale said: something odd' })
+    fake(`echo '1.106.6'; echo '  tailscale commit: abc'`)
+    expect(await tailscaleVersion()).toBe('1.106.6')
+  })
+})
 
 describe('getting Tailscale ready', () => {
   it('says what is wrong in plain words, with the step that fixes it', async () => {

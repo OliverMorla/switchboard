@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import dgram from 'node:dgram'
+import fs from 'node:fs'
 import os from 'node:os'
 import { isPrivateV4, VIRTUAL } from './lan'
+import { cleanUnlockInfo, unlockOverSsh, type UnlockInfo, type UnlockOutcome } from './unlock'
 
 /**
  * Waking a sleeping machine (Wake-on-LAN) and restarting this one. A magic packet is a UDP
@@ -22,6 +24,8 @@ export interface KnownMachine {
   dnsName?: string
   nics: Nic[]
   seenAt: number
+  /** A Mac with FileVault: who unlocks it and its SSH host key, for unlocking it after a restart. */
+  unlock?: UnlockInfo
 }
 
 const MAC_RE = /^([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})[:-]?([0-9a-f]{2})$/i
@@ -85,6 +89,12 @@ export function ownNics(interfaces: ReturnType<typeof os.networkInterfaces> = os
   return cleanNics(out)
 }
 
+/** The addresses of `target` on a local network one of `mine` is on too (where ssh can reach it). */
+export function sharedAddresses(target: Nic[], mine: Nic[]): string[] {
+  const here = new Set(mine.map(network).filter(Boolean))
+  return [...new Set(target.filter((n) => here.has(network(n))).map((n) => n.ip))]
+}
+
 /** The cards of `target` that share a local network with one of `mine`, with the broadcast address to use. */
 export function wakeRoutes(target: Nic[], mine: Nic[]): { mac: string; broadcast: string }[] {
   const here = new Set(mine.map(network).filter(Boolean))
@@ -143,11 +153,88 @@ export function restartComputer(): Promise<void> {
   )
 }
 
-/** What the hub uses to wake and restart; tests swap these for stubs. */
+const run = (file: string, args: string[]): Promise<string> =>
+  new Promise((resolve) => execFile(file, args, { timeout: 8000 }, (e, out) => resolve(e ? '' : String(out))))
+
+/** macOS: FileVault is on (`fdesetup status` needs no admin rights). */
+export async function fileVaultOn(platform: NodeJS.Platform = process.platform): Promise<boolean> {
+  return platform === 'darwin' && /FileVault is On/.test(await run('/usr/bin/fdesetup', ['status']))
+}
+
+/**
+ * macOS with FileVault: what another computer at home needs to unlock this Mac after a restart.
+ * The host key is public (anyone who connects sees it); it lets the other computer make sure it
+ * types the password into this Mac and nothing else.
+ */
+export async function ownUnlockInfo(platform: NodeJS.Platform = process.platform): Promise<UnlockInfo | null> {
+  if (!(await fileVaultOn(platform))) return null
+  try {
+    return cleanUnlockInfo({ user: os.userInfo().username, hostKey: fs.readFileSync('/etc/ssh/ssh_host_ed25519_key.pub', 'utf8') })
+  } catch {
+    return null
+  }
+}
+
+const xml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/**
+ * What goes to `sudo -S … fdesetup authrestart -inputplist` on its standard input: the password
+ * for sudo on the first line, then the plist fdesetup reads the account from. Nothing else.
+ */
+export function authRestartInput(user: string, password: string): string {
+  return (
+    `${password}\n<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n` +
+    `<plist version="1.0"><dict><key>Username</key><string>${xml(user)}</string><key>Password</key><string>${xml(password)}</string></dict></plist>\n`
+  )
+}
+
+/**
+ * macOS: restart and skip the FileVault unlock once (`fdesetup authrestart`), so the Mac comes back
+ * signed in, with Tailscale and Switchboard running. Needs the account's password (for sudo and
+ * FileVault); it goes in on standard input only and isn't kept.
+ */
+export function authRestart(password: string, o: { user?: string; sudo?: string; fdesetup?: string } = {}): Promise<void> {
+  if (!password || password.length > 256 || /[\r\n]/.test(password)) return Promise.reject(new Error('That isn’t a password macOS would take.'))
+  const user = o.user ?? os.userInfo().username
+  return new Promise((resolve, reject) => {
+    // -k: always ask, so the first line is always read as the password; -p '': no prompt text.
+    const p = spawn(o.sudo ?? '/usr/bin/sudo', ['-S', '-k', '-p', '', '--', o.fdesetup ?? '/usr/bin/fdesetup', 'authrestart', '-inputplist'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    let err = ''
+    const timer = setTimeout(() => p.kill(), 30_000)
+    p.stdout.on('data', (d) => (err += d))
+    p.stderr.on('data', (d) => (err += d))
+    p.on('error', (e) => (clearTimeout(timer), reject(new Error(e.message))))
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) return resolve()
+      // Never repeat what went in; say what macOS said, minus anything that could be the password.
+      const said = err.split(password).join('…').trim()
+      if (/incorrect password|sorry, try again|authentication fail/i.test(said)) return reject(new Error('Wrong password.'))
+      reject(new Error(said.split('\n').find(Boolean)?.slice(0, 200) || `fdesetup stopped (${code}).`))
+    })
+    p.stdin.on('error', () => {})
+    p.stdin.end(authRestartInput(user, password))
+  })
+}
+
+/** What the hub uses to wake, restart and unlock; tests swap these for stubs. */
 export interface PowerDeps {
   nics: () => Nic[]
   magic: (mac: string, broadcast: string) => Promise<void>
   restart: () => Promise<void>
+  /** macOS: restart past the FileVault unlock (needs the account's password). */
+  authRestart: (password: string) => Promise<void>
+  /** This Mac's FileVault unlock details, or null (not a Mac, FileVault off). */
+  unlockInfo: () => Promise<UnlockInfo | null>
+  /** Type a Mac's FileVault password into it over ssh, at `host` on this network. */
+  unlock: (host: string, info: UnlockInfo, password: string) => Promise<UnlockOutcome>
 }
 
-export const realPower = (): PowerDeps => ({ nics: () => ownNics(), magic: sendMagic, restart: restartComputer })
+export const realPower = (): PowerDeps => ({
+  nics: () => ownNics(),
+  magic: sendMagic,
+  restart: restartComputer,
+  authRestart: (pw) => authRestart(pw),
+  unlockInfo: () => ownUnlockInfo(),
+  unlock: (host, info, pw) => unlockOverSsh(host, info, pw)
+})

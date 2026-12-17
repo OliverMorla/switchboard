@@ -15,6 +15,10 @@ import {
   type StorageRow,
   type PushDevice,
   type MachineInfo,
+  type TailnetWarning,
+  type SendJob,
+  type ExitState,
+  type HomeRoutesState,
   type SshHost,
   type SetupReport,
   type SetupSummary,
@@ -347,6 +351,8 @@ class HubClient {
         if (m.me) void resyncPush()
         if (m.me && (m.hub.api ?? 1) >= 14) this.send({ t: 'drops' })
         else useStore.setState({ drops: null })
+        if (m.me?.admin && (m.hub.api ?? 1) >= 17) this.send({ t: 'sends', rid: 0 })
+        else useStore.setState({ sends: [] })
         // Watching the screen, or waiting for it, when the connection went (a phone that slept, or
         // Try again pressed while offline): ask for it again. Not after an answer like "not allowed".
         if (m.me?.admin && samePerson && waitsForScreen(useStore.getState().screen)) this.resumeScreen()
@@ -429,6 +435,19 @@ class HubClient {
         if (m.added && !droppedHere(m.added)) noticeDrop(m.added)
         if (m.rid) this.settle(m.rid, m.items)
         return
+      case 'sends': {
+        // Said once, as each one ends; the list under Machines keeps only what's still going.
+        const before = new Map(useStore.getState().sends.map((j) => [j.id, j.state]))
+        for (const j of m.jobs) {
+          const was = before.get(j.id)
+          if (!was || was === j.state) continue
+          if (j.state === 'sent') toast(j.via === 'taildrop' ? `Sent ${j.name} to ${j.to} with Taildrop` : `${j.name} is in ${j.to}’s Inbox`, 'info')
+          else if (j.state === 'failed') toast(`${j.name} didn’t reach ${j.to}: ${j.error ?? 'it stopped'}`, 'error')
+        }
+        useStore.setState({ sends: m.jobs })
+        if (m.rid) this.settle(m.rid, m.jobs)
+        return
+      }
       case 'dropKeys':
         return this.settle(m.rid, { keys: m.keys, created: m.created })
       case 'broughtBack':
@@ -469,7 +488,7 @@ class HubClient {
         useStore.setState({ pushDevices: m.list })
         return
       case 'machines':
-        return this.settle(m.rid, { machines: m.machines, error: m.error })
+        return this.settle(m.rid, { machines: m.machines, error: m.error, warnings: m.warnings, exit: m.exit, homeRoutes: m.homeRoutes })
       case 'pairRemote':
         return this.settle(m.rid, { token: m.token, error: m.error })
       case 'setupPreview':
@@ -854,7 +873,7 @@ class HubClient {
   }
 
   /** Other computers on the tailnet, and which run Switchboard. */
-  machines(fresh = false): Promise<{ machines: MachineInfo[]; error?: string } | null> {
+  machines(fresh = false): Promise<{ machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState } | null> {
     return this.request((rid) => ({ t: 'machines', rid, fresh }))
   }
 
@@ -973,6 +992,21 @@ class HubClient {
   /** Text for your other devices. */
   dropText = (text: string): Promise<DropItem[] | null> => this.request((rid) => ({ t: 'dropAdd', rid, text, from: deviceInfo().name, device: deviceInfo().id }))
   dropRemove = (ids: string[]): void => this.send({ t: 'dropRemove', ids })
+  /** Files on their way to your other devices (hub API 17); updates come by themselves after. */
+  sends = (): Promise<SendJob[] | null> => this.request((rid) => ({ t: 'sends', rid }))
+  /** Inbox files to another of your devices, by its name in Machines. */
+  sendDrops = (to: string, ids: string[]): Promise<{ message?: string } | null> => this.request((rid) => ({ t: 'sendDrops', rid, to, ids }))
+  sendCancel = (id: string): void => this.send({ t: 'sendCancel', id })
+  sendResume = (id: string): void => this.send({ t: 'sendResume', id })
+  sendDismiss = (id: string): void => this.send({ t: 'sendDismiss', id })
+  /** Route this computer's internet through home (an exit node), or stop. */
+  /** Switch "Use Tailscale subnets" with where this computer is (off at home, on away), or stop. */
+  homeRoutes = (on: boolean): Promise<{ message?: string } | null> => this.request((rid) => ({ t: 'homeRoutes', rid, on }))
+  routeHome = (on: boolean, prefer?: string): Promise<{ message?: string } | null> => this.request((rid) => ({ t: 'routeHome', rid, on, prefer }))
+  /** A file from this device to another of yours: uploaded to this hub, which sends it on. */
+  async sendFile(to: string, file: File, onProgress?: (done: number) => void): Promise<{ id: string; via: 'switchboard' | 'taildrop' }> {
+    return (await this.post(`/send-out?to=${encodeURIComponent(to)}&name=${encodeURIComponent(file.name || 'file')}`, file, onProgress)) as { id: string; via: 'switchboard' | 'taildrop' }
+  }
   /** A file for your other devices, with this device's name on it. */
   async dropFile(file: File, onProgress?: (done: number) => void): Promise<{ id: string; name: string }> {
     const q = `name=${encodeURIComponent(file.name || '')}&type=${encodeURIComponent(file.type || 'application/octet-stream')}&from=${encodeURIComponent(deviceInfo().name)}&device=${encodeURIComponent(deviceInfo().id)}`

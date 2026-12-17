@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronRight, Laptop, Link2, Monitor, PackagePlus, RefreshCw, Server, Smartphone, SquareTerminal } from 'lucide-react'
-import type { MachineInfo, SessionInfo } from '@shared/protocol'
+import { ChevronRight, Laptop, Link2, Monitor, MonitorUp, PackagePlus, RefreshCw, Server, Smartphone, SquareTerminal } from 'lucide-react'
+import type { ExitState, HomeRoutesState, MachineInfo, SessionInfo, TailnetWarning } from '@shared/protocol'
+import { HomeRoutes, RouteHome } from '@/components/RouteHome'
+import { TailnetWarnings } from '@/components/TailnetHealth'
+import { SendsList } from '@/components/SendTo'
+import { openSendTo } from '@/lib/drops'
+import { machineHealth } from '@/lib/tailnet'
 import { hub } from '@/lib/client'
 import { resolveTarget, savedHubs, saveHubs, setActiveHubId, type HubTarget } from '@/lib/hubs'
 import { isDesktop, openOutside } from '@/lib/platform'
 import { useCanSsh } from '@/lib/ssh'
 import { toast, useStore } from '@/lib/store'
 import { SendSetup } from '@/components/SendSetup'
-import { RestartComputer, WakeMachine } from '@/components/Power'
+import { RestartComputer, UnlockMachine, WakeMachine } from '@/components/Power'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -81,11 +86,16 @@ export function Machines() {
   const [open, setOpen] = useState(() => localStorage.getItem('sb.machines') !== 'closed')
   const [list, setList] = useState<MachineInfo[] | null>(null)
   const [error, setError] = useState<string | undefined>()
+  const [warnings, setWarnings] = useState<TailnetWarning[]>([])
+  const [exit, setExit] = useState<ExitState | undefined>()
+  const [homeRoutes, setHomeRoutes] = useState<HomeRoutesState | undefined>()
   const [peeks, setPeeks] = useState<Record<string, Peek>>({})
   const [expanded, setExpanded] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [sendTo, setSendTo] = useState<MachineInfo | null>(null)
   const admin = useStore((s) => !!s.me?.admin)
+  const canSend = useStore((s) => !!s.me?.admin && (s.hub?.api ?? 1) >= 17)
+  const [dropOn, setDropOn] = useState<string | null>(null)
   const canSsh = useCanSsh()
 
   const load = useCallback(async (fresh = false): Promise<void> => {
@@ -95,6 +105,9 @@ export function Machines() {
     if (fresh) setBusy(false)
     if (!r) return
     setError(r.error)
+    setWarnings(r.warnings ?? [])
+    setExit(r.exit)
+    setHomeRoutes(r.homeRoutes)
     const others = r.machines.filter((m) => !/ios|android/i.test(m.os) || m.switchboard)
     setList(others)
     for (const m of others) {
@@ -170,6 +183,10 @@ export function Machines() {
         {open && (
           <motion.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease }}>
             {error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">{error}</p>}
+            <TailnetWarnings warnings={warnings} />
+            <SendsList compact />
+            {exit && admin && <RouteHome exit={exit} onChanged={() => void load(true)} />}
+            {homeRoutes && admin && <HomeRoutes state={homeRoutes} onChanged={() => void load(true)} />}
             {list === null && !error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">Looking on your tailnet…</p>}
             {list?.length === 0 && <p className="px-3 pb-2 text-[0.75rem] text-smoke">No other computers on your tailnet.</p>}
             {list?.map((m) => {
@@ -179,6 +196,7 @@ export function Machines() {
               const lines = pk?.state === 'ok' ? pk.lines : []
               const live = lines.filter(running)
               const isOpen = expanded === m.name
+              const receives = canSend && m.online && !m.tags?.length && (!!m.switchboard || !!m.taildrop)
               const sub = !m.online
                 ? 'Offline'
                 : !m.switchboard
@@ -196,10 +214,24 @@ export function Machines() {
                           : 'Checking…'
               return (
                 <div key={m.name}>
-                  <div className="flex items-center gap-0.5">
+                  <div
+                    className={`flex items-center gap-0.5 rounded-[9px] ${dropOn === m.name ? 'bg-raise shadow-[inset_0_0_0_1px_var(--color-flame)]' : ''}`}
+                    onDragOver={(e) => {
+                      if (!receives || !e.dataTransfer.types.includes('Files')) return
+                      e.preventDefault()
+                      setDropOn(m.name)
+                    }}
+                    onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropOn(null)}
+                    onDrop={(e) => {
+                      setDropOn(null)
+                      if (!receives || !e.dataTransfer.files.length) return
+                      e.preventDefault()
+                      openSendTo({ files: [...e.dataTransfer.files], to: m.name })
+                    }}
+                  >
                   <button
                     className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise`}
-                    title={m.dnsName}
+                    title={[m.dnsName, machineHealth(m)?.title].filter(Boolean).join('\n')}
                     aria-expanded={m.switchboard ? isOpen || expanded === `pin:${m.name}` : undefined}
                     onClick={() =>
                       m.switchboard && saved && pk?.state !== 'auth'
@@ -215,11 +247,19 @@ export function Machines() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className={`block truncate text-[0.8125rem] ${m.online ? 'text-chalk' : 'text-fog'}`}>{m.name}</span>
-                      <span className="block truncate text-[0.71875rem] text-smoke">{sub}</span>
+                      <span className="block truncate text-[0.71875rem] text-smoke">
+                        {sub}
+                        {machineHealth(m) && <span className={machineHealth(m)!.bad ? 'text-flame-ink' : undefined}> · {machineHealth(m)!.text}</span>}
+                      </span>
                     </span>
                     {m.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
                     {m.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
                   </button>
+                  {receives && (
+                    <button className="icon-btn flex-none" aria-label={`Send files to ${m.name}`} title={`Send files to ${m.name}${m.switchboard ? '' : ' with Taildrop'} (or drop them here)`} onClick={() => openSendTo({ to: m.name })}>
+                      <MonitorUp size={15} />
+                    </button>
+                  )}
                   {canSsh && m.online && m.ssh && (
                     <button className="icon-btn flex-none" aria-label={`Open a terminal on ${m.name}`} title={`Open a terminal on ${m.name} (ssh ${m.ssh.host})`} onClick={() => void hub.openSsh(m.ssh!)}>
                       <SquareTerminal size={15} />
@@ -255,14 +295,15 @@ export function Machines() {
                           </button>
                         )}
                         {admin && pk?.state === 'ok' && m.switchboard && savedFor(m) && (
-                          <RestartComputer name={m.name} live={live.length} remote={{ url: m.switchboard.url, token: savedFor(m)!.token }} compact />
+                          <RestartComputer name={m.name} live={live.length} remote={{ url: m.switchboard.url, token: savedFor(m)!.token }} compact fileVault={m.fileVault} />
                         )}
                       </motion.div>
                     )}
                   </AnimatePresence>
-                  {admin && !m.online && m.wake && (
+                  {admin && !m.online && (m.wake || m.unlock) && (
                     <div className="pl-6">
                       <WakeMachine m={m} />
+                      <UnlockMachine m={m} />
                     </div>
                   )}
                 </div>

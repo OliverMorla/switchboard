@@ -329,7 +329,7 @@ export function AboutTab() {
             </div>
           </div>
           <div className="mt-2">
-            <RestartComputer name={info.hostname} live={info.live} />
+            <RestartComputer name={info.hostname} live={info.live} fileVault={info.fileVault} />
           </div>
         </div>
       )}

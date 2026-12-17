@@ -1,6 +1,9 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { which } from './env'
+import { peerHealth, tailnetWarnings, type PeerHealth, type TailnetWarning } from './tailnet-health'
+import { parseWhois, type WhoisInfo } from './tailnet-id'
+import { isRouter, parseBool, sharedSubnets } from './home-routes'
 
 function binary(): string | null {
   if (process.env.SB_TAILSCALE) return process.env.SB_TAILSCALE
@@ -13,11 +16,21 @@ function binary(): string | null {
   return which('tailscale') ?? (fs.existsSync('/mnt/c/Program Files/Tailscale/tailscale.exe') ? '/mnt/c/Program Files/Tailscale/tailscale.exe' : null)
 }
 
+/**
+ * The environment to run the Tailscale CLI with. On macOS the Standalone app's CLI is the app's own
+ * binary: started without a terminal (Switchboard from launchd, Finder or `open`), it tries to start
+ * the GUI instead, prints "The Tailscale GUI failed to start…" and exits 0. TAILSCALE_BE_CLI=1 makes
+ * it answer as the CLI. Every call to the binary goes through this.
+ */
+export function cliEnv(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return platform === 'darwin' ? { ...env, TAILSCALE_BE_CLI: '1' } : env
+}
+
 function run(args: string[], timeout = 15000): Promise<{ ok: boolean; out: string }> {
   const bin = binary()
   if (!bin) return Promise.resolve({ ok: false, out: 'Tailscale is not installed on this machine.' })
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(bin, args, { timeout, windowsHide: true, env: cliEnv() }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: `${stdout ?? ''}${stderr ?? ''}`.trim() || (err?.message ?? '') })
     })
   })
@@ -28,10 +41,29 @@ export interface TailnetSelf {
   ip?: string
   /** The Tailscale account this machine is signed in to (you@example.com). */
   login?: string
-  peers: { name: string; os: string; online: boolean; dnsName?: string; ips?: string[] }[]
+  peers: ({ name: string; os: string; online: boolean; dnsName?: string; ips?: string[] } & PeerHealth)[]
+  /** What's wrong or worth knowing (key expiring, update, Tailscale's own warnings), worst first. */
+  warnings?: TailnetWarning[]
+  /** This computer's own key expiry (ms), when it has one. */
+  keyExpiry?: number
+  /** This computer is an exit node for the others. */
+  offersExit?: boolean
+  /** The exit node this computer uses now, if any: online false means its traffic is stopped. */
+  exitActive?: { name?: string; online: boolean }
+  /** IPv4 networks your machines share through Tailscale (subnet routes). */
+  sharedSubnets?: string[]
+  /** This computer shares a network itself (a subnet router). */
+  router?: boolean
 }
 
 export type TailnetProblem = { error: string; fix?: 'install' | 'login' | 'up'; actionUrl?: string }
+
+/** The installed Tailscale's version (`tailscale version`), for Setup; null when it isn't installed. */
+export async function tailscaleVersion(): Promise<string | null> {
+  if (!binary()) return null
+  const r = await run(['version'], 10000)
+  return r.out.match(/\d+\.\d+\.\d+/)?.[0] ?? 'installed'
+}
 
 /** Tailscale's BackendState, said plainly, with what Switchboard can do about it. */
 export function stateProblem(state: string): TailnetProblem {
@@ -74,11 +106,29 @@ export async function tailnetStatus(): Promise<TailnetSelf | TailnetProblem> {
         os: p.OS,
         online: !!p.Online,
         dnsName: p.DNSName ? String(p.DNSName).replace(/\.$/, '') : undefined,
-        ips: Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs.map(String) : undefined
-      }))
+        ips: Array.isArray(p.TailscaleIPs) ? p.TailscaleIPs.map(String) : undefined,
+        ...peerHealth(p as unknown as Record<string, unknown>)
+      })),
+      warnings: tailnetWarnings(j),
+      sharedSubnets: sharedSubnets(j),
+      router: isRouter(j),
+      offersExit: Array.isArray(self.AllowedIPs) && (self.AllowedIPs as unknown[]).includes('0.0.0.0/0'),
+      exitActive: j.ExitNodeStatus
+        ? {
+            online: !!j.ExitNodeStatus.Online,
+            name: (() => {
+              const p = Object.values((j.Peer ?? {}) as Record<string, { ID?: string; ExitNode?: boolean; HostName?: string; DNSName?: string }>).find((x) => x.ExitNode || x.ID === j.ExitNodeStatus.ID)
+              return p ? (p.DNSName ? String(p.DNSName).split('.')[0] : p.HostName) : undefined
+            })()
+          }
+        : undefined,
+      keyExpiry: typeof self.KeyExpiry === 'string' && Date.parse(self.KeyExpiry) > 0 ? Date.parse(self.KeyExpiry) : undefined
     }
   } catch {
-    return { error: 'Could not read Tailscale status.' }
+    // Not JSON: say what it said instead (the first line), which is what someone can act on.
+    const first = r.out.split('\n').find((l) => l.trim())?.trim().slice(0, 200)
+    if (first && /GUI failed to start/i.test(first)) return { error: `Tailscale answered as its app instead of its command line: ${first}` }
+    return { error: first ? `Tailscale said: ${first}` : 'Tailscale said nothing about its status.' }
   }
 }
 
@@ -105,7 +155,7 @@ export function tailscaleSignIn(step: 'login' | 'up', done: (ok: boolean) => voi
     const answer = (r: { ok: boolean; url?: string; error?: string }): void => {
       if (!answered) (answered = true), resolve(r)
     }
-    const p = spawn(bin, [step], { windowsHide: true })
+    const p = spawn(bin, [step], { windowsHide: true, env: cliEnv() })
     const kill = setTimeout(() => p.kill(), 5 * 60_000)
     const read = (d: Buffer): void => {
       out += d.toString()
@@ -127,15 +177,85 @@ export function tailscaleSignIn(step: 'login' | 'up', done: (ok: boolean) => voi
   return signing
 }
 
-/** The Tailscale account behind a tailnet address (the device calling the hub directly). */
-export async function whoisLogin(ip: string): Promise<string | undefined> {
+/** Who a tailnet address is: its account (none for tagged machines), tags and machine name. */
+export async function whois(ip: string): Promise<WhoisInfo | undefined> {
+  if (!/^[0-9a-fA-F:.]{2,45}$/.test(ip)) return undefined
   const r = await run(['whois', '--json', ip], 5000)
   if (!r.ok) return undefined
   try {
-    return (JSON.parse(r.out).UserProfile?.LoginName as string | undefined) || undefined
+    return parseWhois(JSON.parse(r.out))
   } catch {
     return undefined
   }
+}
+
+/** The Tailscale account behind a tailnet address (the device calling the hub directly). */
+export async function whoisLogin(ip: string): Promise<string | undefined> {
+  return (await whois(ip))?.login
+}
+
+/** A path the Tailscale CLI can open: Windows' tailscale.exe, called from WSL, needs a Windows path. */
+function cliPath(bin: string, file: string): string {
+  if (process.platform !== 'linux' || !/\.exe$/i.test(bin) || !file.startsWith('/')) return file
+  try {
+    return execFileSync('wslpath', ['-w', file], { encoding: 'utf8', timeout: 5000 }).trim() || file
+  } catch {
+    return file
+  }
+}
+
+/**
+ * Send files with Taildrop (`tailscale file cp`) to one of your devices, for those without
+ * Switchboard (a phone). `target` is its tailnet address or name. Tailscale resumes on its own
+ * where it can (not into a Mac or an iPhone). `onPercent` gets what the CLI reports, if anything.
+ */
+export function taildropSend(files: string[], target: string, o: { signal?: AbortSignal; onPercent?: (p: number) => void } = {}): Promise<{ ok: boolean; error?: string }> {
+  const bin = binary()
+  if (!bin) return Promise.resolve({ ok: false, error: 'Tailscale isn’t installed on this computer.' })
+  if (!/^[\w.:-]{1,253}$/.test(target)) return Promise.resolve({ ok: false, error: 'That isn’t a device on your tailnet.' })
+  return new Promise((resolve) => {
+    let out = ''
+    const p = spawn(bin, ['file', 'cp', '--update-interval=1s', ...files.map((f) => cliPath(bin, f)), `${target}:`], { windowsHide: true, env: cliEnv() })
+    const stop = (): void => void p.kill()
+    o.signal?.addEventListener('abort', stop, { once: true })
+    const read = (d: Buffer): void => {
+      const s = d.toString()
+      out = (out + s).slice(-4000)
+      const pct = [...s.matchAll(/(\d{1,3}(?:\.\d+)?)%/g)].pop()?.[1]
+      if (pct) o.onPercent?.(Math.min(100, Number(pct)))
+    }
+    p.stdout.on('data', read)
+    p.stderr.on('data', read)
+    p.on('error', (e) => resolve({ ok: false, error: e.message }))
+    p.on('close', (code) => {
+      o.signal?.removeEventListener('abort', stop)
+      if (o.signal?.aborted) return resolve({ ok: false, error: 'Cancelled.' })
+      if (code === 0) return resolve({ ok: true })
+      const why = out.trim().split('\n').filter((l) => !/%/.test(l)).pop()
+      resolve({ ok: false, error: why ? `Tailscale said: ${why.slice(0, 200)}` : 'Taildrop didn’t send it.' })
+    })
+  })
+}
+
+/**
+ * Send this computer's internet traffic through an exit node (its tailnet address), keeping the
+ * local network reachable; `null` stops. Changes Tailscale's settings on this computer.
+ */
+export async function setExitNode(address: string | null): Promise<{ ok: boolean; error?: string }> {
+  if (address !== null && !/^[0-9a-fA-F:.]{2,45}$/.test(address)) return { ok: false, error: 'That isn’t an exit node on your tailnet.' }
+  const r = await run(address ? ['set', `--exit-node=${address}`, '--exit-node-allow-lan-access=true'] : ['set', '--exit-node='], 15000)
+  return r.ok ? { ok: true } : { ok: false, error: r.out.split('\n')[0]?.slice(0, 200) || 'Tailscale said no.' }
+}
+
+/** "Use Tailscale subnets" (accept-routes) on this computer: true, false, or undefined when unknown. */
+export async function acceptRoutes(): Promise<boolean | undefined> {
+  const r = await run(['get', 'accept-routes'], 8000)
+  return r.ok ? parseBool(r.out) : undefined
+}
+
+export async function setAcceptRoutes(on: boolean): Promise<{ ok: boolean; error?: string }> {
+  const r = await run(['set', `--accept-routes=${on}`], 15000)
+  return r.ok ? { ok: true } : { ok: false, error: r.out.split('\n')[0]?.slice(0, 200) || 'Tailscale said no.' }
 }
 
 /** Publish the hub on the tailnet only (never Funnel) with Tailscale's HTTPS certificate. */

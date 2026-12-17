@@ -8,6 +8,7 @@ import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
 import { diag, watchSelf } from './hub/diag'
 import { hostInstall, hostState, hostUninstall } from './host'
+import { appBundle, LAUNCH_AGENT_LABEL, launchAgentPlist, loginItemNeedsApproval, loginItemOn } from './login-item'
 import { dictateAnywhere, toggleDictation, stopInput } from './input'
 import { setHelperDir } from './winhelper'
 import { setSystemMic } from './mic'
@@ -437,8 +438,28 @@ function registerIpc(): void {
   ipcMain.handle('sb:soundSettings', () => (isWin ? shell.openExternal('ms-settings:sound') : process.platform === 'darwin' ? shell.openExternal('x-apple.systempreferences:com.apple.Sound-Settings.extension?input') : undefined))
   ipcMain.handle('sb:system-mic', (_e, name: unknown) => setSystemMic(name))
   ipcMain.handle('sb:login-item', (_e, on?: unknown) => {
+    // macOS: a LaunchAgent (see login-item.ts). Only written here; launchd reads it at the next sign-in.
+    const bundle = process.platform === 'darwin' ? appBundle(process.execPath) : null
+    if (bundle) {
+      const file = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LAUNCH_AGENT_LABEL}.plist`)
+      if (on === true) {
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, launchAgentPlist(bundle), { mode: 0o644 })
+        // An old SMAppService entry would open a second copy at sign-in.
+        if (app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: false })
+      } else if (on === false) fs.rmSync(file, { force: true })
+      try {
+        return fs.readFileSync(file, 'utf8').includes(bundle)
+      } catch {
+        return false
+      }
+    }
+    // On Windows, turning it on also turns it back on in Task Manager → Startup (`enabled` defaults to true).
     if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on, args: ['--background'] })
-    return app.getLoginItemSettings({ args: ['--background'] }).openAtLogin
+    const s = app.getLoginItemSettings({ args: ['--background'] })
+    // macOS asks you to allow a new login item: take you to where you allow it.
+    if (on === true && loginItemNeedsApproval(process.platform, s)) void shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension')
+    return loginItemOn(process.platform, s)
   })
   ipcMain.handle('sb:stop-hub', () => stopHub())
   // Sign-in screen access (Switchboard Host). Turning it on or off asks Windows for permission once.

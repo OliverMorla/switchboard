@@ -27,7 +27,9 @@ describe('what a passkey session and `sb` may do', () => {
 
   it('refuses a passkey session the computer’s settings and what lines run, and lets it work', () => {
     for (const t of ['setAutoContinue', 'remoteAdd', 'setPerf', 'setMemory', 'restartComputer', 'setOptions', 'setPairPin', 'saveProfiles', 'resetPairing'] as const) expect(refusal(PASSKEY, t)).toMatch(/Sign in with your PIN/)
-    for (const t of ['approve', 'pushSubscribe', 'create', 'input', 'savePerson', 'stopAll', 'screen', 'wake', 'setPin', 'passkeyRemove', 'passkeyStart'] as const) expect(refusal(PASSKEY, t)).toBeNull()
+    for (const t of ['approve', 'pushSubscribe', 'create', 'input', 'savePerson', 'stopAll', 'screen', 'wake', 'unlockMachine', 'setPin', 'passkeyRemove', 'passkeyStart'] as const) expect(refusal(PASSKEY, t)).toBeNull()
+    // A Mac's password is typed by a person, never by an agent.
+    expect(refusal(SB, 'unlockMachine')).not.toBeNull()
     // A PIN session may do all of it.
     for (const t of PIN_SESSION_ONLY) expect(refusal(PIN, t)).toBeNull()
   })

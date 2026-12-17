@@ -135,3 +135,12 @@ export function groupColor(hex) {
   }
   return best
 }
+
+/**
+ * Chrome's answer when the debugger can't be used on a tab because another extension has a frame in
+ * the page (a shopping, password or wallet helper): attaching is refused, or an attached session is
+ * dropped the moment such a frame loads. Then the extension works through page scripts instead.
+ */
+export function debuggerBlocked(message) {
+  return /chrome-extension:\/\/ URL of different extension|Debugger is not attached|Detached while handling command/i.test(String(message ?? ''))
+}

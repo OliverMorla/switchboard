@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Command, defaultFilter } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Inbox as InboxIcon, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck, Zap } from 'lucide-react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Inbox as InboxIcon, MonitorUp, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck, Zap } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -21,7 +21,7 @@ import { closePane, effectiveFont, setFontSize, showSession, splitPane, toast, u
 import { openRemoved } from './Removed'
 import { resumeAll } from './GroupMemory'
 import { openWsl, useCanWsl } from '@/lib/wsl'
-import { openDrops } from '@/lib/drops'
+import { openDrops, openSendTo } from '@/lib/drops'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
@@ -413,6 +413,12 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                 <Command.Item value="inbox send phone files photos notes drop share text link between devices" onSelect={run(openDrops)}>
                   <InboxIcon size={15} className="text-smoke" />
                   <span className="flex-1">Inbox</span>
+                </Command.Item>
+              )}
+              {host?.api !== undefined && host.api >= 17 && me?.admin && (
+                <Command.Item value="send files to another device computer laptop mac phone iphone airdrop taildrop transfer" onSelect={run(() => openSendTo())}>
+                  <MonitorUp size={15} className="text-smoke" />
+                  <span className="flex-1">Send files to another device…</span>
                 </Command.Item>
               )}
               <Command.Item value="chats resume past claude codex conversation open history" onSelect={run(() => useStore.setState({ history: '', historyTab: 'chats' }))}>

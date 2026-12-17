@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft, Check, Copy, Download, ExternalLink, FileText, KeyRound, Paperclip, Send, Smartphone, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Download, ExternalLink, FileText, KeyRound, MonitorUp, Paperclip, Send, Smartphone, Trash2, X } from 'lucide-react'
 import type { DropItem, DropKeyInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
-import { dropLabel, isImage, isLink, markDropsSeen, sizeText } from '@/lib/drops'
+import { dropLabel, isImage, isLink, markDropsSeen, openSendTo, sizeText } from '@/lib/drops'
+import { SendsList } from '@/components/SendTo'
 import { ago } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 
@@ -72,10 +73,12 @@ function Dialog() {
 
 function List({ items, onShortcut }: { items: DropItem[] | null; onShortcut: () => void }) {
   const [clear, setClear] = useState(false)
+  const canSend = useCanSend()
   return (
     <>
       <Composer />
       <div className="min-h-[140px] flex-1 overflow-y-auto px-3 pb-3" aria-live="polite">
+        <SendsList />
         {!items ? (
           <p className="px-3 py-5 text-[0.875rem] text-fog" aria-busy="true">
             Looking…
@@ -106,6 +109,11 @@ function List({ items, onShortcut }: { items: DropItem[] | null; onShortcut: () 
             <button className="btn btn-ghost !h-9 -ml-3" onClick={onShortcut}>
               <Smartphone size={14} aria-hidden /> Send from iPhone’s Share menu…
             </button>
+            {canSend && (
+              <button className="btn btn-ghost !h-9" onClick={() => openSendTo()}>
+                <MonitorUp size={14} aria-hidden /> Send to another device…
+              </button>
+            )}
             <span className="flex-1" />
             {!!items?.length && (
               <button className="btn btn-ghost !h-9" onClick={() => setClear(true)}>
@@ -193,7 +201,11 @@ function Composer() {
   )
 }
 
+/** Sending to your other devices: the computer's owner, on a hub that can (API 17). */
+const useCanSend = (): boolean => useStore((s) => !!s.me?.admin && (s.hub?.api ?? 1) >= 17)
+
 function Row({ it }: { it: DropItem }) {
+  const canSend = useCanSend()
   const [copied, setCopied] = useState(false)
   const [more, setMore] = useState(false)
   const copy = (): void =>
@@ -245,6 +257,11 @@ function Row({ it }: { it: DropItem }) {
         {isLink(it) && (
           <button className="icon-btn" aria-label={copied ? 'Copied' : 'Copy the link'} title="Copy" onClick={copy}>
             {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
+          </button>
+        )}
+        {canSend && it.kind === 'file' && (
+          <button className="icon-btn" aria-label={`Send ${it.name} to another device`} title="Send to another device" onClick={() => openSendTo({ dropIds: [it.id] })}>
+            <MonitorUp size={15} />
           </button>
         )}
         <button className="icon-btn" aria-label={`Remove ${dropLabel(it)}`} title="Remove" onClick={() => hub.dropRemove([it.id])}>

@@ -6,6 +6,9 @@ import { toast, useStore } from './store'
 
 const SEEN = 'sb.dropsSeen'
 
+/** Open "Send to…" (hub API 17): with files from this device, Inbox items, or nothing yet (it asks for files). */
+export const openSendTo = (o: { files?: File[]; dropIds?: string[]; to?: string } = {}): void => useStore.setState({ sendTo: o })
+
 export const openDrops = (): void => {
   useStore.setState({ dropsOpen: true })
   markDropsSeen()

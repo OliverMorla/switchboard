@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { PATH_HINT, PATH_LABEL, PATH_SHORT, type NetPath } from '@/lib/netpath'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ChevronDown,
@@ -86,6 +87,8 @@ function Viewer() {
     localStorage.setItem(STATS, v ? '1' : '0')
   }
   const [stats, setStats] = useState<StreamStats | null>(null)
+  /** What the stream runs over (local network, Tailscale…), for the pill. */
+  const [path, setPath] = useState<NetPath | undefined>()
   /** Phones: how far the picture is zoomed in (1 = the whole screen). */
   const [zoom, setZoom] = useState(1)
   const [sharpOn, setSharpOn] = useState(false)
@@ -133,7 +136,10 @@ function Viewer() {
         v = stream.current = new ViewerStream(hub.screenSignal)
         v.attach(vid.current, cvs.current)
         // Only while they're on screen: a re-render a second is work the picture doesn't need.
-        v.onStats = (x) => showStatsRef.current && setStats(x)
+        v.onStats = (x) => {
+          if (x.path) setPath(x.path)
+          if (showStatsRef.current) setStats(x)
+        }
         v.onSharp = (on) => {
           setSharpOn(on)
           if (on) setHasFrame(true)
@@ -177,6 +183,7 @@ function Viewer() {
     setSharpOn(false)
     setHasFrame(false)
     setStats(null)
+    setPath(undefined)
     // Coming back to the same screen keeps the zoom; a new session starts whole.
     if (!useStore.getState().screen?.resuming) setZoom(1)
   }, [st.viewing])
@@ -463,13 +470,18 @@ function Viewer() {
               layout="position"
               className="flex h-9 min-w-0 items-center gap-2 rounded-full pr-2.5 pl-3 text-[0.78125rem] font-medium pointer-coarse:h-11"
               aria-expanded={false}
-              aria-label={`${status}. Show controls`}
+              aria-label={`${status}${path ? `, over ${PATH_LABEL[path]}` : ''}. Show controls`}
               onClick={() => (setBar(true), poke())}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
             >
               <span className={`h-2 w-2 flex-none rounded-full ${st.viewing ? 'bg-success' : 'bg-white/50'}`} />
               <span className="max-w-[42vw] truncate">{status}</span>
+              {path && st.viewing && (
+                <span className="flex-none rounded-full bg-white/12 px-2 py-0.5 text-[0.6875rem] font-medium" title={PATH_HINT[path]} aria-hidden>
+                  {PATH_SHORT[path]}
+                </span>
+              )}
               <ChevronDown size={15} className="flex-none opacity-80" aria-hidden />
             </motion.button>
           ) : (

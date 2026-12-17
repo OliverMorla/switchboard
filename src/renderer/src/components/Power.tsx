@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Power, RotateCw } from 'lucide-react'
+import { LockOpen, Power, RotateCw } from 'lucide-react'
 import type { MachineInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { toast } from '@/lib/store'
@@ -8,18 +8,23 @@ import { toast } from '@/lib/store'
  * "Restart…", then a confirmation that says how many lines are running. Without `remote` it
  * restarts the computer this hub runs on; with it, a paired machine (through this hub).
  */
-export function RestartComputer({ name, live, remote, compact }: { name: string; live: number; remote?: { url: string; token: string }; compact?: boolean }) {
+export function RestartComputer({ name, live, remote, compact, fileVault }: { name: string; live: number; remote?: { url: string; token: string }; compact?: boolean; fileVault?: boolean }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   /** What the other machine said when it wants its PIN. */
   const [wantsPin, setWantsPin] = useState<string | null>(null)
   const [pin, setPin] = useState('')
+  /** A Mac with FileVault: come back signed in (fdesetup authrestart), with its password. */
+  const [signedIn, setSignedIn] = useState(true)
+  const [password, setPassword] = useState('')
+  const auth = !!fileVault && signedIn
 
   const go = async (): Promise<void> => {
     setBusy(true)
-    const r = await hub.ask((rid) => ({ t: 'restartComputer', rid, ...(remote ? { url: remote.url, token: remote.token } : {}), ...(pin ? { pin } : {}) }))
+    const r = await hub.ask((rid) => ({ t: 'restartComputer', rid, ...(remote ? { url: remote.url, token: remote.token } : {}), ...(pin ? { pin } : {}), ...(auth && password ? { authPassword: password } : {}) }))
     setBusy(false)
     setPin('')
+    setPassword('')
     if (r?.needsPin) return setWantsPin(r.message ?? 'It needs your PIN.')
     setWantsPin(null)
     setAsking(false)
@@ -40,6 +45,20 @@ export function RestartComputer({ name, live, remote, compact }: { name: string;
         {live ? 'They stop now and pick up again when it’s back, if “Pick lines up after a crash or reboot” is on there. ' : ''}
         Unsaved work in other apps there may be lost.
       </p>
+      {fileVault && (
+        <div className="mt-3 grid gap-2">
+          <label className="flex items-start gap-2.5 text-[0.75rem] leading-relaxed text-fog">
+            <input type="checkbox" className="mt-0.5" checked={signedIn} onChange={(e) => setSignedIn(e.target.checked)} />
+            <span>Come back signed in. Otherwise FileVault stops the Mac at its unlock screen, where Tailscale and Switchboard can’t start.</span>
+          </label>
+          {signedIn && (
+            <label className="grid gap-1 text-[0.75rem] text-fog">
+              {name}’s password (for this restart only, not kept)
+              <input type="password" autoComplete="off" className="field w-full" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && password && void go()} />
+            </label>
+          )}
+        </div>
+      )}
       {wantsPin && <OtherPin said={wantsPin} value={pin} onChange={setPin} onEnter={() => void go()} />}
       <div className="mt-3 flex justify-end gap-2">
         <button
@@ -49,11 +68,12 @@ export function RestartComputer({ name, live, remote, compact }: { name: string;
             setAsking(false)
             setWantsPin(null)
             setPin('')
+            setPassword('')
           }}
         >
           Cancel
         </button>
-        <button className="btn btn-danger !h-8" disabled={busy || (!!wantsPin && pin.length < 4)} onClick={() => void go()}>
+        <button className="btn btn-danger !h-8" disabled={busy || (!!wantsPin && pin.length < 4) || (auth && !password)} onClick={() => void go()}>
           {busy ? 'Restarting…' : 'Restart'}
         </button>
       </div>
@@ -98,5 +118,69 @@ export function WakeMachine({ m }: { m: MachineInfo }) {
     <button className="flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk" disabled={busy} onClick={() => void wake()} title={`Sends a Wake-on-LAN packet from ${m.wake.via}`}>
       <Power size={13} aria-hidden /> {busy ? 'Waking…' : `Wake ${m.name}`}
     </button>
+  )
+}
+
+/**
+ * Under a Mac in Machines that may be sitting at its FileVault unlock screen after a restart
+ * (macOS 26+): type its password here and a computer on its home network types it into the Mac
+ * over ssh. The password goes once and is kept nowhere.
+ */
+export function UnlockMachine({ m }: { m: MachineInfo }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [password, setPassword] = useState('')
+  if (!m.unlock) return null
+  if (!m.unlock.via) return <p className="px-3 pb-2 text-[0.71875rem] leading-relaxed text-smoke">{m.unlock.why}</p>
+  const go = async (): Promise<void> => {
+    if (!password || busy) return
+    setBusy(true)
+    const r = await hub.ask((rid) => ({ t: 'unlockMachine', rid, name: m.name, password }))
+    setPassword('')
+    setBusy(false)
+    if (r?.message) {
+      toast(r.message)
+      setOpen(false)
+    }
+  }
+  if (!open)
+    return (
+      <button className="flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk" onClick={() => setOpen(true)} title={`Restarted? ${m.unlock.via} can type its FileVault password in over your home network`}>
+        <LockOpen size={13} aria-hidden /> Unlock {m.name} after a restart…
+      </button>
+    )
+  return (
+    <form
+      className="mx-1 my-1 rounded-[11px] bg-raise px-3 py-3 shadow-[inset_0_0_0_1px_var(--color-rail-2)]"
+      aria-label={`Unlock ${m.name}`}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void go()
+      }}
+    >
+      <p className="text-[0.8125rem] text-chalk">Unlock {m.name}?</p>
+      <p className="mt-1 text-[0.75rem] leading-relaxed text-fog">
+        If it restarted, its disk waits for the password before anything starts. {m.unlock.via === 'this computer' ? 'This computer' : m.unlock.via} types it in over your home network, once, and keeps it nowhere. {m.name} then stops at its login window.
+      </p>
+      <label className="mt-3 grid gap-1 text-[0.75rem] text-fog">
+        {m.name}’s password
+        <input type="password" autoComplete="off" autoFocus className="field w-full" value={password} onChange={(e) => setPassword(e.target.value)} />
+      </label>
+      <div className="mt-3 flex justify-end gap-2">
+        <button
+          type="button"
+          className="btn btn-ghost !h-8"
+          onClick={() => {
+            setOpen(false)
+            setPassword('')
+          }}
+        >
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary !h-8" disabled={busy || !password}>
+          {busy ? 'Unlocking…' : 'Unlock'}
+        </button>
+      </div>
+    </form>
   )
 }

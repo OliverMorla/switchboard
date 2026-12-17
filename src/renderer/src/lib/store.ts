@@ -4,7 +4,7 @@ import { isPhone } from './phone'
 import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { DropItem, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
+import type { DropItem, SendJob, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
 export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
@@ -71,6 +71,10 @@ interface State {
   /** The Inbox: what your devices sent each other (hub API 14); null until the hub says. */
   drops: DropItem[] | null
   dropsOpen: boolean
+  /** Files on their way to your other devices (hub API 17). */
+  sends: SendJob[]
+  /** "Send to…" is open: with files picked here, Inbox items, and maybe the device already chosen. */
+  sendTo: { files?: File[]; dropIds?: string[]; to?: string } | null
   /** When this device last looked at the Inbox: newer arrivals from elsewhere count as new. */
   dropsSeenAt: number
   /** Lines picked in the sidebar to act on together, and the one a range starts from. */
@@ -267,6 +271,8 @@ export const useStore = create<State>(() => ({
   childrenOf: null,
   removedOpen: false,
   drops: null,
+  sends: [],
+  sendTo: null,
   dropsOpen: false,
   dropsSeenAt: typeof localStorage !== 'undefined' ? Number(localStorage.getItem('sb.dropsSeen') ?? 0) || 0 : 0,
   picked: [],
