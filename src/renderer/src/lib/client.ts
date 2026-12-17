@@ -30,7 +30,9 @@ import {
   type ScreenInput,
   type StreamSignal,
   type SetupState,
-  type SharedTool
+  type SharedTool,
+  type DropItem,
+  type DropKeyInfo
 } from '@shared/protocol'
 import type { HubTarget } from './hubs'
 import type { Openable } from '@shared/openables'
@@ -41,6 +43,8 @@ import { loadSettings, screenFit, viewerCaps } from './stream'
 import { desktop } from './platform'
 import { dropSession, restorePanes, showSession, toast, useStore } from './store'
 import { canWsl, openWsl } from './wsl'
+import { deviceInfo } from './device'
+import { droppedHere, noticeDrop } from './drops'
 
 export interface TermSink {
   size(): { cols: number; rows: number }
@@ -341,6 +345,8 @@ class HubClient {
         else useStore.setState({ panes: st.panes.map((p) => (p && sessions[p] ? p : null)) })
         openLineFromHash()
         if (m.me) void resyncPush()
+        if (m.me && (m.hub.api ?? 1) >= 14) this.send({ t: 'drops' })
+        else useStore.setState({ drops: null })
         // Watching the screen, or waiting for it, when the connection went (a phone that slept, or
         // Try again pressed while offline): ask for it again. Not after an answer like "not allowed".
         if (m.me?.admin && samePerson && waitsForScreen(useStore.getState().screen)) this.resumeScreen()
@@ -418,6 +424,13 @@ class HubClient {
         return this.settle(m.rid, m.children)
       case 'removed':
         return this.settle(m.rid, m.lines)
+      case 'drops':
+        useStore.setState({ drops: m.items })
+        if (m.added && !droppedHere(m.added)) noticeDrop(m.added)
+        if (m.rid) this.settle(m.rid, m.items)
+        return
+      case 'dropKeys':
+        return this.settle(m.rid, { keys: m.keys, created: m.created })
       case 'broughtBack':
         return this.settle(m.rid, { ids: m.ids, missed: m.missed })
       case 'sshHosts':
@@ -952,6 +965,25 @@ class HubClient {
   clipUrl = (path: string): string => `${this.httpBase}${path}?k=${encodeURIComponent(useStore.getState().hub?.ticket ?? '')}`
 
   /** Sends a file to the computer being viewed (it lands in Downloads\Switchboard). Resolves to the saved name. */
+  // ── The Inbox ──────────────────────────────────────────────────────────────
+
+  /** Text for your other devices. */
+  dropText = (text: string): Promise<DropItem[] | null> => this.request((rid) => ({ t: 'dropAdd', rid, text, from: deviceInfo().name, device: deviceInfo().id }))
+  dropRemove = (ids: string[]): void => this.send({ t: 'dropRemove', ids })
+  /** A file for your other devices, with this device's name on it. */
+  async dropFile(file: File, onProgress?: (done: number) => void): Promise<{ id: string; name: string }> {
+    const q = `name=${encodeURIComponent(file.name || '')}&type=${encodeURIComponent(file.type || 'application/octet-stream')}&from=${encodeURIComponent(deviceInfo().name)}&device=${encodeURIComponent(deviceInfo().id)}`
+    return (await this.post(`/drops?${q}`, file, onProgress)) as { id: string; name: string }
+  }
+  /** Where a file in the Inbox is: shown in place, or (`download`) saved. */
+  dropUrl = (it: DropItem, download = false): string =>
+    `${this.httpBase}/drops/${it.id}/${encodeURIComponent(it.name ?? 'file')}?k=${encodeURIComponent(useStore.getState().hub?.ticket ?? '')}${download ? '&dl' : ''}`
+  /** The address an iPhone Shortcut posts to: this hub as the phone reaches it. */
+  dropEndpoint = (): string => `${this.httpBase}/drop`
+  dropKeys = (): Promise<{ keys: DropKeyInfo[]; created?: { id: string; key: string } } | null> => this.request((rid) => ({ t: 'dropKeys', rid }))
+  dropKeyCreate = (label: string): Promise<{ keys: DropKeyInfo[]; created?: { id: string; key: string } } | null> => this.request((rid) => ({ t: 'dropKeyCreate', rid, label }))
+  dropKeyRemove = (id: string): Promise<{ keys: DropKeyInfo[] } | null> => this.request((rid) => ({ t: 'dropKeyRemove', rid, id }))
+
   async screenUpload(file: File, onProgress?: (done: number) => void): Promise<string> {
     return ((await this.post(`/screen/upload?name=${encodeURIComponent(file.name)}`, file, onProgress)) as { name: string }).name
   }

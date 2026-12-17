@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Pin, PinOff, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
+import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Inbox as InboxIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Pin, PinOff, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { Machines } from './Machines'
@@ -9,6 +9,7 @@ import { useHalfMinute } from '@/lib/clock'
 import { isDesktop, isMac } from '@/lib/platform'
 import { keys } from '@/lib/shortcuts'
 import { lineSubtitle, openGeneral, openLine, setPinned, useCanPin, useKeepsRemoved } from '@/lib/lines'
+import { openDrops, useNewDrops } from '@/lib/drops'
 import { clearPick, pick } from '@/lib/pick'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
 import { folderName, kidsKey, PINNED, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
@@ -67,6 +68,7 @@ export function Rail() {
           <span className="min-w-0 flex-1 truncate text-left">Research</span>
           <Kbd s={{ a: 'research' }} />
         </button>
+        <InboxButton />
         {railTools && (
           <>
         <button
@@ -96,6 +98,29 @@ export function Rail() {
       <ResourceHud />
       <RailFooter />
     </aside>
+  )
+}
+
+/** The Inbox, with how many arrived from your other devices since you last looked. */
+function InboxButton() {
+  const on = useStore((s) => s.drops !== null)
+  const fresh = useNewDrops()
+  if (!on) return null
+  return (
+    <button
+      className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
+      title="Text, links, photos and files sent between your devices"
+      onClick={openDrops}
+    >
+      <InboxIcon size={15} className="text-smoke group-hover:text-fog" />
+      <span className="min-w-0 flex-1 truncate text-left">Inbox</span>
+      {fresh > 0 && (
+        <span className="grid h-5 min-w-5 place-items-center rounded-full bg-flame px-1.5 text-[11px] font-semibold text-on-flame tabular-nums">
+          {fresh}
+          <span className="sr-only"> new</span>
+        </span>
+      )}
+    </button>
   )
 }
 

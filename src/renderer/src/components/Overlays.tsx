@@ -5,6 +5,7 @@ import { ChildrenDialog } from './Children'
 import { CommandPalette } from './CommandPalette'
 import { Preview } from './Files'
 import { History } from './History'
+import { InboxDialog } from './Inbox'
 import { KeyHelp } from './KeyHelp'
 import { RemoteScreen } from './RemoteScreen'
 import { RemovedDialog } from './Removed'
@@ -25,6 +26,7 @@ export function Overlays() {
       <KeyHelp />
       {phone ? <BranchSheet /> : <ChildrenDialog />}
       <RemovedDialog />
+      <InboxDialog />
       <Shots />
       <Preview />
       <RemoteScreen />

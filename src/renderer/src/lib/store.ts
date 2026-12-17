@@ -4,7 +4,7 @@ import { isPhone } from './phone'
 import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
+import type { DropItem, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
 export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
@@ -68,6 +68,11 @@ interface State {
   childrenOf: string | null
   /** The window with lines that left the list. */
   removedOpen: boolean
+  /** The Inbox: what your devices sent each other (hub API 14); null until the hub says. */
+  drops: DropItem[] | null
+  dropsOpen: boolean
+  /** When this device last looked at the Inbox: newer arrivals from elsewhere count as new. */
+  dropsSeenAt: number
   /** Lines picked in the sidebar to act on together, and the one a range starts from. */
   picked: string[]
   pickFrom: string | null
@@ -261,6 +266,9 @@ export const useStore = create<State>(() => ({
   branchPicker: null,
   childrenOf: null,
   removedOpen: false,
+  drops: null,
+  dropsOpen: false,
+  dropsSeenAt: typeof localStorage !== 'undefined' ? Number(localStorage.getItem('sb.dropsSeen') ?? 0) || 0 : 0,
   picked: [],
   pickFrom: null,
   activity: null,

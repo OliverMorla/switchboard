@@ -47,7 +47,8 @@ import {
   type StorageRow,
   type UsageInfo,
   type ResourceInfo,
-  type KitItem
+  type KitItem,
+  type DropItem
 } from '../../shared/protocol'
 import { parseGitStatus, tailText, typedByPerson } from './activity'
 import { AuditLog } from './audit'
@@ -69,6 +70,7 @@ import { titleFile, writeTitle, type LineTitle } from './linetitle'
 import { briefName, buildBrief, handoffDir, pickupMessage, toWslPath, writeBrief } from './handoff'
 import { History } from './history'
 import { Inbox, type InboxReply, type InboxRequest } from './inbox'
+import { Drops } from './drops'
 import { allocName, baseName, checkName } from './names'
 import { Attempts, checkPin, hashPin, myPasskeys, personInfo, PIN_RE, type PersonRecord } from './people'
 import { relyingParty } from './passkeys'
@@ -240,6 +242,14 @@ class Problem extends Error {}
 const fail = (message: string): never => {
   throw new Problem(message)
 }
+/** What a store refuses (too long, too many) is an answer for the person, not a bug. */
+const asked = <T>(f: () => T): T => {
+  try {
+    return f()
+  } catch (e) {
+    return fail((e as Error).message)
+  }
+}
 
 export class Hub extends EventEmitter<HubEvents> {
   readonly config: ConfigStore
@@ -304,6 +314,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private family: Family
   private removed: Removed
   private inbox: Inbox
+  /** The Inbox people see: things sent from one of their devices to another (drops.ts). */
+  private drops: Drops
   private attempts = new Attempts()
   /** Passkeys: challenges, sign-in, adding and removing (passkey-gate.ts). */
   private passkeys = new PasskeyGate<Client>({
@@ -383,6 +395,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.removed = new Removed(path.join(opts.dataDir, 'removed.json'), (id) => this.store.drop(id))
     this.modes = new Modes(modesFile(opts.dataDir), this.modeLines(), os.cpus()[0]?.model ?? '', () => this.hubSoon(), opts.modeSys)
     this.inbox = new Inbox(path.join(opts.dataDir, 'inbox'), (r) => this.onInbox(r))
+    this.drops = new Drops(path.join(opts.dataDir, 'drops'))
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
     this.tools = new Tools(path.join(opts.dataDir, 'tools.yaml'))
     this.spend = new Spend(path.join(opts.dataDir, 'spend.json'))
@@ -611,6 +624,8 @@ export class Hub extends EventEmitter<HubEvents> {
     if (upload && req.method === 'POST' && !upload[2]) return void this.receiveAttachment(req, url, upload[1]!, res)
     if (url.pathname === '/voice/transcribe' && req.method === 'POST') return void this.transcribeHttp(req, url, res)
     if (url.pathname === '/screen/upload' && req.method === 'POST') return void this.receiveUpload(req, url, res)
+    if (url.pathname === '/drops' && req.method === 'POST') return void this.receiveDrop(req, url, res)
+    if (url.pathname === '/drop' && req.method === 'POST') return void this.receiveKeyDrop(req, url, res)
     if (url.pathname === '/pair' && req.method === 'GET') return void this.pairInfo(req, url.searchParams.has('machines'), res)
     if (url.pathname === '/wake') return void this.wakeHttp(req, res)
     if (url.pathname === '/restart' && req.method === 'POST') return void this.restartHttp(req, res)
@@ -624,6 +639,8 @@ export class Hub extends EventEmitter<HubEvents> {
     const file = /^\/file\/([a-f0-9]{10})\/([a-f0-9]{12})(?:\/[^/]*)?$/.exec(url.pathname)
     if (file) return void this.serveFound(file[1]!, file[2]!, url.searchParams.get('k') ?? '', url.searchParams.has('dl'), res)
     if (upload?.[2]) return void this.serveAttachment(upload[1]!, upload[2], url.searchParams.get('k') ?? '', res)
+    const drop = /^\/drops\/([a-f0-9]{12})(?:\/[^/]*)?$/.exec(url.pathname)
+    if (drop) return void this.serveDrop(drop[1]!, url.searchParams.get('k') ?? '', url.searchParams.has('dl'), res)
     const clip = /^\/clip\/([a-f0-9]{16})(?:\/[^/]*)?$/.exec(url.pathname)
     if (clip) return void this.serveClip(clip[1]!, url.searchParams.get('k') ?? '', res)
     this.serveStatic(req, url, res)
@@ -664,6 +681,107 @@ export class Hub extends EventEmitter<HubEvents> {
     this.log('system', 'screen.file', `${viewer.device} sent ${saved} to this computer`, { by: viewer })
     this.toDesktop({ t: 'screenFile', name: saved, path: dest, from: this.screen?.device.name ?? viewer.device })
     reply(200, { name: saved })
+  }
+
+  // ── The Inbox: drops from one of your devices to another ─────────────────────
+
+  /** Everyone gets the new list; `added` is what a device that didn't send it may want to show. */
+  private dropsChanged(personId: string, added?: DropItem): void {
+    this.toPerson(personId, { t: 'drops', items: this.drops.list(personId), ...(added ? { added } : {}) })
+  }
+
+  /** An agent reads files where its own side can: the hub's path (sb turns it into /mnt/c/… in WSL). */
+  private dropsFor(c: Client, personId: string): DropItem[] {
+    const items = this.drops.list(personId)
+    return c.cli ? items.map((it) => ({ ...it, ...(it.kind === 'file' ? { path: this.drops.path(personId, it.id) } : {}) })) : items
+  }
+
+  private noteDrop(personId: string, it: DropItem, by?: Client | string): void {
+    const what = it.kind === 'text' ? (/^https?:\/\/\S+$/.test(it.text ?? '') ? 'a link' : 'some text') : it.name
+    this.log(personId, 'drop.add', `Inbox: ${what} from ${it.from}`, { by })
+    this.dropsChanged(personId, it)
+  }
+
+  /** A file for the Inbox from the app, with the device's sign-in ticket. */
+  private async receiveDrop(req: http.IncomingMessage, url: URL, res: http.ServerResponse): Promise<void> {
+    const reply = (code: number, body: object): void => {
+      req.resume()
+      res.writeHead(code, { ...this.headers, 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(body))
+    }
+    const t = this.tickets.get(url.searchParams.get('k') ?? '')
+    if (!t) return reply(403, { error: 'Sign in again to send files.' })
+    const from = (url.searchParams.get('from') ?? '').slice(0, 60) || 'a device'
+    // The app sends the body as plain text (no CORS preflight), so its real type comes in the address.
+    return this.takeDropFile(req, reply, t.personId, url.searchParams.get('name'), from, url.searchParams.get('type') || 'application/octet-stream', url.searchParams.get('device'))
+  }
+
+  /**
+   * What an iPhone Shortcut (or a script) sends with a drop key: `Authorization: Bearer sbd_…`. Plain
+   * text with no name becomes a note; anything else a file (`?name=` names it). The key adds to
+   * one person's Inbox and does nothing else.
+   */
+  private async receiveKeyDrop(req: http.IncomingMessage, url: URL, res: http.ServerResponse): Promise<void> {
+    const reply = (code: number, body: object): void => {
+      req.resume()
+      res.writeHead(code, { ...this.headers, 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+    }
+    const key = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ''))?.[1] ?? ''
+    const owner = this.drops.keyOwner(key, this.config.data.people.map((p) => p.id))
+    if (!owner) return reply(401, { error: 'That drop key isn’t known here. Make a new one in Switchboard → Inbox.' })
+    const type = String(req.headers['content-type'] ?? '').toLowerCase()
+    const name = url.searchParams.get('name')
+    const size = Number(req.headers['content-length'])
+    if (!name && /^text\/plain\b/.test(type) && Number.isFinite(size) && size <= 512 * 1024) {
+      const parts: Buffer[] = []
+      let got = 0
+      for await (const d of req as AsyncIterable<Buffer>) {
+        got += d.length
+        if (got > 512 * 1024) return reply(413, { error: 'That text is too long.' })
+        parts.push(d)
+      }
+      try {
+        const it = this.drops.addText(owner.personId, Buffer.concat(parts).toString('utf8'), owner.label)
+        this.noteDrop(owner.personId, it, owner.label)
+        return reply(200, { ok: true, id: it.id })
+      } catch (e) {
+        return reply(400, { error: (e as Error).message })
+      }
+    }
+    return this.takeDropFile(req, reply, owner.personId, name, owner.label, type || 'application/octet-stream')
+  }
+
+  private async takeDropFile(req: http.IncomingMessage, reply: (code: number, body: object) => void, personId: string, name: string | null, from: string, type: string, device?: string | null): Promise<void> {
+    const size = Number(req.headers['content-length'])
+    let r: { id: string; name: string; dest: string }
+    try {
+      r = this.drops.reserve(personId, name, type, size)
+    } catch (e) {
+      return reply(/4 GB/.test((e as Error).message) ? 413 : /how big/.test((e as Error).message) ? 411 : 507, { error: (e as Error).message })
+    }
+    const problem = await this.saveBody(req, size, r.dest)
+    if (problem) return reply(400, { error: problem })
+    const it = this.drops.addFile(personId, r, type, size, from, device ?? undefined)
+    this.noteDrop(personId, it, from)
+    reply(200, { ok: true, id: it.id, name: it.name })
+  }
+
+  /** A file from the Inbox: shown when a browser can show it safely (sandboxed), else downloaded. */
+  private async serveDrop(id: string, ticket: string, download: boolean, res: http.ServerResponse): Promise<void> {
+    const t = this.tickets.get(ticket)
+    const file = t ? this.drops.path(t.personId, id) : undefined
+    const st = file ? await fs.promises.stat(file).catch(() => null) : null
+    if (!file || !st?.isFile()) return void res.writeHead(404, this.headers).end()
+    const how = serveAs(file)
+    const name = path.basename(file).slice(13)
+    res.writeHead(200, {
+      ...this.headers,
+      'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
+      'Content-Type': how.type,
+      'Content-Length': st.size,
+      'Content-Disposition': `${how.inline && !download ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Cache-Control': 'private, max-age=86400'
+    })
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res)
   }
 
   /** Writes a request's body to `dest`; returns what went wrong, with nothing left behind. */
@@ -2170,6 +2288,30 @@ export class Hub extends EventEmitter<HubEvents> {
         return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.wsl.restart(m.start === true, { personId: me.id }).catch((e: Error) => fail(e.message)) })
       case 'sshHosts':
         return this.send(c, { t: 'sshHosts', rid: num(m.rid, 0), hosts: !c.remote && me.admin ? await this.sshHosts() : [] })
+      case 'drops':
+        return this.send(c, { t: 'drops', ...(m.rid ? { rid: num(m.rid, 0) } : {}), items: this.dropsFor(c, me.id) })
+      case 'dropAdd': {
+        if (typeof m.text !== 'string') return
+        const from = c.cli ? 'an agent' : (typeof m.from === 'string' && m.from.trim() ? m.from : c.device) || 'a device'
+        const it = asked(() => this.drops.addText(me.id, m.text, from, typeof m.device === 'string' ? m.device : undefined))
+        this.noteDrop(me.id, it, c)
+        if (m.rid) this.send(c, { t: 'drops', rid: num(m.rid, 0), items: this.dropsFor(c, me.id), added: it })
+        return
+      }
+      case 'dropRemove':
+        if (Array.isArray(m.ids) && this.drops.remove(me.id, m.ids.filter((x): x is string => typeof x === 'string').slice(0, 300))) this.dropsChanged(me.id)
+        return
+      case 'dropKeys':
+        return this.send(c, { t: 'dropKeys', rid: num(m.rid, 0), keys: this.drops.keys(me.id) })
+      case 'dropKeyCreate': {
+        if (c.cli) fail('Only you can make a drop key, from Switchboard itself.')
+        const made = asked(() => this.drops.createKey(me.id, typeof m.label === 'string' ? m.label : ''))
+        this.log(me.id, 'drop.key', `Made a drop key for the Inbox: ${made.info.label}`, { by: c })
+        return this.send(c, { t: 'dropKeys', rid: num(m.rid, 0), keys: this.drops.keys(me.id), created: { id: made.info.id, key: made.key } })
+      }
+      case 'dropKeyRemove':
+        if (typeof m.id === 'string' && this.drops.removeKey(me.id, m.id)) this.log(me.id, 'drop.key', 'Removed a drop key for the Inbox', { by: c })
+        return this.send(c, { t: 'dropKeys', rid: num(m.rid, 0), keys: this.drops.keys(me.id) })
       case 'toolSearch': {
         const kit = await this.toolKit(me, typeof m.projectId === 'string' ? m.projectId : undefined)
         const q = typeof m.query === 'string' ? m.query.slice(0, 200) : ''
@@ -5972,7 +6114,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 13,
+      api: 14,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

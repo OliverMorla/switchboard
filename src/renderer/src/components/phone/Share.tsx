@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { FileText, Image as ImageIcon, Plus } from 'lucide-react'
+import { FileText, Image as ImageIcon, Inbox as InboxIcon, Plus } from 'lucide-react'
+import { hub } from '@/lib/client'
+import { openDrops } from '@/lib/drops'
 import { settleShare, useShare, type Shared } from '@/lib/share'
-import { showSession, useStore } from '@/lib/store'
+import { showSession, toast, useStore } from '@/lib/store'
 import { offerDraft } from './Composer'
 import { Mark } from './Mark'
 import { NewLine } from './NewLine'
@@ -15,6 +17,23 @@ export function ShareSheet() {
   const share = useShare()
   const sessions = useStore((s) => s.sessions)
   const [starting, setStarting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const inbox = useStore((s) => s.drops !== null)
+  // Into the Inbox instead of a line: for your computer to pick up.
+  const toInbox = async (): Promise<void> => {
+    if (!share || saving) return
+    setSaving(true)
+    try {
+      if (share.text) await hub.dropText(share.text)
+      for (const f of share.files) await hub.dropFile(f)
+      settleShare()
+      toast('Saved to your Inbox', 'info', { label: 'Open', run: openDrops })
+    } catch (e) {
+      toast((e as Error).message, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
   const lines = Object.values(sessions)
     .filter((s) => s.state !== 'exited')
     .sort((a, b) => (b.usedAt ?? b.lastActiveAt) - (a.usedAt ?? a.lastActiveAt))
@@ -29,6 +48,11 @@ export function ShareSheet() {
     <>
       <Sheet open={!!share && !starting} onClose={settleShare} title="Send to a line">
         {share && <What share={share} />}
+        {inbox && (
+          <SheetRow icon={<InboxIcon size={20} />} hint="For your other devices" onClick={() => void toInbox()}>
+            {saving ? 'Saving…' : 'Save to Inbox'}
+          </SheetRow>
+        )}
         <SheetRow icon={<Plus size={20} />} onClick={() => setStarting(true)}>
           New line
         </SheetRow>

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, Eye, History as HistoryIcon, ListFilter, Plus, Search, Menu as MenuIcon } from 'lucide-react'
+import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, Eye, History as HistoryIcon, Inbox as InboxIcon, ListFilter, Plus, Search, Menu as MenuIcon } from 'lucide-react'
+import { openDrops, useNewDrops } from '@/lib/drops'
 import { asksYou } from '@shared/kinds'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -296,6 +297,18 @@ function Row({ s, here, inGroup, depth, kids, folded, onHold }: { s: SessionInfo
   )
 }
 
+function DockInbox() {
+  const on = useStore((s) => s.drops !== null)
+  const fresh = useNewDrops()
+  if (!on) return null
+  return (
+    <button className="tap relative" aria-label={fresh ? `Inbox, ${fresh} new` : 'Inbox'} onClick={openDrops}>
+      <InboxIcon size={21} />
+      {fresh > 0 && <span className="absolute top-2 right-2 size-2.5 rounded-full bg-flame" aria-hidden />}
+    </button>
+  )
+}
+
 /** The everyday places, under your thumb. */
 function Dock({ onNew }: { onNew: () => void }) {
   return (
@@ -310,6 +323,7 @@ function Dock({ onNew }: { onNew: () => void }) {
         <button className="tap" aria-label="Activity" onClick={openActivity}>
           <ActivityIcon size={21} />
         </button>
+        <DockInbox />
       </div>
       <button className="dock dock-new pointer-events-auto flex h-14 items-center gap-2 rounded-full bg-flame pr-5 pl-4 text-[1rem] font-medium whitespace-nowrap text-on-flame min-[360px]:pr-6 min-[360px]:pl-5 transition-transform duration-150 active:scale-[0.97] split:w-14 split:justify-center split:!p-0" onClick={onNew}>
         <Plus size={20} aria-hidden /> <span className="dock-new-label split:sr-only">New line</span>

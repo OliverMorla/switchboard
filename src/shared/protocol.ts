@@ -428,6 +428,32 @@ export interface Profile {
 }
 
 /** A computer named in `~/.ssh/config`, and which side's config that is (a Windows hub also has WSL's). */
+/** Something sent to your Inbox from one of your devices, for another to pick up (hub API 14). */
+export interface DropItem {
+  id: string
+  kind: 'text' | 'file'
+  text?: string
+  /** A file's name, size in bytes and type. */
+  name?: string
+  size?: number
+  type?: string
+  /** The device or Shortcut it came from. */
+  from: string
+  /** The sending browser's own id (device.ts), so it doesn't announce its own drop to itself. */
+  device?: string
+  at: number
+  /** For agents (`sb`) only: the file as the hub reads it. */
+  path?: string
+}
+
+/** A key an iPhone Shortcut (or a script) adds to your Inbox with, and nothing else. */
+export interface DropKeyInfo {
+  id: string
+  label: string
+  createdAt: number
+  usedAt?: number
+}
+
 /** Where an agent's tool is set up: Windows itself (or this Mac or Linux box), or WSL. */
 export type KitSide = 'local' | 'wsl'
 
@@ -1289,6 +1315,14 @@ export type ClientMsg =
   | { t: 'machines'; rid: number; fresh?: boolean }
   /** The computers this one's ssh config names, and a terminal on one of them (answered with `created`). Only from the hub's own computer. */
   | { t: 'sshHosts'; rid: number }
+  /** Your Inbox of drops: what's in it, text to add, items to remove (hub API 14). Files go over HTTP (POST /drops). */
+  | { t: 'drops'; rid?: number }
+  | { t: 'dropAdd'; rid?: number; text: string; from?: string; device?: string }
+  | { t: 'dropRemove'; ids: string[] }
+  /** Keys for an iPhone Shortcut that sends to your Inbox (POST /drop); a new one is shown once. */
+  | { t: 'dropKeys'; rid: number }
+  | { t: 'dropKeyCreate'; rid: number; label: string }
+  | { t: 'dropKeyRemove'; rid: number; id: string }
   /** MCP servers and skills on both sides of this computer, all or matching `query` (hub API 13). */
   | { t: 'toolSearch'; rid: number; query?: string; projectId?: string }
   | { t: 'openSsh'; rid: number; host: string; where: 'local' | 'wsl'; cols: number; rows: number }
@@ -1513,6 +1547,9 @@ export type HubMsg =
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
   | { t: 'toolSearch'; rid: number; items: KitItem[]; sides: KitSide[] }
+  /** The whole Inbox, after any change (newest first); `added`, what just arrived. */
+  | { t: 'drops'; rid?: number; items: DropItem[]; added?: DropItem }
+  | { t: 'dropKeys'; rid: number; keys: DropKeyInfo[]; created?: { id: string; key: string } }
   | { t: 'wslStatus'; rid: number; status: WslStatus }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
