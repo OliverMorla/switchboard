@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Switchboard Browser Bridge",
+  "short_name": "Switchboard",
+  "version": "0.1.0",
+  "description": "Lets the agents in your Switchboard lines use this browser: each in its own tab group, on sites you allow, with a Stop button on the page.",
+  "minimum_chrome_version": "120",
+  "permissions": ["debugger", "tabs", "tabGroups", "scripting", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Switchboard" },
+  "commands": {
+    "stop-all": {
+      "suggested_key": { "default": "Ctrl+Shift+Period", "mac": "Command+Shift+Period" },
+      "description": "Stop every agent driving this browser"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src ws://127.0.0.1:*"
+  }
+}

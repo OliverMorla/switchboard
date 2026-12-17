@@ -371,7 +371,100 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
           <Switch on={!!info?.options.desktopControl} disabled={!admin} onChange={(v) => hub.setOptions({ desktopControl: v })} />
         </Row>
       </div>
+      {info?.browser && <ChromeExtension admin={admin} />}
     </Group>
+  )
+}
+
+const clock = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/**
+ * Switchboard's own Chrome extension: agents drive the Chrome you're signed in to, each in its own
+ * tab group, on sites you allow. Pairing is a code shown here and typed into the extension's popup.
+ */
+function ChromeExtension({ admin }: { admin: boolean }) {
+  const info = useStore((s) => s.hub)
+  const b = info?.browser
+  const [now, setNow] = useState(Date.now())
+  const [copied, setCopied] = useState(false)
+  const pairing = b?.pairing && b.pairing.until > now ? b.pairing : undefined
+  useEffect(() => {
+    if (!b?.pairing) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [b?.pairing])
+  if (!b) return null
+  const copy = (): void => {
+    if (!b.folder) return
+    void navigator.clipboard.writeText(b.folder).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    })
+  }
+  return (
+    <div className="flex flex-col gap-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+      <Row
+        label="Let agents use Chrome"
+        hint="With the Switchboard extension, agents read and use pages in their own tab group of the Chrome you’re signed in to, also while it’s minimized. You allow each site once per line, a bar on the page says who is driving and has a Stop button, and every action is in Activity."
+      >
+        <Switch label="Let agents use Chrome" on={!!info?.options.browserControl} disabled={!admin} onChange={(v) => hub.setOptions({ browserControl: v })} />
+      </Row>
+      <p className="flex items-center gap-2 text-[13px] text-fog" role="status">
+        <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${b.connected ? 'bg-success' : 'bg-rail-2'}`} />
+        {b.connected ? `Connected to ${b.browsers.find((x) => x.connected)?.name ?? 'Chrome'}` : b.browsers.length ? 'Paired, but Chrome isn’t connected. Open Chrome to connect.' : 'No browser paired yet.'}
+      </p>
+      {!b.browsers.length && (
+        <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px] leading-relaxed text-fog">
+          <li>In Chrome, open chrome://extensions and turn on Developer mode.</li>
+          <li className="min-w-0">
+            Choose Load unpacked and pick this folder:{' '}
+            <span className="font-[family-name:var(--font-term)] text-[12px] break-all text-chalk">{b.folder}</span>{' '}
+            <button className="btn btn-ghost !h-7 !px-2 align-middle" onClick={copy}>
+              {copied ? <Check size={13} /> : null} {copied ? 'Copied' : 'Copy'}
+            </button>
+          </li>
+          <li>Press Pair a browser, then type the code into the extension’s popup.</li>
+        </ol>
+      )}
+      {b.browsers.length > 0 && (
+        <ul className="flex flex-col gap-2" aria-label="Paired browsers">
+          {b.browsers.map((x) => (
+            <li key={x.id} className="flex items-center gap-3 rounded-[10px] px-3 py-2 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+              <Globe size={14} className="flex-none text-fog" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] text-chalk">{x.name}</div>
+                <div className="text-[12px] text-fog">
+                  {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                </div>
+              </div>
+              <button className="btn btn-ghost !h-8" disabled={!admin} aria-label={`Remove ${x.name}`} onClick={() => hub.browserForget(x.id)}>
+                <Trash2 size={13} /> Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div aria-live="polite">
+        {pairing ? (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-[10px] bg-raise-2/60 px-4 py-3">
+            <span className="font-[family-name:var(--font-term)] text-[28px] leading-none font-medium tracking-[0.18em] text-chalk" aria-label={`Pairing code ${pairing.code.split('').join(' ')}`}>
+              {pairing.code}
+            </span>
+            <span className="min-w-[180px] flex-1 text-[13px] leading-snug text-fog">Type this code into the Switchboard extension’s popup in Chrome. It works for {clock(pairing.until - now)}.</span>
+            <button className="btn !h-8" onClick={() => hub.browserPair('cancel')}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button className="btn !h-8" disabled={!admin} onClick={() => hub.browserPair('start')}>
+            <Plus size={13} /> {b.browsers.length ? 'Pair another browser' : 'Pair a browser'}
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 

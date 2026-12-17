@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ShieldAlert } from 'lucide-react'
-import type { ApprovalInfo, ApprovalRule } from '@shared/protocol'
+import type { ApprovalInfo, ApprovalKind } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { showSession, useStore } from '@/lib/store'
 
-const WANTS: Record<ApprovalRule, string> = {
+const WANTS: Record<ApprovalKind, string> = {
   push: 'wants to push',
   destroy: 'wants to delete',
   publish: 'wants to publish or deploy',
-  database: 'wants to change a database'
+  database: 'wants to change a database',
+  browser: 'wants to use a website in Chrome'
 }
 
 function useNow(ms: number): number {
@@ -79,6 +80,11 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
       <pre className="max-h-[7.5em] overflow-auto rounded-[9px] bg-raise-2 px-3 py-2.5 font-[family-name:var(--font-term)] text-[13px] leading-[1.5] break-all whitespace-pre-wrap text-chalk">
         {a.command}
       </pre>
+      {a.rule === 'browser' && (
+        <p className="text-[13px] leading-relaxed text-fog">
+          Allow lets @{a.line} read and use this site in its own Chrome tab group until the line ends or you press Stop in Chrome.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-auto text-[13px] text-fog">No answer in {clock(left)} means no</span>
         <button className="btn min-h-10 px-4" disabled={sent !== null} onClick={() => answer(false)}>

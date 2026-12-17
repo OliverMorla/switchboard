@@ -18,6 +18,7 @@ import {
   type ActivityEntry,
   type AgentDef,
   type ApprovalInfo,
+  type ApprovalKind,
   type ApprovalRule,
   type ChatGlance,
   type ChatInfo,
@@ -96,6 +97,7 @@ import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, loca
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
+import { BrowserBridge, type BrowserLine } from './browser-bridge'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
 import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
 import { fromStatusLine, lastCodexLimits, newestCodexLog, Spend, tail, worst } from './usage'
@@ -257,6 +259,8 @@ export class Hub extends EventEmitter<HubEvents> {
   /** The search for projects on this computer, while it runs and after (its results). */
   private discovery?: { personId: string; state: DiscoveryState; abort: AbortController; sentAt: number }
   private wss = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024 })
+  /** Switchboard's Chrome extension, and agents' switchboard_browser_* tools through it. */
+  private browser: BrowserBridge
   /** For other devices: terminal output shrinks to a fraction, which counts on a phone's connection. On this computer it would only cost processor time. */
   private wssFar = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024 * 1024, perMessageDeflate: { threshold: 1024, zlibDeflateOptions: { level: 3 } } })
   private ticker?: NodeJS.Timeout
@@ -384,6 +388,15 @@ export class Hub extends EventEmitter<HubEvents> {
     this.modes = new Modes(modesFile(opts.dataDir), this.modeLines(), os.cpus()[0]?.model ?? '', () => this.hubSoon(), opts.modeSys)
     this.inbox = new Inbox(path.join(opts.dataDir, 'inbox'), (r) => this.onInbox(r))
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
+    this.browser = new BrowserBridge(path.join(opts.dataDir, 'browser.json'), {
+      enabled: () => this.config.data.options.browserControl,
+      ask: (line, origin) => {
+        const s = this.sessions.get(line.id)
+        return s ? this.askApproval(s, 'browser', origin) : Promise.resolve({ allow: false, why: 'The line is gone.' })
+      },
+      log: (line, kind, text) => this.log(line?.personId ?? 'system', kind, text, line ? { sessionId: line.id } : {}),
+      changed: () => this.hubSoon()
+    })
     this.tools = new Tools(path.join(opts.dataDir, 'tools.yaml'))
     this.spend = new Spend(path.join(opts.dataDir, 'spend.json'))
     this.push = new Push(opts.dataDir, PUSH_CONTACT, opts.pushPost)
@@ -524,6 +537,7 @@ export class Hub extends EventEmitter<HubEvents> {
     clearInterval(this.slow)
     clearInterval(this.usageTimer)
     for (const a of [...this.approvals.values()]) a.done(false, 'Switchboard is shutting down.')
+    this.browser.close()
     this.telegram.stop()
     this.telegramWait?.abort()
     this.inbox.stop()
@@ -1526,6 +1540,8 @@ export class Hub extends EventEmitter<HubEvents> {
 
   private upgrade(req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): void {
     const url = new URL(req.url ?? '/', 'http://hub')
+    // The Chrome extension: only from this computer, checked again in there (browser-bridge.ts).
+    if (url.pathname === '/browser') return this.browser.upgrade(req, socket, head)
     if (url.pathname !== '/ws') return void socket.destroy()
     // Behind `tailscale serve` connections arrive from loopback but carry forwarding headers.
     const addr = req.socket.remoteAddress ?? ''
@@ -2099,6 +2115,19 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'pushTest': {
         const n = await this.push.send(me.id, { title: 'Switchboard', body: 'Notifications work on this device.', tag: 'test', url: './' })
         return this.send(c, { t: 'notice', message: n ? `Sent to ${n} device${n === 1 ? '' : 's'}.` : 'No device took it. Turn notifications on again on the phone.' })
+      }
+      case 'browserPair': {
+        this.requireAdmin(c)
+        this.requireLocal(c)
+        if (m.action === 'cancel') this.browser.cancelPairing()
+        else this.browser.startPairing()
+        return
+      }
+      case 'browserForget': {
+        this.requireAdmin(c)
+        this.requireLocal(c)
+        if (typeof m.id === 'string') this.browser.forget(m.id)
+        return
       }
       case 'approve': {
         const a = typeof m.id === 'string' ? this.approvals.get(m.id) : undefined
@@ -2685,6 +2714,8 @@ export class Hub extends EventEmitter<HubEvents> {
             n++
           }
         }
+        // Agents in Chrome stop too, and must be allowed each site again.
+        this.browser.stopAll()
         this.log(everyone ? 'system' : me.id, 'stop.all', `Stopped ${n} line${n === 1 ? '' : 's'}${everyone ? ' for everyone' : ''}`, { by: c })
         return this.send(c, { t: 'notice', message: n ? `Stopped ${n} line${n === 1 ? '' : 's'}` : 'Nothing was running' })
       }
@@ -2740,6 +2771,12 @@ export class Hub extends EventEmitter<HubEvents> {
           this.requireLocal(c)
           o.desktopControl = n.desktopControl
           this.log('system', 'desktop.control', n.desktopControl ? 'Let agents see and use the screen' : 'Turned off agent screen control', { by: c })
+        }
+        if (typeof n.browserControl === 'boolean') {
+          this.requireLocal(c)
+          o.browserControl = n.browserControl
+          if (!n.browserControl) this.browser.stopAll()
+          this.log('system', 'browser.control', n.browserControl ? 'Let agents use Chrome through the Switchboard extension' : 'Turned off agent control of Chrome', { by: c })
         }
         if (typeof n.maxLive === 'number') o.maxLive = Math.max(0, Math.min(64, Math.round(n.maxLive)))
         if (typeof n.autoResume === 'boolean') {
@@ -3371,6 +3408,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.found.delete(s.id)
     this.log(s.personId, 'line.remove', `Removed @${s.name}`, { sessionId: s.id })
     for (const a of [...this.approvals.values()]) if (a.info.sessionId === s.id) a.done(false, 'The line was removed.')
+    this.browser.endLine(s.id)
     // Kept so it can be put back (a terminal elsewhere without its screen, which is never saved).
     this.removed.add(s.record())
     if (s.base.ssh) this.store.drop(s.id)
@@ -4529,14 +4567,15 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   /** Hold a risky step until you answer on any device (or Telegram); no answer in time means no. */
-  private askApproval(s: Session, rule: ApprovalRule, command: string, waitSeconds?: number): Promise<{ allow: boolean; why: string }> {
+  private askApproval(s: Session, rule: ApprovalKind, command: string, waitSeconds?: number): Promise<{ allow: boolean; why: string }> {
     const ms = Math.min(this.config.data.options.approvals.minutes * 60, waitSeconds ?? Infinity) * 1000
     const span = ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
     const id = newId()
     const now = Date.now()
     const info: ApprovalInfo = { id, sessionId: s.id, line: s.name, project: s.project?.name, rule, command: command.slice(0, 4000), at: now, until: now + ms }
-    const label = APPROVAL_RULES[rule].label
-    this.log(s.personId, 'approval', `@${s.name} asked to run (${label}): ${command.slice(0, 160)}`, { sessionId: s.id })
+    const label = rule === 'browser' ? 'Chrome' : APPROVAL_RULES[rule].label
+    const asks = rule === 'browser' ? `wants to use ${command.slice(0, 300)} in Chrome` : `wants to run (${label})`
+    this.log(s.personId, 'approval', rule === 'browser' ? `@${s.name} asked to use ${command.slice(0, 160)} in Chrome` : `@${s.name} asked to run (${label}): ${command.slice(0, 160)}`, { sessionId: s.id })
     return new Promise((resolve) => {
       const timer = setTimeout(() => done(false, `No answer within ${span}, so Switchboard said no.`), ms)
       const done = (allow: boolean, why: string): void => {
@@ -4547,9 +4586,9 @@ export class Hub extends EventEmitter<HubEvents> {
         resolve({ allow, why })
       }
       this.approvals.set(id, { info, personId: s.personId, token: newToken(), done })
-      s.setAgentStep(`Waiting for your OK: ${label.toLowerCase()}`)
+      s.setAgentStep(rule === 'browser' ? `Waiting for your OK to use ${command.slice(0, 60)}` : `Waiting for your OK: ${label.toLowerCase()}`)
       this.toPerson(s.personId, { t: 'approvals', list: this.approvalList(s.personId) })
-      this.notify('attention', `✋ @${s.name} wants to run (${label})${s.project ? ` in ${s.project.name}` : ''}:\n${command.slice(0, 600)}`, s, [
+      this.notify('attention', `✋ @${s.name} ${asks}${s.project ? ` (${s.project.name})` : ''}:\n${command.slice(0, 600)}`, s, [
         [
           { text: 'Allow', data: `appr:${id}:y` },
           { text: 'Deny', data: `appr:${id}:n` }
@@ -5031,6 +5070,8 @@ export class Hub extends EventEmitter<HubEvents> {
         case 'type':
         case 'key':
           return await this.desktopCommand(s, r.cmd, r.args)
+        case 'browser':
+          return await this.browserCommand(s, r.args[0] ?? '', r.args[1])
         case 'peers':
           return { ok: true, message: this.peersOf(s, Math.min(120, Math.max(0, Number(r.args[0] ?? 20) || 0))) }
         case 'lines': {
@@ -5075,6 +5116,28 @@ export class Hub extends EventEmitter<HubEvents> {
     s.shots = s.shots.slice(-MAX_SHOTS)
     s.emit('changed')
     this.toPerson(s.personId, { t: 'shot', id: s.id, name: s.name, shot })
+  }
+
+  /**
+   * An agent's switchboard_browser_* call: through the bridge to the paired extension. A screenshot
+   * is saved where the line can read it (like the desktop's), and its path goes back with the text.
+   */
+  private async browserCommand(s: Session, tool: string, json: string | undefined): Promise<InboxReply> {
+    let args: Record<string, unknown> = {}
+    try {
+      const j = JSON.parse(json ?? '{}')
+      if (j && typeof j === 'object' && !Array.isArray(j)) args = j
+    } catch {
+      return { ok: false, message: 'Switchboard couldn’t read those arguments.' }
+    }
+    const line: BrowserLine = { id: s.id, name: s.name, color: s.base.color, personId: s.personId }
+    const r = await this.browser.call(line, tool, args)
+    if (!r.image) return { ok: r.ok, message: r.text }
+    const dir = path.join(this.opts.dataDir, 'mcp', 'browser')
+    fs.mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, `${s.id}.png`)
+    fs.writeFileSync(file, Buffer.from(r.image.data, 'base64'))
+    return { ok: true, message: JSON.stringify({ file, width: r.image.width, height: r.image.height, text: r.text }) }
   }
 
   private desktopClient(): Client | undefined {
@@ -5972,7 +6035,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 13,
+      api: 14,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -5999,7 +6062,9 @@ export class Hub extends EventEmitter<HubEvents> {
       ticket: c.ticket,
       signin: this.signinUrl(),
       // Who's connected from elsewhere: only the managing profile, on this computer, sees it.
-      devices: !c.remote && admin ? [...this.clients].filter((o) => o.remote).map((o) => ({ device: o.device, who: o.who, since: o.since })) : undefined
+      devices: !c.remote && admin ? [...this.clients].filter((o) => o.remote).map((o) => ({ device: o.device, who: o.who, since: o.since })) : undefined,
+      // The pairing code is for whoever sits at this computer, like the extension's popup.
+      browser: !c.remote && admin ? { ...this.browser.info(), folder: path.join(this.opts.resourcesDir, 'browser-extension') } : undefined
     }
   }
 
@@ -6014,6 +6079,7 @@ export class Hub extends EventEmitter<HubEvents> {
       autoResume: o.autoResume,
       pauseIdleMinutes: o.pauseIdleMinutes,
       desktopControl: o.desktopControl,
+      browserControl: o.browserControl,
       handoffAt: o.handoffAt,
       approvals: { enabled: o.approvals.enabled, rules: o.approvals.rules, minutes: o.approvals.minutes },
       dailyBudget: o.dailyBudget,

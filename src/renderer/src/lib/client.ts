@@ -698,6 +698,9 @@ class HubClient {
   switchModel = (id: string): void => this.send({ t: 'switchModel', id })
   /** Your answer to a risky step. */
   approve = (id: string, allow: boolean): void => this.send({ t: 'approve', id, allow })
+  /** Switchboard's Chrome extension: show or take back the pairing code, or forget a paired browser. */
+  browserPair = (action: 'start' | 'cancel'): void => this.send({ t: 'browserPair', action })
+  browserForget = (id: string): void => this.send({ t: 'browserForget', id })
   removeShot = (id: string, shotId: string): void => this.send({ t: 'removeShot', id, shotId })
 
   /** A line's live conversation arrives here (lib/feed.ts). */

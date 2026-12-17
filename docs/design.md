@@ -119,6 +119,12 @@ Any agent ──> Switchboard tool gateway ──> "browser" MCP server (local, 
                                     └─ side panel: live status, approvals, stop button
 ```
 
+**Built (phase 5c, first version, 2026-12-17):** the extension lives in `resources/browser-extension/` (Manifest V3, plain JavaScript, no build step) and the hub side in `src/main/hub/browser-bridge.ts`. Three things differ from the plan below, on purpose:
+
+- **WebSocket, not native messaging.** The extension dials out to the hub on `ws://127.0.0.1:<port>/browser`, so it still has no open port of its own. Native messaging needs a registry entry and a Windows program, and the host Chrome starts can't reach a hub in WSL. That's the trouble the research on Claude in Chrome found. The hub refuses `/browser` from anything but loopback without proxy headers, and only from a `chrome-extension://` origin.
+- **The person's own Chrome profile, with each agent in its own tab group,** rather than a separate agent profile. That's what was asked for: the browser you're signed in to. The site approvals, the deny list (browser pages, files, the extension store, Google sign-in) and the agent's own tab group keep it to what you allow.
+- **The page bar, not a side panel,** says who is driving and has Stop. Approvals use Switchboard's own (desktop, phone, Telegram).
+
 ### Start with existing tools, build your own later
 
 | Stage | What | Why |
@@ -463,7 +469,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 
 | May it? | What | Messages | Why |
 | --- | --- | --- | --- |
-| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. |
+| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort`, `browserPair`, `browserForget` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. Pairing a Chrome extension decides who drives your browser, so it also needs the hub's own computer, and an agent's `sb` can never pair one for itself. |
 | **PIN** | What agents and lines run | `saveProfiles`, `remoteAdd`, `addAccount`, `saveTools`, `adoptTool`, `installSkills`, `sendSetup` | They change the commands, models, tools and skills every later line starts with, on this computer or another. |
 | **PIN** | The computer | `setOptions`, `setAutoContinue`, `setPerf`, `setMemory`, `restartComputer`, `shutdown`, `adminShell`, `cpuSensor` | Settings that apply to everyone, power, services, memory caps, an administrator window, a driver. |
 | Asks for the PIN | The locks themselves | `setPin`, `passkeyStart`, `passkeyAdd`, `passkeyRemove` | Allowed in any session, because each checks the PIN typed now (`passkeyAdd` needs the challenge `passkeyStart` gave for it). |
@@ -530,10 +536,54 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 | **4. Tailnet** | Node agents on laptop and Mac Studio; Tailscale identity and ACLs; cross-machine dispatch and file moves | Work runs on whichever machine fits. |
 | **5. Clients + control UI** | `sb` terminal client for Windows and macOS, phone-friendly web app, synced conversations, push notifications, approvals, kill switch, dashboard | Same chats on every device; full remote control. |
 | **5b. Media** | Register the Codex image and Google video connectors in the tool gateway; async job tracking; artifact store with previews; media budgets | "Generate X" works from any chat, on any device. |
-| **5c. Browser extension** | Switchboard Chrome extension + native messaging host + browser MCP server; tab groups and leases per agent; approvals in the side panel and on the phone; agent Chrome profile and site allowlist (section 4.4) | Any agent drives Chrome safely, with a full audit trail. |
+| **5c. Browser extension** | Switchboard Chrome extension + native messaging host + browser MCP server; tab groups and leases per agent; approvals in the side panel and on the phone; agent Chrome profile and site allowlist (section 4.4). **First version built** (below): a WebSocket instead of native messaging, tools in `sb mcp`, approvals through Switchboard's own | Any agent drives Chrome safely, with a full audit trail. |
 | **6. Hardening** | Execution zones automated (Windows Sandbox / VM pipeline), secrets vault, prompt-injection labelling, fan-out/judge, reviewer pattern | Safe to leave running. |
 
 **Suggested stack:** TypeScript or Python for the daemon and adapters (both have official MCP SDKs); SQLite for state and audit log; a small web app for the UI; Tailscale for networking (optionally its `tsnet` library to embed the daemon directly in the tailnet). Look at the open Agent2Agent (A2A) protocol for agent-to-agent message formats before inventing one.
+
+### Phase 5c, first version: the browser bridge (2026-12-17, branch `browser-bridge`)
+
+**What it does.** Every line gets nine `switchboard_browser_*` tools through `sb mcp`: tabs, navigate, snapshot (a role/name tree with `ref_N` on each control), click (ref, or x,y in a screenshot), type, press_key, scroll, screenshot and text. Calls go line → inbox → hub (`browser-bridge.ts`) → the paired extension → Chrome DevTools Protocol in the line's own tab group.
+
+**How it's kept safe:**
+
+- **Pairing and auth.** You pair once with a 6-digit code shown in Settings → Setup and typed into the extension's popup. The code lasts five minutes and allows five tries. Each later connection proves itself with HMAC-SHA256 over a fresh nonce, so the token never crosses the wire again, and a pairing only works for the extension origin that made it. Pairing and forgetting are PIN-only and local-only (8.2), so an agent's `sb` can't pair a browser.
+- **Site approvals.** Each line asks, through Switchboard's approvals, once per site. The hub sends the allowed sites with every call, and the extension checks the tab's current site again before acting. A redirect to a new site asks again.
+- **Stop.** Stop on the page, closing Chrome's "is debugging" bar, the extension's Stop all (Ctrl+Shift+.) and Switchboard's Stop all all end the session. The agent is told once, and every site must be allowed again.
+- **What agents see.** Password, card and one-time-code values are hidden in snapshots, and page text reaches the agent fenced as untrusted data. The audit log records tool, site and target, never typed text or page content.
+- **Off by default.** It's off until the person turns on "Let agents use Chrome", and the extension has its own off switch.
+
+**Checked:**
+
+- Unit tests (`test/browser-bridge.test.ts`, 28): pairing (right code, wrong codes, the five-try lockout, expiry, version mismatch), challenge and response (the extension's WebCrypto HMAC equals the hub's, a wrong answer and a replayed nonce are refused, the pairing is tied to its origin, forgetting disconnects), who may connect (loopback only, no proxy headers, extension origin only, a web page gets 403), and tool routing (ask before opening a new site, nothing is sent when denied, browser pages are blocked without asking, retry after `site_not_allowed`, Stop and Stop all clear approvals, a line's end reaches the extension, the audit text, argument cleaning, fencing, and the hub's and extension's deny lists agreeing).
+- End to end on Windows, with a throwaway Chromium 153 profile loading the unpacked extension, against a throwaway hub in WSL on a test port, with a scripted agent line calling `sb mcp`:
+  - Pairing through the popup.
+  - With the window minimized and the agent's tab never activated: navigate, snapshot (password and card hidden), click by ref (the page saw a trusted click with `hasFocus()` true), type plus Enter, text, scroll, keys, a screenshot showing those changes, tabs, and following a `target=_blank` link. The link opened as the agent's current tab in its group, and closing it worked. The window stayed minimized throughout. Each call took 0.1 to 1.2 s, except the screenshot at about 3 s.
+  - The tab group "@claude" in the line's colour.
+  - A refused site, a `chrome://` page refused without asking, Stop pressed on the page (the agent was told, and the next call asked again), and 26 activity entries.
+  - Screenshots of the page bar and the popup in light and dark. No test window was on the TV.
+- Found while testing and fixed:
+  - Hiding the bar just for a screenshot leaves a minimized Chrome waiting for a frame it never draws, so the bar stays in the picture.
+  - A clipped capture of a minimized window can use an older frame, so the extension captures the whole viewport after forcing a fresh frame.
+  - A `target=_blank` link restored the minimized window. Now, for a moment around each agent click, such links open as background tabs in the agent's group. If a page still opens something by itself, the window is minimized again and the person's tab is put back.
+
+**Not checked yet:**
+
+- The real setup: Windows Google Chrome with the extension loaded unpacked, against the Windows hub on the default port, driven by a real Claude Code, Codex, OpenCode or Gemini line in WSL and on Windows.
+- Chrome's own "is debugging this browser" bar and the reconnect after Chrome stops the service worker, both over hours.
+- Pages with iframes: the tree covers the top frame only.
+- `window.open` from a page's own script: only the fallback (minimize again, put the tab back) covers it, and it wasn't run.
+- High-DPI screens: clicks at x,y divide by the measured scale, but only scale 1 was run.
+- Edge and Brave, and macOS.
+
+**Still open:**
+
+- Screenshots show what the page shows, so a card number in a field is visible in pixels even though snapshots hide it.
+- Approvals cover the whole site, reads and writes together, until the line ends. There's no "always allow" list in Settings yet.
+- No rate limit.
+- No `sb mcp --browser-only` for harnesses Switchboard doesn't start (Cursor, Antigravity).
+- No unlisted Web Store build, so updates mean reloading the unpacked folder.
+- No console, network, eval, upload or dialog tools (v1.1 in the research).
 
 ## 11. Open questions
 
