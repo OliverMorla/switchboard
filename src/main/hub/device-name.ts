@@ -15,8 +15,8 @@ export interface NamedPeer {
   TailscaleIPs?: string[]
 }
 
-/** A HostName that names nothing in particular. */
-const meaningless = (h: string | undefined): boolean => !h?.trim() || /^(localhost|localhost\.localdomain|iphone|ipad|android)$/i.test(h.trim())
+/** A HostName that names nothing in particular: a phone's "localhost", Windows' WIN-8C3K1XZ7Q2M. */
+const meaningless = (h: string | undefined): boolean => !h?.trim() || /^(localhost|localhost\.localdomain|iphone|ipad|android)$/i.test(h.trim()) || /^(WIN|DESKTOP|LAPTOP)-[A-Z0-9]{5,}$/i.test(h.trim())
 
 /** The first label of a MagicDNS name, without the tailnet. */
 export const dnsLabel = (dns: string | undefined): string | undefined => dns?.replace(/\.$/, '').split('.')[0]?.trim() || undefined

@@ -14,6 +14,7 @@ describe('what a device is called', () => {
     expect(deviceName({ HostName: '' })).toBe('A device')
     expect(usefulHostName('localhost')).toBeUndefined()
     expect(usefulHostName(' Studio ')).toBe('Studio')
+    expect(usefulHostName('WIN-8C3K1XZ7Q2M')).toBeUndefined()
   })
 
   it('without a MagicDNS name, uses its own name', () => {
@@ -31,14 +32,14 @@ describe('finding a device by what someone typed', () => {
   const list = [
     { name: 'adas-mac-studio', hostName: 'Ada’s Mac Studio', dnsName: 'adas-mac-studio.example.ts.net', ips: ['100.64.0.2'] },
     { name: 'my-iphone', dnsName: 'my-iphone.example.ts.net', ips: ['100.64.0.3'] },
-    { name: 'desk', hostName: 'DESKTOP-ABC12', dnsName: 'desk.example.ts.net', ips: ['100.64.0.1'] }
+    { name: 'desk', hostName: 'Front Desk', dnsName: 'desk.example.ts.net', ips: ['100.64.0.1'] }
   ]
 
   it('takes the listed name, its own name, the DNS name or the address', () => {
     for (const q of ['adas-mac-studio', 'Ada’s Mac Studio', "Ada's Mac Studio", 'ADAS-MAC-STUDIO', 'adas-mac-studio.example.ts.net', '100.64.0.2', ' ada’s mac studio ']) {
       expect(findDevice(list, q)?.name, q).toBe('adas-mac-studio')
     }
-    expect(findDevice(list, 'desktop-abc12')?.name).toBe('desk')
+    expect(findDevice(list, 'front desk')?.name).toBe('desk')
     expect(findDevice(list, 'my-iphone')?.name).toBe('my-iphone')
   })
 
