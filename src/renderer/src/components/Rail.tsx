@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
+import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Pin, PinOff, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { Machines } from './Machines'
@@ -8,10 +8,10 @@ import { activeHubId, savedHubs, setActiveHubId, resolveTarget } from '@/lib/hub
 import { useHalfMinute } from '@/lib/clock'
 import { isDesktop, isMac } from '@/lib/platform'
 import { keys } from '@/lib/shortcuts'
-import { lineSubtitle, openGeneral, openLine, useKeepsRemoved } from '@/lib/lines'
+import { lineSubtitle, openGeneral, openLine, setPinned, useCanPin, useKeepsRemoved } from '@/lib/lines'
 import { clearPick, pick } from '@/lib/pick'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
-import { kidsKey, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
+import { folderName, kidsKey, PINNED, railOrder, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort, type RailView, type Side } from '@/lib/railGroups'
 import { GroupMemory } from './GroupMemory'
 import { Kbd } from './Kbd'
 import { LineContextMenu } from './LineMenu'
@@ -135,8 +135,9 @@ function Lines() {
       {total === 0 && <p className="px-3 pt-2 text-[12.5px] leading-relaxed text-smoke">No lines yet. Open one to see it here.</p>}
       {total === 0 && keeps && online && <LastWorked />}
       {sections.map((g) =>
-        grouped ? (
-          <Section key={g.key} g={g} open={!shut.has(g.key)} numbers={numbers} inGroup={view.group === 'project'} />
+        grouped || g.key === PINNED ? (
+          // Pinned lines come from every project, so their rows name theirs.
+          <Section key={g.key} g={g} open={!shut.has(g.key)} numbers={numbers} inGroup={view.group === 'project' && g.key !== PINNED} />
         ) : (
           <div key={g.key} className="mb-3">
             <AnimatePresence initial={false}>
@@ -227,6 +228,7 @@ function Section({ g, open, numbers, inGroup }: { g: RailSection; open: boolean;
           onClick={() => toggleRailGroup(g.key)}
         >
           <ChevronRight size={13} aria-hidden className={`flex-none text-smoke transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
+          {g.key === PINNED && <Pin size={12} aria-hidden className="flex-none text-smoke" />}
           <span className="truncate">{g.label}</span>
           {g.side && <SideTag side={g.side} />}
           <span className="flex-none text-[11.5px] font-normal text-smoke" aria-label={`${g.items.length} line${g.items.length === 1 ? '' : 's'}${live < g.items.length ? `, ${live} running` : ''}`}>
@@ -278,7 +280,20 @@ function Rows({ g, numbers, inGroup }: { g: RailSection; numbers: Map<string, nu
         const through: number[] = []
         for (let l = 1; l < level; l++) if (more(l)) through.push(l)
         return (
-          <LineRow key={s.id} s={s} n={numbers.get(s.id) ?? 99} inGroup={inGroup} depth={depth} last={level > 0 && !more(level)} through={through.join()} nested={!!under} kids={g.kids[s.id] ?? 0} groupSide={g.side} />
+          <LineRow
+            key={s.id}
+            s={s}
+            n={numbers.get(s.id) ?? 99}
+            inGroup={inGroup}
+            depth={depth}
+            last={level > 0 && !more(level)}
+            through={through.join()}
+            nested={!!under}
+            kids={g.kids[s.id] ?? 0}
+            groupSide={g.side}
+            // Pinned lines come from anywhere: say where.
+            place={g.key === PINNED ? (s.ssh ? s.ssh.host : s.project?.id.startsWith('general:') ? 'General' : (s.project?.name ?? folderName(s.cwd))) : undefined}
+          />
         )
       })}
     </>
@@ -310,7 +325,8 @@ const LineRow = memo(function LineRow({
   nested = false,
   kids = 0,
   through = '',
-  groupSide
+  groupSide,
+  place
 }: {
   s: SessionInfo
   n: number
@@ -323,15 +339,19 @@ const LineRow = memo(function LineRow({
   through?: string
   /** Where the group's lines run, when its header already says so. */
   groupSide?: Side
+  /** The project or folder, where the section doesn't say (Pinned). */
+  place?: string
 }) {
   const level = Math.min(depth, MAX_DEPTH)
   const folded = useStore((st) => st.railView.collapsed.includes(kidsKey(s.id)))
   const active = useStore((st) => st.panes[st.focused] === s.id)
   const visible = useStore((st) => st.panes.includes(s.id))
   const picked = useStore((st) => st.picked.includes(s.id))
+  const canPin = useCanPin()
   useHalfMinute()
 
-  const meta = lineSubtitle(s, inGroup)
+  // The place goes once: lineSubtitle names the project itself when the title doesn't.
+  const meta = lineSubtitle(s, inGroup || !!place)
   // Right-click (or the context-menu key) opens the line's menu at the pointer.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   // The menu reads a lot about its line: it's made the first time it's asked for, not for every row.
@@ -354,6 +374,7 @@ const LineRow = memo(function LineRow({
       exit={{ opacity: 0, height: 0 }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
       className="line-row-wrap relative"
+      data-pin={(canPin && !editing) || undefined}
     >
     <div
       className="line-row"
@@ -432,6 +453,7 @@ const LineRow = memo(function LineRow({
             </span>
             <span className={`block truncate text-[11.5px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>
               <span className="text-fog">@{s.name}</span>
+              {place && place !== s.title && <span> · {place}</span>}
               {s.parent && !nested && <span className="text-fog"> · for @{s.parent.name}</span>}
               {nested && s.parent && <span className="sr-only">, opened by @{s.parent.name}</span>} · {meta}
             </span>
@@ -445,6 +467,18 @@ const LineRow = memo(function LineRow({
       {asked === 'one' && <LineContextMenu s={s} at={menu} onClose={() => setMenu(null)} onEdit={setEditing} />}
       {asked === 'many' && <PickMenu at={menu} onClose={() => setMenu(null)} />}
     </div>
+        {canPin && !editing && (
+          // Beside the row, not inside it: the row is a button itself. Shows on hover, where the shortcut hint was.
+          <button
+            className="pin-btn absolute top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[6px] text-smoke hover:text-chalk"
+            style={{ right: kids > 0 ? 48 : 10 }}
+            aria-label={s.pinned ? `Unpin @${s.name}` : `Pin @${s.name} to the top`}
+            title={s.pinned ? 'Unpin' : 'Pin to top'}
+            onClick={(e) => (e.stopPropagation(), setPinned(s, !s.pinned))}
+          >
+            {s.pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+          </button>
+        )}
         {kids > 0 && !editing && (
           <button
             className="absolute top-1/2 right-[10px] flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-[6px] px-1.5 text-[11.5px] text-smoke transition-colors hover:bg-raise-2 hover:text-chalk"

@@ -143,8 +143,17 @@ export function sortLines(list: SessionInfo[], sort: RailSort): SessionInfo[] {
  * newest or most recent line stands for it), and status groups keep a fixed order.
  */
 export function railSections(sessions: SessionInfo[], view: RailView, agentLabel: (kind: string) => string): RailSection[] {
-  return flatSections(sessions, view, agentLabel).map((g) => nest(g, view.collapsed))
+  const pinned = sessions.filter((s) => s.pinned)
+  if (!pinned.length) return flatSections(sessions, view, agentLabel).map((g) => nest(g, view.collapsed))
+  // Pinned lines leave their group for one section at the top, in the order they were pinned,
+  // ended ones too: they're the ones you keep coming back to.
+  pinned.sort((a, b) => a.pinned! - b.pinned! || (a.id < b.id ? -1 : 1))
+  const top = nest({ key: PINNED, label: 'Pinned', items: pinned }, view.collapsed)
+  return [top, ...flatSections(sessions.filter((s) => !s.pinned), view, agentLabel).map((g) => nest(g, view.collapsed))]
 }
+
+/** The key of the sidebar's Pinned section. */
+export const PINNED = 'pinned'
 
 /** The key that folds a line's helpers. */
 export const kidsKey = (id: string): string => `kids:${id}`

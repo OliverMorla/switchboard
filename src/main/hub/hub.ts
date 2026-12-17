@@ -46,7 +46,8 @@ import {
   type ShotMeta,
   type StorageRow,
   type UsageInfo,
-  type ResourceInfo
+  type ResourceInfo,
+  type KitItem
 } from '../../shared/protocol'
 import { parseGitStatus, tailText, typedByPerson } from './activity'
 import { AuditLog } from './audit'
@@ -54,6 +55,7 @@ import { gitError, normPath, parseBranches, parseWorktrees, runGit, STATUS, vali
 import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
 import { Chats } from './chats'
 import { pickTurns } from './transcript'
+import { findKit, sideKit } from './toolkit'
 import { AGENT_HOME, carryDest, copyChat, distroOf, editorPlace, folderKey, folderWithin, fromWslPath, needsDriveFolder, runsInWsl, sameDir, toLinuxPath, wslCdOf, type Side } from './sides'
 import { cleanRemote, normalizeRemoteUrl, parseRemoteModels, remoteLabel, remoteLaunch } from './remote'
 import { ConfigStore, newId, newToken, type HubConfig } from './config'
@@ -1824,7 +1826,23 @@ export class Hub extends EventEmitter<HubEvents> {
           if (!project || m.general === true || m.research === true) return this.send(c, { t: 'error', rid, message: 'A worktree needs a project: open the line in one.' })
           project = await this.projectWorktree(me.id, project, m.worktree.trim())
         }
-        const sess = this.spawnLine(me, p, { cwd, project, cols: num(m.cols, 100), rows: num(m.rows, 30), parent: this.openedBy(me, m.parent) })
+        let at = cwd
+        // Claude in Chrome: Windows Claude Code with --chrome, since Chrome's extension can't reach agents inside WSL.
+        if (m.chrome === true) {
+          if (process.platform !== 'win32') return this.send(c, { t: 'error', rid, message: 'Claude in Chrome lines need Switchboard running on Windows.' })
+          const claude = this.config.space(me.id).profiles.find((x) => x.enabled && x.kind === 'claude' && !x.account && !isWslProfile(x))
+          if (!claude) return this.send(c, { t: 'error', rid, message: 'Add a Windows Claude Code line first (Settings → Lines).' })
+          p = { ...claude, args: withArgs(claude, ['--chrome']) }
+        }
+        // A WSL project on Windows itself: a Windows line of the same agent, in the project's \\wsl.localhost folder.
+        if ((m.side === 'local' || m.chrome === true) && project?.where === 'wsl') {
+          const there = await this.windowsTwin(me, p, project)
+          if ('error' in there) return this.send(c, { t: 'error', rid, message: there.error })
+          p = there.profile
+          at = there.cwd
+          project = undefined
+        }
+        const sess = this.spawnLine(me, p, { cwd: at, project, cols: num(m.cols, 100), rows: num(m.rows, 30), parent: this.openedBy(me, m.parent) })
         // A first prompt (Research): typed once the agent is ready for it.
         const prompt = typeof m.prompt === 'string' ? m.prompt.trim().slice(0, 20_000) : ''
         if (prompt) sess.whenSettled(() => sess.typeWhenReady(prompt))
@@ -1896,6 +1914,12 @@ export class Hub extends EventEmitter<HubEvents> {
           // Its Remote Control session takes the new name with your next message.
           const f = titleFile(this.mcpDir, s.id)
           if (fs.existsSync(f)) writeTitle(f, this.titleOf(s))
+        }
+        return
+      case 'pin':
+        if (s && typeof m.pinned === 'boolean' && !!s.pinned !== m.pinned) {
+          s.pinned = m.pinned ? Date.now() : undefined
+          s.emit('changed')
         }
         return
       case 'setName': {
@@ -2146,6 +2170,11 @@ export class Hub extends EventEmitter<HubEvents> {
         return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.wsl.restart(m.start === true, { personId: me.id }).catch((e: Error) => fail(e.message)) })
       case 'sshHosts':
         return this.send(c, { t: 'sshHosts', rid: num(m.rid, 0), hosts: !c.remote && me.admin ? await this.sshHosts() : [] })
+      case 'toolSearch': {
+        const kit = await this.toolKit(me, typeof m.projectId === 'string' ? m.projectId : undefined)
+        const q = typeof m.query === 'string' ? m.query.slice(0, 200) : ''
+        return this.send(c, { t: 'toolSearch', rid: num(m.rid, 0), items: q.trim() ? findKit(kit.items, q, 30) : kit.items, sides: kit.sides })
+      }
       case 'openSsh': {
         // Your keys reach further than this computer: only you open these, sitting at it.
         this.requireAdmin(c)
@@ -3822,6 +3851,48 @@ export class Hub extends EventEmitter<HubEvents> {
     return next
   }
 
+  /**
+   * The Windows line for a WSL project: the same agent and account as `p` (`p` itself when it's
+   * already a Windows line), started in the project's folder as Windows sees it.
+   */
+  private async windowsTwin(me: PersonRecord, p: Profile, project: Project): Promise<{ profile: Profile; cwd: string } | { error: string }> {
+    if (process.platform !== 'win32') return { error: 'Opening a WSL project on Windows needs Switchboard running on Windows.' }
+    let distro = project.distro
+    if (!distro) distro = distroOf(await this.chats.wslHomeFolder()) ?? 'Ubuntu'
+    const cwd = fromWslPath(project.path, distro)
+    if (!isWslProfile(p)) return { profile: p, cwd }
+    const same = this.config.space(me.id).profiles.find((x) => x.enabled && x.kind === p.kind && x.account === p.account && x.remote?.url === p.remote?.url && !isWslProfile(x))
+    return same ? { profile: same, cwd } : { error: `Add a Windows ${p.name.replace(/\s*\(?WSL\)?$/i, '')} line first (Settings → Lines).` }
+  }
+
+  private kitCache?: { key: string; at: number; kit: Promise<{ items: KitItem[]; sides: Side[] }> }
+
+  /**
+   * The MCP servers and skills agents have on each side of this computer (Windows and WSL, or just
+   * this one), with a project's own: read again after a minute.
+   */
+  private toolKit(me: PersonRecord, projectId?: string): Promise<{ items: KitItem[]; sides: Side[] }> {
+    const project = projectId ? this.projectsOf(me.id).list.find((p) => p.id === projectId) : undefined
+    const key = project?.id ?? ''
+    if (this.kitCache && this.kitCache.key === key && Date.now() - this.kitCache.at < 60_000) return this.kitCache.kit
+    const kit = (async () => {
+      const wslHome = await this.chats.wslHomeFolder().catch(() => null)
+      const distro = project?.distro ?? distroOf(wslHome) ?? 'Ubuntu'
+      const own = (side: Side): { dir: string; keys: string[] } | undefined => {
+        if (!project || (project.where === 'wsl') !== (side === 'wsl')) return undefined
+        if (side === 'wsl') return { dir: fromWslPath(project.path, distro), keys: [project.path] }
+        // Windows Claude Code writes C:/Users/…, sometimes with a small drive letter.
+        const fwd = project.path.replace(/\\/g, '/')
+        return { dir: project.path, keys: [project.path, fwd, fwd.charAt(0).toLowerCase() + fwd.slice(1)] }
+      }
+      const sides: Side[] = wslHome ? ['local', 'wsl'] : ['local']
+      const lists = await Promise.all(sides.map((side) => sideKit(side, side === 'wsl' ? wslHome! : os.homedir(), { project: own(side) }).catch(() => [])))
+      return { items: lists.flat(), sides }
+    })()
+    this.kitCache = { key, at: Date.now(), kit }
+    return kit
+  }
+
   /** Which side a line runs on: inside WSL, or on Windows itself. */
   private sideOf(s: Session): Side {
     return runsInWsl(s.base, s.project) ? 'wsl' : 'local'
@@ -3901,6 +3972,11 @@ export class Hub extends EventEmitter<HubEvents> {
             start
           })
         : this.spawnLine(me, p, { cwd: target, cols: 120, rows: 32, start })
+    // Pinned stays pinned on the other side.
+    if (s.pinned) {
+      next.pinned = s.pinned
+      next.emit('changed')
+    }
     if (!resume) {
       // No conversation to copy (another agent, or nothing said yet): hand over a brief instead.
       if (!fresh && kind !== 'shell' && kind !== 'custom') await this.continueLine(s, next, 'user').catch(() => undefined)
@@ -5477,6 +5553,7 @@ export class Hub extends EventEmitter<HubEvents> {
     s.chatStarted = r.chatStarted !== false
     s.state = 'exited'
     s.paused = r.paused === true || (pauseIt && s.resumable)
+    s.pinned = typeof r.pinned === 'number' && r.pinned > 0 ? r.pinned : undefined
     s.restored = true
     const screen = this.store.loadScreen(r.id)
     if (screen) s.restoreScreen(screen)
@@ -5895,7 +5972,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 12,
+      api: 13,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

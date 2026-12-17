@@ -423,6 +423,29 @@ textarea {
 .line-row[data-active='true'] .hint {
   opacity: 1;
 }
+/* Pin to top: on hover (or when tabbed to), in the shortcut hint's place. */
+.pin-btn {
+  opacity: 0;
+  background: var(--color-raise);
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    background 120ms ease;
+}
+.line-row-wrap:has(> .line-row[data-active='true']) .pin-btn {
+  background: var(--color-raise-2);
+}
+.line-row-wrap:hover .pin-btn,
+.pin-btn:focus-visible {
+  opacity: 1;
+}
+.line-row-wrap .pin-btn:hover {
+  background: var(--color-rail-2);
+}
+.line-row-wrap[data-pin]:hover .hint,
+.line-row-wrap[data-pin]:has(.pin-btn:focus-visible) .hint {
+  opacity: 0;
+}
 
 /* ── Panes ───────────────────────────────────────────────────────────────── */
 .pane {

@@ -60,8 +60,9 @@ export function openGeneral(profileId?: string, pane?: number): Promise<string |
   return hub.create(profileId, { pane, general: true })
 }
 
-export function openProject(projectId: string, profileId?: string, pane?: number): Promise<string | null> {
-  return hub.create(profileId, { pane, projectId })
+/** `side: 'local'` opens a WSL project on Windows itself, in the same folder (hub API 13). */
+export function openProject(projectId: string, profileId?: string, pane?: number, side?: 'local'): Promise<string | null> {
+  return hub.create(profileId, { pane, projectId, side })
 }
 
 const sameGroup = (a: SessionInfo, b: { project?: { id: string }; cwd?: string }): boolean =>
@@ -146,6 +147,15 @@ export const isShell = (x: { kind: string }): boolean => x.kind === 'shell' || x
 /** The hub keeps removed lines, and can put them back. */
 const keepsRemoved = (): boolean => (useStore.getState().hub?.api ?? 1) >= 7
 export const useKeepsRemoved = (): boolean => useStore((s) => (s.hub?.api ?? 1) >= 7)
+
+/** The hub keeps pinned lines (hub API 13). */
+export const useCanPin = (): boolean => useStore((s) => (s.hub?.api ?? 1) >= 13)
+
+/** Pin a line to the top of the sidebar, or put it back in its group. */
+export function setPinned(s: Pick<SessionInfo, 'id' | 'name'>, on: boolean): void {
+  hub.pin(s.id, on)
+  toast(on ? `Pinned @${s.name} to the top` : `Unpinned @${s.name}`)
+}
 
 /** "@codex", or "3 lines". */
 export const linesText = (list: { name: string }[]): string => (list.length === 1 ? `@${list[0]!.name}` : `${list.length} lines`)

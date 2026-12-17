@@ -12,7 +12,7 @@ You're inside a Switchboard line. Switchboard can give every agent two kinds of 
 
 ## Steps
 
-1. **Pick the tool.** If neither kind is available, tell the user to turn it on in Switchboard → Settings → Setup → "Your browser and screen", and stop.
+1. **Pick the tool.** If you have no Chrome tools but do have `switchboard_chrome` (you run inside WSL, where Claude in Chrome can't reach, or your agent has no browser tools), hand the browser part to it: one task that stands alone (goal, site, what you already know, what to report back), wait for the answer, and carry on with it. It opens a Windows Claude Code line with Claude in Chrome under yours. If none of these is available, tell the user to turn them on in Switchboard → Settings → Setup → "Your browser and screen", and stop.
 2. **Look first.** Take a page snapshot or a screenshot before acting.
 3. **Act in small steps.** After each click or keystroke, look again and check what happened before the next step.
 4. **Ask before anything that matters.** Get the user's explicit OK, quoting what you're about to do, before you:

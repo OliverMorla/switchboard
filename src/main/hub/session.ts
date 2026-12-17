@@ -104,6 +104,8 @@ export interface LineRecord {
   /** False while the conversation Switchboard named (`--session-id`) has had nothing sent to it. */
   chatStarted?: boolean
   paused?: boolean
+  /** When it was pinned to the sidebar's Pinned section. */
+  pinned?: number
   /** Its program was running at the last save; a line someone ended (or the whole hub, on purpose) isn't. */
   running?: boolean
 }
@@ -127,6 +129,8 @@ export class Session extends EventEmitter<SessionEvents> {
   cwd: string
   title: string
   userTitle = false
+  /** When it was pinned to the top of the sidebar (Pinned); undefined when it isn't. */
+  pinned?: number
   state: SessionState = 'starting'
   exitCode: number | null = null
   note?: string
@@ -935,7 +939,8 @@ export class Session extends EventEmitter<SessionEvents> {
       parent: this.parent,
       chatId: this.chatId,
       ...(this.chatStarted ? {} : { chatStarted: false }),
-      ...(this.paused ? { paused: true } : {})
+      ...(this.paused ? { paused: true } : {}),
+      ...(this.pinned ? { pinned: this.pinned } : {})
     }
   }
 
@@ -948,6 +953,7 @@ export class Session extends EventEmitter<SessionEvents> {
       color: this.base.color,
       title: this.title,
       ...(this.userTitle && { titled: true }),
+      ...(this.pinned && { pinned: this.pinned }),
       cwd: this.cwd,
       state: this.state,
       exitCode: this.exitCode,

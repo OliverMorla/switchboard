@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Play, Power, Pause, RotateCcw, GitFork, ListChecks, ListX } from 'lucide-react'
+import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Pin, PinOff, Play, Power, Pause, RotateCcw, GitFork, ListChecks, ListX } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
@@ -8,7 +8,7 @@ import { openFolder, opensHere } from '@/lib/open'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { useRepo } from '@/lib/repo'
 import { memText } from '@/lib/groupMemory'
-import { isShell, removeLines } from '@/lib/lines'
+import { isShell, removeLines, setPinned, useCanPin } from '@/lib/lines'
 import { pickFamily } from '@/lib/pick'
 import { useCanPause } from '@/lib/resources'
 import { setAgents, useCanSsh } from '@/lib/ssh'
@@ -17,8 +17,8 @@ import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem, useLastAt } from './Menu'
 
 const WIDTH = 280
-/** About how tall the menu is with every item (18 rows, 4 dividers, padding). */
-const TALL = 664
+/** About how tall the menu is with every item (19 rows, 4 dividers, padding). */
+const TALL = 698
 
 /**
  * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
@@ -48,6 +48,7 @@ export function LineContextMenu({
   const mb = useStore((st) => st.resources?.lines?.[s.id])
   const canSsh = useCanSsh()
   const hasKids = useStore((st) => Object.values(st.sessions).some((x) => x.parent?.id === s.id))
+  const canPin = useCanPin()
 
   const copy = (text: string, what: string): void => {
     void navigator.clipboard
@@ -81,6 +82,11 @@ export function LineContextMenu({
             }}
           >
             Open beside
+          </MenuItem>
+        )}
+        {canPin && (
+          <MenuItem icon={s.pinned ? <PinOff size={14} /> : <Pin size={14} />} onClick={() => setPinned(s, !s.pinned)}>
+            {s.pinned ? 'Unpin' : 'Pin to top'}
           </MenuItem>
         )}
         <MenuDivider />

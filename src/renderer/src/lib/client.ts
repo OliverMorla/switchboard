@@ -607,7 +607,7 @@ class HubClient {
 
   // ── Lines ──────────────────────────────────────────────────────────────────
 
-  create(profileId?: string, opts: { pane?: number; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string } = {}): Promise<string | null> {
+  create(profileId?: string, opts: { pane?: number; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; side?: 'local' } = {}): Promise<string | null> {
     if (useStore.getState().conn !== 'open') {
       toast("Can't open a line while the hub is offline.", 'error')
       return Promise.resolve(null)
@@ -615,7 +615,7 @@ class HubClient {
     const rid = ++this.rid
     return new Promise((resolve) => {
       this.waiters.set(rid, { pane: opts.pane, resolve: resolve as (v: unknown) => void })
-      this.send({ t: 'create', rid, profileId, cwd: opts.cwd, projectId: opts.projectId, general: opts.general || undefined, research: opts.research || undefined, prompt: opts.prompt || undefined, cols: 120, rows: 32 })
+      this.send({ t: 'create', rid, profileId, cwd: opts.cwd, projectId: opts.projectId, general: opts.general || undefined, research: opts.research || undefined, prompt: opts.prompt || undefined, side: opts.side, cols: 120, rows: 32 })
     })
   }
 
@@ -690,6 +690,8 @@ class HubClient {
   }
   remove = (id: string): void => this.send({ t: 'remove', id })
   rename = (id: string, title: string): void => this.send({ t: 'rename', id, title })
+  /** Keep a line in the sidebar's Pinned section (hub API 13). */
+  pin = (id: string, pinned: boolean): void => this.send({ t: 'pin', id, pinned })
   setName = (id: string, name: string): void => this.send({ t: 'setName', id, name })
   continueTo = (id: string, to: string): void => this.send({ t: 'continue', id, to })
   dismissLimit = (id: string): void => this.send({ t: 'dismissLimit', id })

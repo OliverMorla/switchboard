@@ -428,6 +428,24 @@ export interface Profile {
 }
 
 /** A computer named in `~/.ssh/config`, and which side's config that is (a Windows hub also has WSL's). */
+/** Where an agent's tool is set up: Windows itself (or this Mac or Linux box), or WSL. */
+export type KitSide = 'local' | 'wsl'
+
+/** An MCP server or a skill some agent on this computer has (hub API 13). */
+export interface KitItem {
+  kind: 'mcp' | 'skill'
+  name: string
+  /** Whose: Claude Code's, Codex's, or the shared ~/.agents skills. */
+  agent: 'claude' | 'codex' | 'shared'
+  side: KitSide
+  /** A skill's description; for a server, the program it runs (`npx`, `http`), never its arguments. */
+  about?: string
+  /** A skill's SKILL.md, as the hub reads it. */
+  path?: string
+  /** Where it's set up: `user`, `plugin cloudflare`, `this project`… */
+  from: string
+}
+
 export interface SshHost {
   host: string
   where: 'local' | 'wsl'
@@ -935,6 +953,8 @@ export interface SessionInfo {
   restored?: boolean
   /** You paused it: its program was ended to free its memory, and it waits to be resumed. */
   paused?: boolean
+  /** When you pinned it: it stays in the sidebar's Pinned section at the top, in pinning order (hub API 13). */
+  pinned?: number
   shots: Shot[]
 }
 
@@ -1203,7 +1223,11 @@ export type ClientMsg =
    * `general` opens it in General, a folder for questions that aren't about a project; `research` in Research,
    * with the research MCP servers. `prompt` is typed in once the agent is ready.
    */
-  | { t: 'create'; rid: number; profileId?: string; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; cols: number; rows: number; model?: string; effort?: string; worktree?: string; parent?: LineProof }
+  | { t: 'create'; rid: number; profileId?: string; cwd?: string; projectId?: string; general?: boolean; research?: boolean; prompt?: string; cols: number; rows: number; model?: string; effort?: string; worktree?: string; parent?: LineProof
+      /** `local`: a WSL project's line on Windows itself, in the same folder (hub API 13). */
+      side?: 'local'
+      /** Windows Claude Code with Claude in Chrome on, in the project's folder as Windows sees it (hub API 13). */
+      chrome?: boolean }
   /** Another line like this one: same agent, same folder; `fork` starts it with a copy of this line's conversation. */
   | { t: 'duplicate'; rid: number; id: string; fork?: boolean; parent?: LineProof }
   | { t: 'attach'; id: string; cols: number; rows: number }
@@ -1226,6 +1250,8 @@ export type ClientMsg =
   | { t: 'resumeMany'; ids: string[] }
   | { t: 'remove'; id: string }
   | { t: 'rename'; id: string; title: string }
+  /** Keep a line at the top of the sidebar, or let it go back to its group (hub API 13). */
+  | { t: 'pin'; id: string; pinned: boolean }
   | { t: 'setName'; id: string; name: string; rid?: number }
   /** What this window has in front: `visible` when it also has the keyboard, `hidden` when nobody can see it (minimised, behind a game). */
   | { t: 'focus'; id: string | null; visible: boolean; hidden?: boolean }
@@ -1263,6 +1289,8 @@ export type ClientMsg =
   | { t: 'machines'; rid: number; fresh?: boolean }
   /** The computers this one's ssh config names, and a terminal on one of them (answered with `created`). Only from the hub's own computer. */
   | { t: 'sshHosts'; rid: number }
+  /** MCP servers and skills on both sides of this computer, all or matching `query` (hub API 13). */
+  | { t: 'toolSearch'; rid: number; query?: string; projectId?: string }
   | { t: 'openSsh'; rid: number; host: string; where: 'local' | 'wsl'; cols: number; rows: number }
   /** Whether other agents may read a terminal on another computer and type in it. */
   | { t: 'sshAgents'; id: string; on: boolean }
@@ -1484,6 +1512,7 @@ export type HubMsg =
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
+  | { t: 'toolSearch'; rid: number; items: KitItem[]; sides: KitSide[] }
   | { t: 'wslStatus'; rid: number; status: WslStatus }
   | { t: 'pairRemote'; rid: number; token?: string; error?: string }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }

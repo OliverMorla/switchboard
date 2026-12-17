@@ -8,7 +8,7 @@ import { useHalfMinute } from '@/lib/clock'
 import { kindLabel, limitLabel } from '@/lib/lines'
 import { ago } from '@/lib/platform'
 import { usePull } from '@/lib/pull'
-import { kidsKey, needsYou, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort } from '@/lib/railGroups'
+import { kidsKey, needsYou, PINNED, SIDE_LABEL, type GroupTarget, type RailGroup, type RailSection, type RailSort } from '@/lib/railGroups'
 import { sectionsOf, setRailView, showSession, toast, toggleRailGroup, useStore } from '@/lib/store'
 import { openActivity } from '../Activity'
 import { PhoneSetup } from '../PhoneSetup'
@@ -81,7 +81,7 @@ export function Home({ open = null }: { open?: string | null }) {
               </button>
             </div>
           ) : (
-            sections.map((g) => <Section key={g.key} g={g} plain={view.group === 'none'} open={!view.collapsed.includes(g.key)} collapsed={view.collapsed} here={open} onHold={setActing} />)
+            sections.map((g) => <Section key={g.key} g={g} plain={view.group === 'none' && g.key !== PINNED} open={!view.collapsed.includes(g.key)} collapsed={view.collapsed} here={open} onHold={setActing} />)
           )}
           {hidden > 0 && (
             <button className="mx-4 mt-2 flex min-h-11 items-center gap-2.5 rounded-[12px] px-3 text-[0.9375rem] text-fog active:bg-raise" onClick={() => setRailView({ ended: true })}>

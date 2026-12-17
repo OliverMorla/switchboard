@@ -74,6 +74,8 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
   const sshHosts = useSshHosts()
   const canWsl = useCanWsl()
   const repo = useRepo(focusedId ?? '', !!focusedId)
+  // A WSL project can open on Windows itself too (Claude in Chrome, Windows-only tools).
+  const winToo = useStore((s) => s.hub?.platform === 'win32' && (s.hub?.api ?? 1) >= 13)
 
   // Refresh the project list when it's more than a minute old.
   useEffect(() => hub.scanProjects(60_000), [])
@@ -95,10 +97,10 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
 
   // cmdk reports the highlighted item by value; map values back to projects for ⇧↵.
   const byValue = new Map<string, Project>()
-  const projectItems = shown.map((p, i) => {
+  const projectItems = shown.flatMap((p, i) => {
     const v = `project ${p.name} ${p.stack ?? ''} ${p.branch ?? ''} ${p.where} ·${i}`
     byValue.set(v, p)
-    return (
+    const item = (
       <ProjectItem
         key={p.id}
         value={v}
@@ -108,6 +110,19 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
         onSelect={run(() => void openProject(p.id))}
       />
     )
+    // Once you're searching, a WSL project also offers itself on Windows, right under it.
+    if (!winToo || p.where !== 'wsl' || !search.trim()) return [item]
+    return [
+      item,
+      <Command.Item key={`${p.id}:win`} value={`project ${p.name} on windows win local chrome ${p.where} ·${i}w`} onSelect={run(() => void openProject(p.id, undefined, undefined, 'local'))}>
+        <AppWindow size={15} />
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="truncate">{p.name}</span>
+          <span className="text-smoke">on Windows</span>
+        </span>
+        <span className="text-[0.71875rem] text-smoke">Same folder, Windows line</span>
+      </Command.Item>
+    ]
   })
   const onProject = byValue.get(value)
 
@@ -536,6 +551,8 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
   const local = useStore((s) => s.hub?.local)
   const host = useStore((s) => s.hub?.hostname)
   const defaultId = useStore((s) => s.defaultProfileId)
+  const winToo = useStore((s) => s.hub?.platform === 'win32' && (s.hub?.api ?? 1) >= 13) && project.where === 'wsl'
+  const agents = useStore((s) => s.agents)
   const [search, setSearch] = useState('')
   const base = (cmd: string): string => cmd.replace(/\\/g, '/').split('/').pop()!.replace(/\.(exe|cmd|bat)$/i, '')
 
@@ -588,6 +605,29 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
             </Command.Item>
           ))}
         </Command.Group>
+        {winToo && (
+          // The same agents on Windows itself, in the project's \\wsl.localhost folder.
+          <Command.Group heading="On Windows · same folder">
+            {profiles
+              .filter((p) => kindMeta(p.kind, agents).agent && !/(^|[\\/])wsl(\.exe)?$/i.test(p.command))
+              .map((p) => (
+                <Command.Item
+                  key={`${p.id}:win`}
+                  value={`windows win ${p.name} ${p.command} ${p.kind}`}
+                  onSelect={() => {
+                    close()
+                    void openProject(project.id, p.id, undefined, 'local')
+                  }}
+                >
+                  <span className="grid w-4 place-items-center">
+                    <Lamp color={p.color} size={8} />
+                  </span>
+                  <span className="flex-1">{p.name} on Windows</span>
+                  <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{base(p.command)}</span>
+                </Command.Item>
+              ))}
+          </Command.Group>
+        )}
         {editors.length > 0 && (
           <Command.Group heading={local ? 'Editors' : `Editors on ${host ?? 'the hub'}`}>
             {editors.map((ed) => (

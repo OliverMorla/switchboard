@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ArrowRightLeft, AtSign, Camera, CopyPlus, GitBranch, GitFork, ListX, MonitorCog, Paperclip, Pause, Pencil, Play, Power, RotateCcw, SquareTerminal, MessageSquareText } from 'lucide-react'
+import { ArrowRightLeft, AtSign, Camera, CopyPlus, GitBranch, GitFork, ListX, MonitorCog, Paperclip, Pause, Pencil, Pin, PinOff, Play, Power, RotateCcw, SquareTerminal, MessageSquareText } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { isShell, openBranchPicker, removeLines, targetLabel, targets } from '@/lib/lines'
+import { isShell, openBranchPicker, removeLines, setPinned, targetLabel, targets, useCanPin } from '@/lib/lines'
 import { useCanPause } from '@/lib/resources'
 import { showSession, toast, useStore } from '@/lib/store'
 import { ChildList } from '../Children'
@@ -54,6 +54,7 @@ export function LineActions({ id, onClose, view, onView }: { id: string | null; 
 function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => void; go: (s: Step) => void; view?: 'chat' | 'terminal'; onView?: (v: 'chat' | 'terminal') => void }) {
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
   const canPause = useCanPause()
+  const canPin = useCanPin()
   const ended = s.state === 'exited'
   const agent = !isShell(s)
   const inside = !!onView
@@ -114,6 +115,11 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
       {s.side && (
         <SheetRow icon={<MonitorCog size={20} />} hint={`Now on ${s.side === 'wsl' ? 'WSL' : 'Windows'}`} onClick={() => go('side')}>
           Move to {s.side === 'wsl' ? 'Windows' : 'WSL'}
+        </SheetRow>
+      )}
+      {canPin && (
+        <SheetRow icon={s.pinned ? <PinOff size={20} /> : <Pin size={20} />} onClick={run(() => setPinned(s, !s.pinned))}>
+          {s.pinned ? 'Unpin' : 'Pin to top'}
         </SheetRow>
       )}
       <SheetRow icon={<Pencil size={20} />} onClick={() => go('rename')}>
