@@ -17,6 +17,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import readline from 'node:readline'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { parseSnipArgs, SNIP_HELP } from './snip.mjs'
 
 const HELP = `sb: Switchboard from the command line (for you and for any coding agent)
 
@@ -72,6 +73,10 @@ Works anywhere on the hub machine (Windows, WSL, macOS), inside a Switchboard li
                                             by default: the next HH:MM); missed runs happen at start
   sb schedule pause|resume|delete|run <id>  pause, resume or delete one, or run it now
   sb wake <machine>                         wake one of your machines that sleeps (Wake-on-LAN)
+  sb screenshot [--monitor N | --all | --select] [--area x,y,w,h] [--delay S] [--out FILE] [--copy]
+                                            take a screenshot and print where it's saved (--list: the
+                                            screens; --help: more). In a line it needs the user's OK
+                                            for the screen, like sb screen
 
 Only inside a line:
 
@@ -1695,6 +1700,7 @@ function print(r, json) {
 
 /** Run a hub command; false when `cmd` is a line command for the inbox instead. */
 async function hubCli(cmd, args) {
+  if (cmd === 'screenshot') return screenshotCli(args)
   const { f, words } = parseFlags(args)
   const out = (r) => (print(r, !!f.json), true)
   switch (cmd) {
@@ -1818,6 +1824,50 @@ async function hubCli(cmd, args) {
     default:
       return false
   }
+}
+
+// ── Screenshots ─────────────────────────────────────────────────────────────
+
+/**
+ * `sb screenshot`: the desktop app takes it (the same capture as the camera button) and the hub
+ * passes it on. From a line, the hub knows it's an agent by the line's key it signed in with, and
+ * asks for the screen switch; see snipGate in src/shared/snip.ts.
+ */
+async function screenshotCli(args) {
+  const a = parseSnipArgs(args)
+  if (a.error) fail(a.error)
+  if (a.help) return process.stdout.write(`${SNIP_HELP}\n`), true
+  const json = !!a.json
+  const r = await withHub(async (c) => {
+    if ((c.hub?.api ?? 1) < 13 || !c.hub?.snip) throw new SbError('The Switchboard running now has no screenshots yet. Update Switchboard, then restart it.')
+    if (a.list) {
+      const { displays } = await c.call({ t: 'snip', list: true, ...(inLine ? { line: { id: session, key } } : {}) }, ['snip'], 15000)
+      const rows = displays.map((d) => `  ${d.n}  ${d.label}  ${d.w}×${d.h}${d.primary ? '  (main)' : ''}`)
+      return ok(`Screens, left to right (sb screenshot --monitor N):\n${rows.join('\n')}`, { displays })
+    }
+    // A selection waits for the person; a delay waits first.
+    const wait = (a.req.delay ?? 0) * 1000 + (a.req.target.kind === 'area' ? 180_000 : 30_000)
+    // Inside a line the hub must know it's an agent asking (a local sb is signed in as the user by itself).
+    const line = inLine ? { line: { id: session, key } } : {}
+    const { result } = await c.call({ t: 'snip', req: a.req, ...line }, ['snip'], wait)
+    if (result.cancelled) return bad('Cancelled: no screenshot taken.')
+    if (!result.path) return bad(result.error || 'No screenshot taken.')
+    let file = readablePath(result.path)
+    if (a.out) {
+      const to = path.resolve(a.out)
+      try {
+        fs.mkdirSync(path.dirname(to), { recursive: true })
+        fs.copyFileSync(file, to)
+        fs.rmSync(file, { force: true })
+      } catch (err) {
+        throw new SbError(`Couldn't write ${to}: ${err.message}`)
+      }
+      file = to
+    }
+    return ok(file, { path: file, width: result.w, height: result.h })
+  })
+  print(r, json)
+  return true
 }
 
 // ── MCP (JSON-RPC 2.0 over stdio, one message per line) ─────────────────────

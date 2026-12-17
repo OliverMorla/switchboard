@@ -13,6 +13,8 @@ import { setHelperDir } from './winhelper'
 import { setSystemMic } from './mic'
 import { DesktopLink } from './link'
 import { agentInput, captureScreen, ScreenShare } from './screen'
+import { Snipper } from './snip'
+import { cleanSnipRequest, DEFAULT_SNIP_KEY, SNIP_DELAYS, SNIP_KEYS, type SnipRequest } from '../shared/snip'
 
 /** Files a click opens in their own app; everything else is shown in its folder instead. */
 const SAFE_TO_OPEN = new Set(
@@ -62,6 +64,11 @@ interface Prefs {
   summonKey?: string
   /** The system-wide key that starts and stops voice typing (Windows), or 'off'. */
   dictateKey?: string
+  /** The system-wide key that starts a screenshot (select an area), or 'off'. */
+  snipKey?: string
+  /** The camera button's delay (seconds) and whether Switchboard's windows stay in the picture. */
+  snipDelay?: number
+  snipInclude?: boolean
 }
 
 /** The keys you can pick for bringing Switchboard forward from any app (Electron accelerators). */
@@ -111,6 +118,31 @@ const share = new ScreenShare(
   },
   () => refreshTray()
 )
+
+/** Screenshots: the camera button, its hotkey and `sb screenshot` (snip.ts). */
+const snipper = new Snipper(
+  {
+    preload: path.join(__dirname, '../preload/snip.js'),
+    load: (w, mode) =>
+      process.env.ELECTRON_RENDERER_URL
+        ? w.loadURL(`${process.env.ELECTRON_RENDERER_URL}/snip.html${mode === 'toast' ? '#toast' : ''}`)
+        : w.loadFile(path.join(__dirname, '../renderer/snip.html'), mode === 'toast' ? { hash: 'toast' } : undefined)
+  },
+  {
+    notify: (w, d) => w.webContents.send('sb:snip-done', d),
+    attach: (file) => {
+      showWindow()
+      win?.webContents.send('sb:snip-attach', file)
+    }
+  }
+)
+
+// End-to-end tests drive the overlay from the main process, never by real input.
+if (process.env.SB_SNIP_TEST === '1') Object.assign(globalThis, { __snipper: snipper })
+
+/** A screenshot from the button or the hotkey: copied, saved in Pictures, and a note says so. */
+const snipNow = (target: SnipRequest['target'], delay = 0): void =>
+  void snipper.take({ target, delay, include: prefs().snipInclude === true, copy: true, save: 'pictures', toast: true })
 
 const extra = new Set<BrowserWindow>()
 /** Files with unsaved edits in each window's file editor, and that losing them was agreed to. */
@@ -255,6 +287,9 @@ function applyKey(was: KeyState | undefined, key: string, run: () => void): KeyS
 }
 let summonState: KeyState | undefined
 let dictateState: KeyState | undefined
+let snipState: KeyState | undefined
+/** The hotkey goes straight to selecting an area. */
+const snipKeyPressed = (): void => snipNow({ kind: 'area' })
 
 function refreshTray(): void {
   if (!tray) return
@@ -437,6 +472,33 @@ function registerIpc(): void {
     }
     return dictateState ?? null
   })
+  // Screenshots. Only Switchboard's own windows may ask (not the overlay, not a page in the browser panel).
+  const fromWindow = (e: Electron.IpcMainInvokeEvent): boolean => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    return !!w && (w === win || extra.has(w)) && e.senderFrame === w.webContents.mainFrame
+  }
+  ipcMain.handle('sb:snip-screens', (e) => {
+    if (!fromWindow(e)) return null
+    const p = prefs()
+    return { screens: snipper.screens(), delay: p.snipDelay ?? 0, include: p.snipInclude === true, key: snipState }
+  })
+  ipcMain.handle('sb:snip', (e, target: unknown) => {
+    const req = fromWindow(e) ? cleanSnipRequest({ target }) : null
+    if (req) snipNow(req.target, prefs().snipDelay ?? 0)
+  })
+  ipcMain.handle('sb:snip-prefs', (e, o: unknown) => {
+    if (!fromWindow(e) || !o || typeof o !== 'object') return
+    const v = o as { delay?: unknown; include?: unknown }
+    if (SNIP_DELAYS.includes(v.delay as (typeof SNIP_DELAYS)[number])) savePrefs({ snipDelay: v.delay as number })
+    if (typeof v.include === 'boolean') savePrefs({ snipInclude: v.include })
+  })
+  ipcMain.handle('sb:snip-key', (_e, key?: unknown) => {
+    if (typeof key === 'string' && (key === 'off' || (SNIP_KEYS as readonly string[]).includes(key))) {
+      savePrefs({ snipKey: key })
+      snipState = applyKey(snipState, key, snipKeyPressed)
+    }
+    return snipState ?? null
+  })
   ipcMain.handle('sb:screen-devices', (_e, forget?: unknown) => {
     if (typeof forget === 'string') share.forget(forget)
     return share.devices()
@@ -469,6 +531,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   share.stop(true)
+  snipper.close()
   stopInput()
   link.close()
 })
@@ -493,6 +556,7 @@ void app.whenReady().then(async () => {
   })
   summonState = applyKey(undefined, prefs().summonKey ?? DEFAULT_SUMMON, summon)
   if (isWin) dictateState = applyKey(undefined, prefs().dictateKey ?? DEFAULT_DICTATE, dictateAnywhere)
+  snipState = applyKey(undefined, prefs().snipKey ?? DEFAULT_SNIP_KEY, snipKeyPressed)
 
   // A hub left over from an older version restarts when nothing is running on it.
   const old = await health(userData)
@@ -521,6 +585,13 @@ void app.whenReady().then(async () => {
       .catch((e: Error) => link.send({ t: 'desktopShot', rid, error: e.message }))
   )
   link.on('input', (i) => agentInput(i))
+  // `sb screenshot`: the hub checked who's asking; the request was cleaned there and is again here.
+  link.on('snip', (rid, raw) => {
+    if (!raw) return link.send({ t: 'snipDone', rid, displays: snipper.screens().map(({ here: _, ...s }) => s) })
+    const req = cleanSnipRequest(raw)
+    if (!req) return link.send({ t: 'snipDone', rid, result: { error: 'That screenshot request doesn’t make sense.' } })
+    void snipper.take(req).then((result) => link.send({ t: 'snipDone', rid, result }))
+  })
   void link.open()
 
   initUpdates((s: UpdateState) => {

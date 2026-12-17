@@ -54,7 +54,7 @@ export default defineConfig({
   preload: {
     build: {
       externalizeDeps: false,
-      rollupOptions: { input: { index: resolve('src/preload/index.ts'), capture: resolve('src/preload/capture.ts') } }
+      rollupOptions: { input: { index: resolve('src/preload/index.ts'), capture: resolve('src/preload/capture.ts'), snip: resolve('src/preload/snip.ts') } }
     }
   },
   renderer: {
@@ -62,7 +62,7 @@ export default defineConfig({
     plugins: [react(), tailwindcss(), csp(), fontFirst(), smaller()],
     build: {
       chunkSizeWarningLimit: 1500,
-      rollupOptions: { input: { index: resolve('src/renderer/index.html'), capture: resolve('src/renderer/capture.html') } }
+      rollupOptions: { input: { index: resolve('src/renderer/index.html'), capture: resolve('src/renderer/capture.html'), snip: resolve('src/renderer/snip.html') } }
     }
   }
 })

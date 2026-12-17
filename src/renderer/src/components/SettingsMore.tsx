@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Download, FileCog, Lock, Plus, RefreshCw, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import { PERSON_SWATCHES } from '@shared/kinds'
+import { accelLabel, SNIP_KEYS } from '@shared/snip'
 import type { PersonInfo } from '@shared/protocol'
 import type { UpdateView } from '../../../preload/index'
 import { hub } from '@/lib/client'
@@ -563,6 +564,19 @@ export const SummonRow = () => <SystemKeyRow label="Bring Switchboard forward" h
 
 /** Voice typing in whatever app you're in (Windows, desktop app only). */
 export const DictateRow = () => <SystemKeyRow label="Dictate in any app" hint="Press it, talk, press it again. Windows types what you say, also outside Switchboard." name="Key for dictating in any app" options={DICTATE} ask={desktop?.dictateKey} />
+
+const SNIP_KEY_OPTIONS: { id: string; label: string }[] = [...SNIP_KEYS.map((k) => ({ id: k, label: accelLabel(k, isMac) })), { id: 'off', label: 'Off' }]
+
+/** The system-wide key that starts a screenshot (desktop app only). */
+export const ScreenshotKeyRow = () => (
+  <SystemKeyRow
+    label="Screenshot"
+    hint="Works from any app: select an area, and it’s copied and saved in Pictures › Switchboard."
+    name="Key for taking a screenshot"
+    options={SNIP_KEY_OPTIONS}
+    ask={desktop?.snip?.key}
+  />
+)
 
 const IDLE_MINUTES = [0, 5, 15, 30, 60, 120, 240, 480, 1440]
 const idleLabel = (n: number): string => (!n ? 'Never' : n < 60 ? `After ${n} minutes` : n === 60 ? 'After 1 hour' : n % 60 ? `After ${n} minutes` : `After ${n / 60} hours`)

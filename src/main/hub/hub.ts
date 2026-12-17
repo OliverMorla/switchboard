@@ -12,6 +12,7 @@ import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
 import { asksYou, BASE_KINDS, kindMeta, slugName, uaDeviceName } from '../../shared/kinds'
 import { composeMessage, isImageName } from '../../shared/say'
+import { cleanSnipRequest, snipGate, targetName, type SnipResult } from '../../shared/snip'
 import { cleanSettings, cleanSignal, isScreenInput } from '../../shared/stream'
 import {
   CLOSE_UNAUTHORIZED,
@@ -44,6 +45,7 @@ import {
   type SetupState,
   type SharedTool,
   type ShotMeta,
+  type SnipScreen,
   type StorageRow,
   type UsageInfo,
   type ResourceInfo,
@@ -143,6 +145,8 @@ interface Client {
   desktop: boolean
   /** The `sb` command or Switchboard's agent tools, rather than a person at the app. */
   cli: boolean
+  /** `sb` signed in with a line's key: an agent in that line (screenshots ask for the screen switch). */
+  line?: string
   personId: string | null
   ticket?: string
   /** The passkey that opened this session (or the ticket it came back with): it may not change who gets in. */
@@ -1870,7 +1874,10 @@ export class Hub extends EventEmitter<HubEvents> {
         // `sb` inside a line: the line's own key says whose it is, so no profile to pick and no PIN.
         const own = c.cli && typeof m.line?.id === 'string' ? this.sessions.get(m.line.id) : undefined
         if (c.cli && m.line) {
-          if (own && typeof m.line.key === 'string' && safeEqual(m.line.key, own.key)) return this.bind(c, own.personId)
+          if (own && typeof m.line.key === 'string' && safeEqual(m.line.key, own.key)) {
+            c.line = own.id
+            return this.bind(c, own.personId)
+          }
           return this.send(c, { t: 'signInFailed', message: 'That line isn’t open here anymore.' })
         }
         const p = this.config.data.people.find((x) => x.id === m.personId) ?? fail('That profile was removed.')
@@ -2836,6 +2843,8 @@ export class Hub extends EventEmitter<HubEvents> {
         this.log(everyone ? 'system' : me.id, 'stop.all', `Stopped ${n} line${n === 1 ? '' : 's'}${everyone ? ' for everyone' : ''}`, { by: c })
         return this.send(c, { t: 'notice', message: n ? `Stopped ${n} line${n === 1 ? '' : 's'}` : 'Nothing was running' })
       }
+      case 'snip':
+        return this.send(c, { t: 'snip', rid: num(m.rid, 0), ...(await this.snip(c, me, m)) })
       case 'screen':
         if (m.action === 'stop') return this.stopScreen(true)
         return this.startScreen(c, m.device, m.stream, m.resume === true)
@@ -5248,6 +5257,46 @@ export class Hub extends EventEmitter<HubEvents> {
     })
   }
 
+  private snipWaiters = new Map<number, (m: Extract<ClientMsg, { t: 'snipDone' }>) => void>()
+
+  /**
+   * `sb screenshot`: the desktop app takes it, as from its camera button. An agent (a line's key)
+   * needs the screen switch, like the agent screen tools; your own terminal doesn't. Either way it
+   * goes in Activity. An agent with a shell can still leave the line's key out, so this keeps honest
+   * agents honest, like the rest of `sb` (access.ts): it isn't a wall.
+   */
+  private async snip(c: Client, me: PersonRecord, m: Extract<ClientMsg, { t: 'snip' }>): Promise<{ result?: SnipResult; displays?: SnipScreen[] }> {
+    // From a line: signed in with its key, or naming it (sb in a line always does). Naming one at all counts, even with a wrong key.
+    const line = (c.line ? this.sessions.get(c.line) : undefined) ?? this.openedBy(me, m.line)
+    const no = snipGate({ fromLine: !!c.line || m.line != null, desktopControl: !!this.config.data.options.desktopControl, remote: c.remote })
+    if (no) {
+      if (line) this.log(me.id, 'desktop.screenshot', `@${line.name} asked for a screenshot; turned down (screen control is off)`, { sessionId: line.id })
+      fail(no)
+    }
+    const d = this.desktopClient() ?? fail('Open Switchboard on this computer to take screenshots.')
+    const rid = ++this.shotRid
+    const req = m.list ? undefined : cleanSnipRequest(m.req) ?? fail('That screenshot request doesn’t make sense.')
+    const wait = req ? (req.delay ?? 0) * 1000 + (req.target.kind === 'area' ? 180_000 : 30_000) : 15_000
+    const r = await new Promise<Extract<ClientMsg, { t: 'snipDone' }>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.snipWaiters.delete(rid)
+        reject(new Problem('The screenshot took too long.'))
+      }, wait)
+      this.snipWaiters.set(rid, (x) => {
+        clearTimeout(timer)
+        resolve(x)
+      })
+      this.send(d!, { t: 'snipRun', rid, req, list: m.list === true })
+    })
+    if (!req) return { displays: Array.isArray(r.displays) ? r.displays.slice(0, 16) : [] }
+    const result: SnipResult = r.result && typeof r.result === 'object' ? r.result : { error: 'No screenshot taken.' }
+    if (result.path) {
+      const what = `${targetName(req.target, [])}${req.area ? ' (part)' : ''}${req.delay ? ` after ${req.delay} s` : ''}`
+      this.log(me.id, 'desktop.screenshot', line ? `@${line.name} took a screenshot of ${what}` : `A terminal took a screenshot of ${what}`, { sessionId: line?.id, by: line ? undefined : 'this computer' })
+    }
+    return { result }
+  }
+
   /**
    * Agent computer use: a screenshot the agent can read, then clicks and keys at the points it
    * picks from it. Off until the admin turns it on; every action lands in the audit log.
@@ -5422,6 +5471,11 @@ export class Hub extends EventEmitter<HubEvents> {
 
   private handleDesktop(c: Client, m: ClientMsg): void {
     switch (m.t) {
+      case 'snipDone': {
+        const w = this.snipWaiters.get(num(m.rid, -1))
+        this.snipWaiters.delete(num(m.rid, -1))
+        return w?.(m)
+      }
       case 'desktopShot': {
         const w = this.shotWaiters.get(num(m.rid, -1))
         this.shotWaiters.delete(num(m.rid, -1))
@@ -6165,6 +6219,7 @@ export class Hub extends EventEmitter<HubEvents> {
       pairPin: !!this.config.data.pairPin,
       passkeyRp: this.passkeyRp()?.rpId,
       desktop: !!this.desktopClient(),
+      snip: true,
       screenControl: process.platform === 'win32',
       autoContinue: this.config.data.autoContinue,
       options: this.publicOptions(),
