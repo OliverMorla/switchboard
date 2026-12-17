@@ -17,6 +17,9 @@ const MAX = 16 * 1024 * 1024
 /** Commands sent without waiting for an answer. */
 const NO_REPLY = new Set(['usage'])
 const NAME_RE = /^[a-z0-9]{1,40}-[a-z0-9]{4,40}\.json$/i
+/** After an answered request, the folder is looked at every BRISK_EVERY ms for this long. */
+export const BRISK_MS = 8000
+const BRISK_EVERY = 40
 
 export function parseRequest(text: string): InboxRequest | null {
   try {
@@ -40,6 +43,8 @@ export class Inbox {
   private busy = new Set<string>()
   /** Handled but still on disk: something (antivirus, a backup) held the file when it was to go. */
   private stuck = new Set<string>()
+  private brisk?: NodeJS.Timeout
+  private briskUntil = 0
 
   constructor(
     readonly dir: string,
@@ -61,6 +66,8 @@ export class Inbox {
 
   stop(): void {
     clearInterval(this.timer)
+    clearInterval(this.brisk)
+    this.brisk = undefined
     this.watcher?.close()
   }
 
@@ -86,6 +93,21 @@ export class Inbox {
     }
   }
 
+  /**
+   * Agents ask in bursts (an app driven step by step, a line waiting on another), and a request
+   * written from WSL raises no change event on Windows: until then it waited for the 600 ms sweep.
+   * So for a few seconds after each answered request, look every 40 ms.
+   */
+  private quicken(): void {
+    this.briskUntil = Date.now() + BRISK_MS
+    if (this.brisk) return
+    this.brisk = setInterval(() => {
+      if (Date.now() <= this.briskUntil) return this.sweep()
+      clearInterval(this.brisk)
+      this.brisk = undefined
+    }, BRISK_EVERY)
+  }
+
   /** Remove a request. False when the file is held; it must never be run twice for that. */
   private drop(file: string): boolean {
     try {
@@ -107,6 +129,7 @@ export class Inbox {
       // Reports nobody waits for (the status line's usage): handled, never answered.
       quiet = !!req && NO_REPLY.has(req.cmd)
       if (!this.drop(file)) this.stuck.add(name)
+      if (!quiet) this.quicken()
       reply = req ? await this.handle(req) : { ok: false, message: "Switchboard couldn't read that request." }
     } catch (err) {
       if (!this.drop(file)) this.stuck.add(name)
