@@ -1,6 +1,7 @@
 import type { Openable } from './openables'
 import type { Encoding, Eol, FileEntry, FileRead, FileSaved } from './files'
 import type { RepoPage } from './repo'
+import type { SnipRequest, SnipResult } from './snip'
 // Wire protocol between the hub (a background process) and every client
 // (the desktop window, a phone browser, another machine's app).
 // JSON over one WebSocket per client; remote-screen frames travel as binary.
@@ -1060,6 +1061,8 @@ export interface HubInfo {
   passkeyRp?: string
   /** The desktop app is running on the hub machine (screen sharing, screenshots). */
   desktop: boolean
+  /** The hub passes screenshots on to the desktop app (`sb screenshot`). */
+  snip?: boolean
   /** Remote control of the screen works on this OS (view-only otherwise). */
   screenControl: boolean
   autoContinue: boolean
@@ -1447,6 +1450,8 @@ export type ClientMsg =
       chars?: number
     }
   | { t: 'localServer'; rid: number; action: 'start' | 'stop' }
+  /** `sb screenshot`: take one through the desktop app, or (`list`) name the screens. `line`: run inside that line (an agent). */
+  | { t: 'snip'; rid: number; req?: SnipRequest; list?: boolean; line?: { id: string; key: string } }
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; data?: string; error?: string; meta?: ShotMeta }
@@ -1455,6 +1460,18 @@ export type ClientMsg =
   | { t: 'screenClipOut'; text?: string; files?: string[] }
   /** Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one). */
   | { t: 'screenCursor'; x: number; y: number }
+  /** A screenshot the hub asked for (`snipRun`), or the screens. */
+  | { t: 'snipDone'; rid: number; result?: SnipResult; displays?: SnipScreen[] }
+
+/** A screen as `sb screenshot --list` shows it: `n` counts from the left, from 1. */
+export interface SnipScreen {
+  n: number
+  id: string
+  label: string
+  w: number
+  h: number
+  primary?: boolean
+}
 
 export type HubMsg =
   | { t: 'welcome'; hub: HubInfo; people: PersonInfo[]; me: PersonInfo | null; agents: AgentDef[]; profiles: Profile[]; defaultProfileId: string; sessions: SessionInfo[] }
@@ -1536,8 +1553,11 @@ export type HubMsg =
   /** `needsPin`: nothing was done; the other machine asks for the PIN of its admin's profile. */
   | { t: 'done'; rid: number; message?: string; id?: string; held?: string; needsPin?: boolean }
   | { t: 'discovery'; state: DiscoveryState }
+  | { t: 'snip'; rid: number; result?: SnipResult; displays?: SnipScreen[] }
   // ── To the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; maxWidth?: number }
+  /** Take a screenshot (`sb screenshot`), or list the screens. */
+  | { t: 'snipRun'; rid: number; req?: SnipRequest; list?: boolean }
   /** Agent desktop control: move to a point in physical pixels, then do `e`. */
   | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
   | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart }

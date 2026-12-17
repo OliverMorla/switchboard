@@ -12,6 +12,7 @@ import { Pane } from './Pane'
 import { EditorButton, LinesButton, RailButton } from './PanelControls'
 import { Rail } from './Rail'
 import { Resizer } from './Resizer'
+import { ScreenshotButton, ScreenshotNote } from './Screenshot'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 // CodeMirror and everything that needs it: fetched the first time the editor is opened.
@@ -68,6 +69,7 @@ export function Desktop() {
           {at.browser !== null && <BrowserPanel width={at.browser} max={at.browserMax} alone={!at.lines && at.editor === null} />}
         </div>
       </main>
+      <ScreenshotNote />
     </div>
   )
 }
@@ -156,6 +158,7 @@ function TopBar({ panels, squeezed }: { panels: boolean; squeezed: boolean }) {
         <span className="label no-drag !text-flame">{conn === 'connecting' ? 'Connecting…' : conn === 'unpaired' ? 'Pairing needed' : 'Hub offline · retrying'}</span>
       )}
       <div className="flex gap-1">
+        <ScreenshotButton />
         {panels && <LinesButton squeezed={squeezed} />}
         <EditorButton />
         <BrowserButton />

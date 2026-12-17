@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { PanelEvent } from '../shared/browser'
-import type { HostState } from '../shared/protocol'
+import type { HostState, SnipScreen } from '../shared/protocol'
+import type { SnipTarget } from '../shared/snip'
 
 export type HostResult = { ok: boolean; error?: string; warnings?: string[] }
 
@@ -69,6 +70,17 @@ const api = {
     uninstall: (): Promise<HostResult> => ipcRenderer.invoke('sb:host-uninstall')
   },
   stopHub: (): Promise<void> => ipcRenderer.invoke('sb:stop-hub'),
+  /** Screenshots of this computer (the camera button): the screens and the button's choices, taking one, and what came of it. */
+  snip: {
+    screens: (): Promise<{ screens: (SnipScreen & { here: boolean })[]; delay: number; include: boolean; key?: { key: string; error?: string } } | null> => ipcRenderer.invoke('sb:snip-screens'),
+    take: (target: SnipTarget): Promise<void> => ipcRenderer.invoke('sb:snip', target),
+    prefs: (o: { delay?: number; include?: boolean }): Promise<void> => ipcRenderer.invoke('sb:snip-prefs', o),
+    /** The system-wide key for selecting an area ('off' for none); `error` when another app holds it. */
+    key: (key?: string): Promise<{ key: string; error?: string } | null> => ipcRenderer.invoke('sb:snip-key', key),
+    onDone: (cb: (d: { path?: string; thumb?: string; w?: number; h?: number; error?: string }) => void) => on('sb:snip-done', cb),
+    /** "Attach to a line" in the floating note: attach this file to the line in front. */
+    onAttach: (cb: (file: string) => void) => on('sb:snip-attach', cb)
+  },
   screenDevices: (forget?: string): Promise<{ id: string; name: string; at: number }[]> => ipcRenderer.invoke('sb:screen-devices', forget),
   updates: {
     state: (): Promise<UpdateView> => ipcRenderer.invoke('sb:update-state'),

@@ -364,8 +364,8 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
           label="Let agents see and use the screen"
           hint={
             st.platform === 'win32'
-              ? 'Agents get switchboard_desktop_screenshot, then click, type, press keys and scroll at the spot they pick. For apps with no browser or API. Every action is in Activity; Stop all ends it.'
-              : 'Screenshots work here; clicking and typing work on Windows hubs for now.'
+              ? 'Agents get switchboard_desktop_screenshot and sb screenshot, then click, type, press keys and scroll at the spot they pick. For apps with no browser or API. Every action is in Activity; Stop all ends it.'
+              : 'Screenshots (switchboard_desktop_screenshot, sb screenshot) work here; clicking and typing work on Windows hubs for now.'
           }
         >
           <Switch on={!!info?.options.desktopControl} disabled={!admin} onChange={(v) => hub.setOptions({ desktopControl: v })} />

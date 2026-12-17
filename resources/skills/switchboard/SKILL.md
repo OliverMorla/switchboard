@@ -18,6 +18,7 @@ sb projects            # known projects and the folders Switchboard scans
 sb agents              # agent ids for sb open (claude, codex, opencode…)
 sb resources           # memory used, capped and free on Windows and in WSL, CPU and the busiest lines, GPU, disks: room for another line?
 sb logs --problems     # Switchboard's own errors, crashes and freezes (without --problems: everything it did)
+sb screenshot --list   # the screens; sb screenshot [--monitor N | --all] prints a PNG's path (inside a line only if the user allows screen control)
 ```
 
 Add `--json` to any command for `{ "ok", "message", "data" }` on stdout. Exit codes: 0 ok, 1 error (the message says what to do next), 2 timed out, 3 hub not reachable.

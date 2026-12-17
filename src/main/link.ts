@@ -1,10 +1,13 @@
 import { EventEmitter } from 'node:events'
 import { WebSocket } from 'ws'
 import type { ClientMsg, HubInfo, HubMsg, ScreenInput, StreamSignal, StreamStart } from '../shared/protocol'
+import type { SnipRequest } from '../shared/snip'
 
 export interface LinkEvents {
   hub: [HubInfo]
   shot: [number, number | undefined]
+  /** `sb screenshot`: take one (`req`), or list the screens. */
+  snip: [number, SnipRequest | undefined]
   input: [{ x?: number; y?: number; e?: ScreenInput }]
   screenStart: [{ id: string; name: string }, StreamStart | undefined]
   screenSignal: [StreamSignal]
@@ -77,6 +80,8 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
         return void this.emit('hub', m.hub)
       case 'desktopShot':
         return void this.emit('shot', m.rid, m.maxWidth)
+      case 'snipRun':
+        return void this.emit('snip', m.rid, m.list ? undefined : m.req)
       case 'desktopInput':
         return void this.emit('input', { x: m.x, y: m.y, e: m.e })
       case 'screenStart':
