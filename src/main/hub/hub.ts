@@ -5107,6 +5107,46 @@ export class Hub extends EventEmitter<HubEvents> {
     })
   }
 
+  private snipWaiters = new Map<number, (m: Extract<ClientMsg, { t: 'snipDone' }>) => void>()
+
+  /**
+   * `sb screenshot`: the desktop app takes it, as from its camera button. An agent (a line's key)
+   * needs the screen switch, like the agent screen tools; your own terminal doesn't. Either way it
+   * goes in Activity. An agent with a shell can still leave the line's key out, so this keeps honest
+   * agents honest, like the rest of `sb` (access.ts): it isn't a wall.
+   */
+  private async snip(c: Client, me: PersonRecord, m: Extract<ClientMsg, { t: 'snip' }>): Promise<{ result?: SnipResult; displays?: SnipScreen[] }> {
+    // From a line: signed in with its key, or naming it (sb in a line always does). Naming one at all counts, even with a wrong key.
+    const line = (c.line ? this.sessions.get(c.line) : undefined) ?? this.openedBy(me, m.line)
+    const no = snipGate({ fromLine: !!c.line || m.line != null, desktopControl: !!this.config.data.options.desktopControl, remote: c.remote })
+    if (no) {
+      if (line) this.log(me.id, 'desktop.screenshot', `@${line.name} asked for a screenshot; turned down (screen control is off)`, { sessionId: line.id })
+      fail(no)
+    }
+    const d = this.desktopClient() ?? fail('Open Switchboard on this computer to take screenshots.')
+    const rid = ++this.shotRid
+    const req = m.list ? undefined : cleanSnipRequest(m.req) ?? fail('That screenshot request doesn’t make sense.')
+    const wait = req ? (req.delay ?? 0) * 1000 + (req.target.kind === 'area' ? 180_000 : 30_000) : 15_000
+    const r = await new Promise<Extract<ClientMsg, { t: 'snipDone' }>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.snipWaiters.delete(rid)
+        reject(new Problem('The screenshot took too long.'))
+      }, wait)
+      this.snipWaiters.set(rid, (x) => {
+        clearTimeout(timer)
+        resolve(x)
+      })
+      this.send(d!, { t: 'snipRun', rid, req, list: m.list === true })
+    })
+    if (!req) return { displays: Array.isArray(r.displays) ? r.displays.slice(0, 16) : [] }
+    const result: SnipResult = r.result && typeof r.result === 'object' ? r.result : { error: 'No screenshot taken.' }
+    if (result.path) {
+      const what = `${targetName(req.target, [])}${req.area ? ' (part)' : ''}${req.delay ? ` after ${req.delay} s` : ''}`
+      this.log(me.id, 'desktop.screenshot', line ? `@${line.name} took a screenshot of ${what}` : `A terminal took a screenshot of ${what}`, { sessionId: line?.id, by: line ? undefined : 'this computer' })
+    }
+    return { result }
+  }
+
   /**
    * Agent computer use: a screenshot the agent can read, then clicks and keys at the points it
    * picks from it. Off until the admin turns it on; every action lands in the audit log.
@@ -5172,48 +5212,6 @@ export class Hub extends EventEmitter<HubEvents> {
       }
     }
     return { ok: false, message: `Unknown desktop command ${cmd}.` }
-  }
-
-  // ── Screenshots (sb screenshot) ────────────────────────────────────────────
-
-  private snipWaiters = new Map<number, (m: Extract<ClientMsg, { t: 'snipDone' }>) => void>()
-
-  /**
-   * `sb screenshot`: the desktop app takes it, as from its camera button. An agent (a line's key)
-   * needs the screen switch, like the agent screen tools; your own terminal doesn't. Either way it
-   * goes in Activity. An agent with a shell can still leave the line's key out, so this keeps honest
-   * agents honest, like the rest of `sb` (access.ts): it isn't a wall.
-   */
-  private async snip(c: Client, me: PersonRecord, m: Extract<ClientMsg, { t: 'snip' }>): Promise<{ result?: SnipResult; displays?: SnipScreen[] }> {
-    // From a line: signed in with its key, or naming it (sb in a line always does). Naming one at all counts, even with a wrong key.
-    const line = (c.line ? this.sessions.get(c.line) : undefined) ?? this.openedBy(me, m.line)
-    const no = snipGate({ fromLine: !!c.line || m.line != null, desktopControl: !!this.config.data.options.desktopControl, remote: c.remote })
-    if (no) {
-      if (line) this.log(me.id, 'desktop.screenshot', `@${line.name} asked for a screenshot; turned down (screen control is off)`, { sessionId: line.id })
-      fail(no)
-    }
-    const d = this.desktopClient() ?? fail('Open Switchboard on this computer to take screenshots.')
-    const rid = ++this.shotRid
-    const req = m.list ? undefined : cleanSnipRequest(m.req) ?? fail('That screenshot request doesn’t make sense.')
-    const wait = req ? (req.delay ?? 0) * 1000 + (req.target.kind === 'area' ? 180_000 : 30_000) : 15_000
-    const r = await new Promise<Extract<ClientMsg, { t: 'snipDone' }>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.snipWaiters.delete(rid)
-        reject(new Problem('The screenshot took too long.'))
-      }, wait)
-      this.snipWaiters.set(rid, (x) => {
-        clearTimeout(timer)
-        resolve(x)
-      })
-      this.send(d!, { t: 'snipRun', rid, req, list: m.list === true })
-    })
-    if (!req) return { displays: Array.isArray(r.displays) ? r.displays.slice(0, 16) : [] }
-    const result: SnipResult = r.result && typeof r.result === 'object' ? r.result : { error: 'No screenshot taken.' }
-    if (result.path) {
-      const what = `${targetName(req.target, [])}${req.area ? ' (part)' : ''}${req.delay ? ` after ${req.delay} s` : ''}`
-      this.log(me.id, 'desktop.screenshot', line ? `@${line.name} took a screenshot of ${what}` : `A terminal took a screenshot of ${what}`, { sessionId: line?.id, by: line ? undefined : 'this computer' })
-    }
-    return { result }
   }
 
   // ── Remote screen ───────────────────────────────────────────────────────────
