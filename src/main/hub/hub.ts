@@ -115,7 +115,7 @@ import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, loca
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
-import { BrowserBridge, type BrowserLine } from './browser-bridge'
+import { BrowserBridge, isBrowserMode, type BrowserLine } from './browser-bridge'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
 import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
 import { fromStatusLine, lastCodexLimits, newestCodexLog, Spend, tail, worst } from './usage'
@@ -2714,6 +2714,12 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         this.requireLocal(c)
         if (typeof m.id === 'string') this.browser.forget(m.id)
+        return
+      }
+      case 'browserMode': {
+        this.requireAdmin(c)
+        this.requireLocal(c)
+        if (typeof m.id === 'string' && isBrowserMode(m.mode) && !this.browser.setMode(m.id, m.mode)) this.send(c, { t: 'notice', message: 'That browser isn’t connected. Open Chrome, then choose again.' })
         return
       }
       case 'approve': {

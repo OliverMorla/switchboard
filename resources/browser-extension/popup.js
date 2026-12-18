@@ -9,6 +9,7 @@ const STATES = {
 }
 
 let portTouched = false
+let shownBlocked = ''
 
 async function refresh() {
   const s = await ask({ t: 'status' })
@@ -20,6 +21,9 @@ async function refresh() {
   $('ready').hidden = s.state !== 'ready'
   if (s.state === 'unpaired') $('pair-error').textContent = s.error ?? ''
   $('enabled').checked = s.enabled
+  $('mode').hidden = s.state === 'unpaired' && !s.paired
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === s.mode
+  showBlocked(s.mode === 'compatible' ? null : s.blocked)
   if (!portTouched) $('port').value = String(s.port)
   const list = $('driving')
   list.replaceChildren(
@@ -37,6 +41,34 @@ async function refresh() {
   $('idle').hidden = s.driving.length > 0
   $('stop-all').hidden = s.driving.length === 0
 }
+
+/** Who kept Direct out of the last page, with a button to each one's own page in Chrome. */
+function showBlocked(b) {
+  // Drawn again only when it changed, so a button keeps the keyboard focus.
+  const key = JSON.stringify(b ?? null)
+  if (key === shownBlocked) return
+  shownBlocked = key
+  $('blocked').hidden = !b
+  if (!b) return
+  const names = b.by.map((x) => x.name ?? `ID ${x.id}`)
+  const who = names.length ? new Intl.ListFormat('en', { type: 'conjunction' }).format(names) : 'Another extension'
+  $('blocked-title').textContent = `${who} blocked Direct${b.site ? ` on ${new URL(b.site).host}` : ''}`
+  $('blocked-open').replaceChildren(
+    ...b.by.map((x, i) => {
+      const open = document.createElement('button')
+      open.type = 'button'
+      open.textContent = `Open ${names[i]} details`
+      open.addEventListener('click', () => void ask({ t: 'openDetails', id: x.id }))
+      return open
+    })
+  )
+}
+
+$('mode').addEventListener('change', async (e) => {
+  if (e.target.name !== 'mode') return
+  await ask({ t: 'setMode', mode: e.target.value })
+  void refresh()
+})
 
 $('pair-form').addEventListener('submit', async (e) => {
   e.preventDefault()

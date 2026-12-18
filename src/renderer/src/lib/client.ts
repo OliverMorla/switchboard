@@ -1,6 +1,7 @@
 import {
   CLOSE_UNAUTHORIZED,
   type ActivityEntry,
+  type BrowserMode,
   type ClientMsg,
   type GitRefs,
   type HistoryHit,
@@ -733,6 +734,7 @@ class HubClient {
   /** Switchboard's Chrome extension: show or take back the pairing code, or forget a paired browser. */
   browserPair = (action: 'start' | 'cancel'): void => this.send({ t: 'browserPair', action })
   browserForget = (id: string): void => this.send({ t: 'browserForget', id })
+  browserMode = (id: string, mode: BrowserMode): void => this.send({ t: 'browserMode', id, mode })
   removeShot = (id: string, shotId: string): void => this.send({ t: 'removeShot', id, shotId })
 
   /** A line's live conversation arrives here (lib/feed.ts). */

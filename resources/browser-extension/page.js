@@ -412,6 +412,7 @@
     }
     if (!editable(el)) return { ok: false, code: 'not_editable' }
     if (text) insert(el, text)
+    else if (ref && clear) document.execCommand('delete')
     return { ok: true }
   }
 
@@ -438,5 +439,16 @@
     return { ok: true }
   }
 
-  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, armLinks, domClick, domType, domKey, ratio: () => devicePixelRatio }
+  /** Which history entry this is: it changes with every step, also to the same address. */
+  const entry = () => `${globalThis.navigation?.currentEntry?.key ?? history.length} ${location.href}`
+
+  /** Back or forward in the page's own history; false when there's only this page in it. */
+  function go(dir) {
+    if (history.length < 2) return { ok: false }
+    if (dir === 'forward') history.forward()
+    else history.back()
+    return { ok: true }
+  }
+
+  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, armLinks, domClick, domType, domKey, go, entry, ratio: () => devicePixelRatio }
 })()

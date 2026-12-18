@@ -484,7 +484,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 
 | May it? | What | Messages | Why |
 | --- | --- | --- | --- |
-| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort`, `dropKeyCreate`, `browserPair`, `browserForget` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. A drop key adds to your Inbox from anywhere on the tailnet without signing in. Pairing a Chrome extension decides who drives your browser, so it also needs the hub's own computer, and an agent's `sb` can never pair one for itself. |
+| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort`, `dropKeyCreate`, `browserPair`, `browserForget`, `browserMode` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. A drop key adds to your Inbox from anywhere on the tailnet without signing in. Pairing a Chrome extension decides who drives your browser, so it also needs the hub's own computer, and an agent's `sb` can never pair one for itself. How a paired browser takes agents' input (`browserMode`) follows the same rule: an agent told that Direct is blocked can't switch itself to page scripts. |
 | **PIN** | What agents and lines run | `saveProfiles`, `remoteAdd`, `addAccount`, `saveTools`, `adoptTool`, `installSkills`, `sendSetup` | They change the commands, models, tools and skills every later line starts with, on this computer or another. |
 | **PIN** | The computer | `setOptions`, `setAutoContinue`, `setPerf`, `setMemory`, `restartComputer`, `shutdown`, `adminShell`, `cpuSensor`, `routeHome`, `homeRoutes` | Settings that apply to everyone, power, services, memory caps, an administrator window, a driver, and how the computer's traffic is routed (an exit node, Tailscale subnets). |
 | Asks for the PIN | The locks themselves | `setPin`, `passkeyStart`, `passkeyAdd`, `passkeyRemove` | Allowed in any session, because each checks the PIN typed now (`passkeyAdd` needs the challenge `passkeyStart` gave for it). |
@@ -586,7 +586,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 **Another extension's frame in the page (found in the first real-Chrome test, 0.5.11):** Chrome won't let an extension use the debugger on a page that holds a frame from another extension, and many shopping, password and wallet helpers put one into every page. Attaching by tab or by target is refused ("Cannot access a chrome-extension:// URL of different extension"), and a session already attached is dropped when such a frame loads. That's Chrome's rule, so the extension doesn't fight it and never touches the other extension's frame.
 
 - Navigate, snapshot and text never needed the debugger.
-- Click, type, keys and scroll fall back to page scripts in the extension's isolated world. Typing uses `insertText` or the native value setter, so frameworks see it. Enter submits the form, and new-tab links still open in the agent's group.
+- (Automatic mode since the second version, below.) Click, type, keys and scroll fall back to page scripts in the extension's isolated world. Typing uses `insertText` or the native value setter, so frameworks see it. Enter submits the form, and new-tab links still open in the agent's group.
 - The result tells the agent it ran as a page script, so the site saw script events and not a person's (`isTrusted` false, no focus).
 - Screenshots then work only while the tab is the one on screen. In the background the agent is told to read the page instead; the extension never brings the tab forward.
 - Checked:
@@ -611,6 +611,54 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 - No `sb mcp --browser-only` for harnesses Switchboard doesn't start (Cursor, Antigravity).
 - No unlisted Web Store build, so updates mean reloading the unpacked folder.
 - No console, network, eval, upload or dialog tools (v1.1 in the research).
+
+### Phase 5c, second version: Direct, Compatible and Automatic input (2026-12-17, branch `browser-direct`, no hub API change)
+
+**What it does.** Each paired browser has a setting for how agents' clicks, keys and scrolling go in. It's in the extension's popup and in Settings → Setup, next to the browser. The extension keeps it (`chrome.storage.local`) and tells the hub (`mode` on `/browser`), so there is one copy; Settings changes it with `browserMode` (PIN, this computer only, 8.2).
+
+| Mode | Input | Where another extension has a frame in the page |
+|---|---|---|
+| **Automatic** (default) | Real input where Chrome allows it | Page scripts, and the reply says so, names the extension and says what to change |
+| **Direct only** | Real input | Nothing is done; the reply names the extension and says what to change |
+| **Compatible only** | Page scripts, no debugger and no debugging bar | Works the same |
+
+Automatic is the default because an update then breaks nothing: pages that worked keep working, real input is used wherever it can be, and every reply says which one ran. Someone who never wants a site to see script events picks Direct only.
+
+- **Real input** (`lib/input.js`): `Input.dispatchMouseEvent` (move, press, hold, release), `Input.dispatchKeyEvent` per character with a US key (Shift where it needs it), `Input.insertText` for characters without a key, for new lines (a key would send a form or a message) and for text over 400 characters, and the wheel a notch at a time. The short gaps are fixed and there so pages can keep up.
+- **An action is never done twice.** If Chrome drops the debugger before the page saw anything, Automatic goes on with page scripts. Once a press or a key may have arrived, it stops and tells the agent to take a snapshot. Stop in the middle ends it either way.
+- **What it isn't.** Real input from the person's own browser, the way their own clicks arrive. Nothing solves CAPTCHAs, changes fingerprints, or hides that the browser is being driven; the site approvals, the bar with Stop, Chrome's debugging bar and Activity all stay.
+
+**Can the debugger stay on a page with another extension's frame?** No. Chromium checks every frame under the tab when a debugger attaches and again when a frame navigates (`debugger_api.cc`, `ExtensionMayAttachToRenderFrameHost`; `render_frame_devtools_agent_host.cc`), so attaching by target, `Target.setAutoAttach` filters and attaching early all end the same way. Two ways around it exist and aren't used: the flag `--extensions-on-extension-urls` opens every extension's pages to every other extension, and Chrome's own remote debugging (`chrome://inspect/#remote-debugging`) hands over the whole browser without per-site approvals or a tab group. What works is the other extension's **Site access** set to "On click" or "On specific sites" (chrome://extensions → Details), then a reload of the page. Switchboard names the extension and opens that page from the popup; it never changes another extension.
+
+- **Finding it** (`lib/blockers.js`): Chrome's error doesn't name the extension, and `webNavigation` leaves other extensions' frames out. So the page's frame elements are read, in all frames and shadow roots, for `chrome-extension://<id>` addresses, and `chrome.management.get` gives the name. That needs the `management` permission ("Manage your apps, extensions, and themes"), which could also turn extensions off; the code only calls `get`, and a test holds it to that.
+
+**Screenshots.** Direct pictures the page in the background and minimized. A 16-pixel screencast, thrown away, makes Chrome draw meanwhile: 0.08 s instead of about 3.5 s, and wheel turns arrive at once instead of one a second. Without the debugger only `captureVisibleTab` is left, for a tab that's on screen; the refusal says which extension to change or which mode to pick. The picture is thrown away if the person switched tabs while it was taken. Redrawing the page as an image from its DOM was turned down, on paper and not tried: cross-origin images, frames, fonts, canvas and video come out wrong or empty, and an agent would click by a picture that isn't the page.
+
+**Fixed with it:**
+
+- **"There's nothing to go back to" after a search result.** Chrome's Back (`chrome.tabs.goBack` too) leaves out pages that were left without a person's click or key, its guard against sites that trap Back. After page-script clicks that was every page. Back and forward now use the page's own history first, one page at a time. A changed tab id wasn't the cause: in Chromium 153 neither an activated prerender nor a discarded tab got a new id. `tabs.onReplaced` is followed anyway.
+- Back from a page that opened in its own tab goes to the tab it came from.
+- A tab the person opened next to the agent's (Ctrl+T) became the agent's current tab. Now only one that opens within 8 s of the agent's own action, and never a browser page, does.
+- A tab that Chrome's Memory Saver put to sleep is loaded again instead of failing.
+- After the extension is reloaded, a line gets its tabs back, if they're still in its group. Other tabs in the group stay the person's.
+- `clear` with no text empties the field.
+
+**Checked:**
+
+- Unit tests: `test/browser-input.test.ts` (input order, every ASCII key, interruption, wheel, naming the extension, wording), `test/browser-extension.test.ts` (the modes, no double action, Stop, history, tabs, reload) and `test/browser-bridge.test.ts` (the setting over the bridge).
+- End to end on Windows (Chromium 153, throwaway profile and hub), with a page that records every event and `isTrusted`, next to a test extension that puts a frame into every page:
+  - Automatic, Direct and Compatible, minimized and on screen: click, type, clear, new lines, keys, scrolling, screenshots.
+  - Direct's refusal (the page saw no event), the extension named in the reply, the popup and Settings.
+  - The test extension set to "On click", as the refusal says, and then Direct giving only trusted events, also minimized.
+  - Back and forward over three pages, pages in their own tabs, a tab asleep, an extension reload.
+- Settings in light and dark: no axe violations, arrow keys change the mode.
+
+**Not tried yet:**
+
+- The person's own Google Chrome, and which of their extensions block Direct there.
+- A site that judges input for itself. Trusted events are what's checked, not any site's opinion.
+- A blocking frame whose address isn't in the page (set through `contentWindow`, or a dynamic extension URL): the reply then says another extension, without a name.
+- High-DPI screens, Edge, Brave and macOS.
 
 ## 11. Open questions
 

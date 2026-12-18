@@ -2,8 +2,9 @@
 // debugger on a tab because another extension has a frame in the page (a shopping, password or
 // wallet helper), and that it still uses the debugger where Chrome allows it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { debuggerBlocked } from '../resources/browser-extension/lib/proto.js'
+import { debuggerBlocked } from '../resources/browser-extension/lib/mode.js'
 
+const HELPER = 'b'.repeat(32)
 const REFUSED = 'Cannot access a chrome-extension:// URL of different extension'
 // A 1×1 PNG, enough for the width and height the extension reads from its header.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -19,25 +20,38 @@ interface Rig {
   call(tool: string, args?: Msg): Promise<Msg>
   page: Record<string, ReturnType<typeof vi.fn>>
   cdp: string[]
-  dbg: { attach: ReturnType<typeof vi.fn>; sendCommand: ReturnType<typeof vi.fn> }
+  /** The same commands, with what was sent. */
+  sent: { method: string; params: Msg }[]
+  store: Msg
+  /** Says something to the worker as the popup does. */
+  popup(m: Msg): Promise<Msg>
+  detached(tabId: number, reason: string): void
+  dbg: { attach: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn>; sendCommand: ReturnType<typeof vi.fn> }
   win: { state: string }
   tabs: Map<number, Msg>
   capture: ReturnType<typeof vi.fn>
+  /** Chrome swaps tab `id` for a new one showing the same page, history and all (a prerender activating). */
+  replace(id: number): Promise<number>
+  /** Chrome's tabs.goBack and goForward refuse even though the page has history. */
+  tabHistoryRefuses: { on: boolean }
 }
 
-async function load(o: { attach?: () => Promise<void>; send?: (method: string) => Promise<unknown> } = {}): Promise<Rig> {
+async function load(o: { attach?: () => Promise<void>; send?: (method: string, params: Msg) => Promise<unknown>; mode?: string; frames?: string[][]; after?: Rig } = {}): Promise<Rig> {
   vi.resetModules()
-  const store: Msg = { port: 47317, browserId: 'b1', token: 'tok' }
+  const store: Msg = { port: 47317, browserId: 'b1', token: 'tok', ...(o.mode ? { mode: o.mode } : {}), ...o.after?.store }
+  const sent: { method: string; params: Msg }[] = []
   const sessionStore: Msg = {}
-  const tabs = new Map<number, Msg>()
-  let next = 100
+  // `after`: the extension was reloaded; Chrome, its tabs and the extension's local storage are as they were.
+  const tabs = o.after?.tabs ?? new Map<number, Msg>()
+  let next = Math.max(99, ...tabs.keys()) + 1
   const win = { state: 'minimized' }
   const cdp: string[] = []
   const dbg = {
     attach: vi.fn(o.attach ?? (async () => {})),
-    sendCommand: vi.fn(async (_t: unknown, method: string) => {
+    sendCommand: vi.fn(async (_t: unknown, method: string, params: Msg) => {
       cdp.push(method)
-      if (o.send) return o.send(method)
+      sent.push({ method, params })
+      if (o.send) return o.send(method, params)
       if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: 1, clientHeight: 1 }, cssVisualViewport: { clientWidth: 1, clientHeight: 1, pageX: 0, pageY: 0 } }
       if (method === 'Page.captureScreenshot') return { data: PNG }
       return {}
@@ -46,6 +60,17 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string) =
     onDetach: ev()
   }
   const capture = vi.fn(async () => `data:image/png;base64,${PNG}`)
+  const tabHistoryRefuses = { on: false }
+  /** Each tab's history: the addresses it went through, and where it is in them. */
+  const step = (id: number, by: number): Msg => {
+    const t = tabs.get(id)
+    if (!t) throw new Error(`No tab with id: ${id}.`)
+    const at = t.at + by
+    if (at < 0 || at >= t.hist.length) throw new Error('Cannot find a next page in history.')
+    Object.assign(t, { at, url: t.hist[at] })
+    return t
+  }
+  const onReplaced = ev()
   const g = globalThis as Msg
   g.chrome = {
     runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p = '') => `chrome-extension://ext/${p}`, onMessage: ev(), onStartup: ev(), onInstalled: ev(), sendMessage: vi.fn() },
@@ -64,26 +89,43 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string) =
         return { ...t }
       },
       create: async (p: Msg) => {
-        const t = { id: next++, url: p.url, title: '', status: 'complete', active: !!p.active, windowId: p.windowId, groupId: -1 }
+        const t = { id: next++, url: p.url, title: '', status: 'complete', active: !!p.active, windowId: p.windowId, groupId: -1, hist: [p.url], at: 0 }
         tabs.set(t.id, t)
         return { ...t }
       },
       update: async (id: number, p: Msg) => {
         const t = tabs.get(id)!
-        if (p.url) Object.assign(t, { url: p.url, title: 'Webshop' })
+        if (p.url) {
+          t.hist = [...t.hist.slice(0, t.at + 1), p.url]
+          Object.assign(t, { url: p.url, title: 'Webshop', at: t.hist.length - 1 })
+        }
         if (p.active) t.active = true
         return { ...t }
       },
-      query: async (q: Msg) => [...tabs.values()].filter((t) => (q.active === undefined || t.active === q.active) && (q.windowId === undefined || t.windowId === q.windowId)),
-      group: async () => 7,
+      query: async (q: Msg) => [...tabs.values()].filter((t) => (q.active === undefined || t.active === q.active) && (q.windowId === undefined || t.windowId === q.windowId) && (q.groupId === undefined || t.groupId === q.groupId)),
+      reload: vi.fn(async (id: number) => void Object.assign(tabs.get(id)!, { discarded: false, status: 'complete' })),
+      group: vi.fn(async (p: Msg) => {
+        for (const id of p.tabIds) tabs.get(id)!.groupId = 7
+        return 7
+      }),
+      goBack: async (id: number) => {
+        if (tabHistoryRefuses.on) throw new Error('Cannot find a next page in history.')
+        step(id, -1)
+      },
+      goForward: async (id: number) => {
+        if (tabHistoryRefuses.on) throw new Error('Cannot find a next page in history.')
+        step(id, 1)
+      },
       remove: async (id: number) => tabs.delete(id),
       captureVisibleTab: capture,
       onUpdated: ev(),
       onRemoved: ev(),
-      onCreated: ev()
+      onCreated: ev(),
+      onReplaced
     },
-    tabGroups: { get: async (id: number) => (id === 7 ? { id: 7, windowId: 1 } : Promise.reject(new Error('No group'))), update: async () => {} },
-    scripting: { executeScript: async (p: Msg) => (p.files ? [{}] : [{ result: await p.func(...(p.args ?? [])) }]) },
+    tabGroups: { get: async (id: number) => (id === 7 ? { id: 7, windowId: 1, title: '@codex' } : Promise.reject(new Error('No group'))), update: async () => {} },
+    scripting: { executeScript: async (p: Msg) => (p.files ? [{}] : p.target.allFrames ? (o.frames ?? [[]]).map((result) => ({ result })) : [{ result: await p.func(...(p.args ?? [])) }]) },
+    management: { get: async (id: string) => (id === HELPER ? { id, name: 'Coupon Helper' } : Promise.reject(new Error('No such extension'))) },
     debugger: dbg
   }
   // What the page scripts answer (page.js and indicator.js run in the page; here they are stand-ins).
@@ -98,7 +140,15 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string) =
     domKey: vi.fn(() => ({ ok: true })),
     scrollInfo: vi.fn(() => ({ y: 0, height: 2000, canScroll: true })),
     scrollBy: vi.fn(() => true),
-    ratio: vi.fn(() => 1)
+    ratio: vi.fn(() => 1),
+    entry: vi.fn(() => [...tabs.values()].map((t) => `${t.id}:${t.at}`).join()),
+    // history.back() and forward() in the page: the tab it runs in is the only one with history here.
+    go: vi.fn((dir: string) => {
+      const t = [...tabs.values()].find((x) => x.hist.length > 1)
+      if (!t) return { ok: false }
+      step(t.id, dir === 'back' ? -1 : 1)
+      return { ok: true }
+    })
   }
   g.__sbPage = page
   g.__sbIndicator = { show: vi.fn(), hide: vi.fn(), ghost: vi.fn() }
@@ -137,7 +187,17 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string) =
     }
     throw new Error(`no result for ${tool}`)
   }
-  return { sock, call, page, cdp, dbg, win, tabs, capture }
+  const replace = async (id: number): Promise<number> => {
+    const old = tabs.get(id)!
+    const t = { ...old, hist: [...old.hist], id: next++ }
+    tabs.delete(id)
+    tabs.set(t.id, t)
+    await Promise.all(onReplaced.fns.map((f) => f(t.id, id)))
+    return t.id
+  }
+  const popup = (m: Msg): Promise<Msg> => new Promise((r) => g.chrome.runtime.onMessage.fns[0](m, { id: 'ext', url: 'chrome-extension://ext/popup.html' }, r))
+  const detached = (tabId: number, reason: string): void => dbg.onDetach.fns.forEach((f) => f({ tabId }, reason))
+  return { sock, call, page, cdp, sent, store, popup, detached, dbg, win, tabs, capture, replace, tabHistoryRefuses }
 }
 
 beforeEach(() => vi.useRealTimers())
@@ -226,10 +286,12 @@ describe('where Chrome allows the debugger', () => {
     const click = await r.call('click', { ref: 'ref_5' })
     expect(click.ok).toBe(true)
     expect(click.data.note ?? '').not.toMatch(/page script/)
+    expect(click.data.via).toBe('direct')
     expect(r.cdp).toEqual(expect.arrayContaining(['Emulation.setFocusEmulationEnabled', 'Input.dispatchMouseEvent']))
     expect(r.page.domClick).not.toHaveBeenCalled()
     await r.call('type', { ref: 'ref_9', text: 'kettle' })
-    expect(r.cdp).toContain('Input.insertText')
+    const typed = r.sent.filter((c) => c.method === 'Input.dispatchKeyEvent' && c.params.type === 'keyDown').map((c) => c.params.text)
+    expect(typed.join('')).toBe('kettle')
     expect(r.page.domType).not.toHaveBeenCalled()
   })
 })
@@ -242,5 +304,262 @@ describe('recognising the refusal', () => {
     expect(debuggerBlocked('Another debugger is already attached to the tab with id: 12.')).toBe(false)
     expect(debuggerBlocked('No tab with id: 12.')).toBe(false)
     expect(debuggerBlocked(undefined)).toBe(false)
+  })
+})
+
+describe('when Chrome swaps a tab for a prerendered page (tabs.onReplaced)', () => {
+  it('keeps the new tab as the line’s current tab, in its group, with the indicator, and goes back in its history', async () => {
+    const r = await load({ attach: async () => Promise.reject(new Error(REFUSED)) })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    await r.call('navigate', { url: 'https://shop.example/kettles' })
+    const [old] = r.tabs.keys()
+    const g = globalThis as Msg
+    g.__sbIndicator.show.mockClear()
+    // The click on a search result shows the prerendered page: same tab on screen, new id.
+    const added = await r.replace(old)
+    const tabs = await r.call('tabs')
+    expect(tabs.data.tabs).toEqual([expect.objectContaining({ id: added, url: 'https://shop.example/kettles', current: true })])
+    expect(r.tabs.get(added)!.groupId).toBe(7)
+    expect(g.__sbIndicator.show).toHaveBeenCalledWith('codex', '#3b82f6')
+
+    const back = await r.call('navigate', { url: 'back' })
+    expect(back).toMatchObject({ ok: true, data: { url: 'https://shop.example/' } })
+    // No stray tab was opened for the line.
+    expect([...r.tabs.keys()]).toEqual([added])
+    expect((await r.call('navigate', { url: 'forward' })).data.url).toBe('https://shop.example/kettles')
+    // An agent still using the old id reaches the same tab.
+    expect(await r.call('text', { tab: old })).toMatchObject({ ok: true })
+    expect(r.sock.sent.filter((m) => m.t === 'result' && m.ok === false)).toEqual([])
+  })
+
+  it('leaves other people’s tabs alone', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const theirs = (await (globalThis as Msg).chrome.tabs.create({ url: 'https://news.example/', windowId: 1 })).id
+    const added = await r.replace(theirs)
+    const tabs = await r.call('tabs')
+    expect(tabs.data.tabs.map((t: Msg) => t.id)).not.toContain(added)
+  })
+})
+
+describe('back and forward', () => {
+  it('ask the page’s own history: Chrome’s Back refuses, or skips pages, after page-script clicks', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    await r.call('navigate', { url: 'https://shop.example/kettles' })
+    r.tabHistoryRefuses.on = true
+    expect(await r.call('navigate', { url: 'back' })).toMatchObject({ ok: true, data: { url: 'https://shop.example/' } })
+    expect(r.page.go).toHaveBeenCalledWith('back')
+  })
+
+  it('say so when there really is nothing there', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const fwd = await r.call('navigate', { url: 'forward' })
+    expect(fwd).toMatchObject({ ok: false, error: { code: 'failed', message: 'There’s nothing to go forward to.' } })
+  })
+})
+
+describe('whose tab is whose', () => {
+  const g = globalThis as Msg
+  const opened = async (r: Rig, p: Msg): Promise<number> => {
+    const t = await g.chrome.tabs.create({ windowId: 1, ...p })
+    Object.assign(r.tabs.get(t.id)!, p)
+    await Promise.all(g.chrome.tabs.onCreated.fns.map((f: any) => f({ ...r.tabs.get(t.id) })))
+    return t.id
+  }
+  const ids = async (r: Rig): Promise<number[]> => (await r.call('tabs')).data.tabs.map((t: Msg) => t.id)
+
+  it('back from a page that opened in its own tab goes to the tab it came from', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const [first] = r.tabs.keys()
+    await r.call('click', { ref: 'ref_5' })
+    r.tabs.get(first!)!.hist = ['https://shop.example/']
+    r.tabs.get(first!)!.at = 0
+    const result = await opened(r, { url: 'https://shop.example/result', openerTabId: first })
+    expect((await r.call('tabs')).data.tabs.find((t: Msg) => t.current).id).toBe(result)
+    const back = await r.call('navigate', { url: 'back' })
+    expect(back).toMatchObject({ ok: true, data: { tab: first, url: 'https://shop.example/' } })
+    expect(back.data.note).toMatch(/own tab/)
+    expect(await ids(r)).toEqual([first, result])
+  })
+
+  it('leaves a tab the person opens beside the agent’s alone', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const [mine] = r.tabs.keys()
+    // Ctrl+T in the group, long after the agent did anything.
+    await opened(r, { url: 'https://bank.example/', openerTabId: mine, groupId: 7 })
+    expect(await ids(r)).toEqual([mine])
+    await r.call('click', { ref: 'ref_5' })
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 9_000)
+    await opened(r, { url: 'https://bank.example/', openerTabId: mine, groupId: 7 })
+    now.mockRestore()
+    expect(await ids(r)).toEqual([mine])
+    // And a browser page is never the agent's, even right after a click.
+    await r.call('click', { ref: 'ref_5' })
+    await opened(r, { url: '', pendingUrl: 'chrome://newtab/', openerTabId: mine, groupId: 7 })
+    expect(await ids(r)).toEqual([mine])
+  })
+
+  it('loads a tab again that Chrome put to sleep', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const [id] = r.tabs.keys()
+    Object.assign(r.tabs.get(id!)!, { discarded: true, status: 'unloaded' })
+    expect((await r.call('snapshot')).ok).toBe(true)
+    expect(g.chrome.tabs.reload).toHaveBeenCalledWith(id)
+  })
+
+  it('takes its tabs back after the extension was reloaded, but not one the person put in the group', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const [mine] = r.tabs.keys()
+    const theirs = (await g.chrome.tabs.create({ url: 'https://bank.example/', windowId: 1 })).id
+    r.tabs.get(theirs)!.groupId = 7
+    const again = await load({ after: r })
+    expect(await ids(again)).toEqual([mine])
+    // Taken out of the group: it's the person's now.
+    again.tabs.get(mine!)!.groupId = -1
+    expect(await ids(await load({ after: again }))).toEqual([])
+  })
+})
+
+describe('Direct, Compatible and Automatic', () => {
+  const refuse = async (): Promise<void> => Promise.reject(new Error(REFUSED))
+
+  it('Direct does nothing on a blocked page, names the extension in the way and says how to let it in', async () => {
+    const r = await load({ mode: 'direct', attach: refuse, frames: [[], [HELPER, 'ext', 'not-an-id']] })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    for (const [tool, args] of [['click', { ref: 'ref_5' }], ['type', { ref: 'ref_9', text: 'kettle' }], ['press_key', { key: 'Enter' }], ['scroll', { amount: 3 }], ['screenshot', {}]] as const) {
+      const x = await r.call(tool, args)
+      expect(x, tool).toMatchObject({ ok: false, error: { code: 'direct_blocked' } })
+      expect(x.error.message).toContain('“Coupon Helper” has a frame in this page')
+      expect(x.error.message).toMatch(/chrome:\/\/extensions.*Site access to “On click”/)
+    }
+    for (const f of ['domClick', 'domType', 'domKey', 'scrollBy']) expect(r.page[f], f).not.toHaveBeenCalled()
+    expect(r.capture).not.toHaveBeenCalled()
+    // Reading isn't input: it still works.
+    expect((await r.call('snapshot')).ok).toBe(true)
+    // Switchboard's Settings and the popup hear who it was.
+    const want = { site: 'https://shop.example', by: [{ id: HELPER, name: 'Coupon Helper' }] }
+    expect(r.sock.sent.findLast((m) => m.t === 'mode')).toEqual({ t: 'mode', mode: 'direct', blocked: want })
+    expect((await r.popup({ t: 'status' })).blocked).toEqual(want)
+  })
+
+  it('Automatic goes on with page scripts there, says so and names the extension; a page without it clears that', async () => {
+    let allowed = false
+    const r = await load({ attach: async () => (allowed ? undefined : refuse()), frames: [[HELPER]] })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const x = await r.call('click', { ref: 'ref_5' })
+    expect(x).toMatchObject({ ok: true, data: { via: 'compatible' } })
+    expect(x.data.note).toMatch(/“Coupon Helper” has a frame.*page script/)
+    allowed = true
+    expect((await r.call('click', { ref: 'ref_5' })).data.via).toBe('direct')
+    expect(r.sock.sent.findLast((m) => m.t === 'mode')).toEqual({ t: 'mode', mode: 'auto', blocked: null })
+  })
+
+  it('Compatible never touches the debugger, even where Chrome allows it', async () => {
+    const r = await load({ mode: 'compatible' })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const x = await r.call('click', { ref: 'ref_5' })
+    expect(x).toMatchObject({ ok: true, data: { via: 'compatible' } })
+    expect(x.data.note).toMatch(/set to Compatible/)
+    const shot = await r.call('screenshot')
+    expect(shot.error.message).toMatch(/Automatic or Direct/)
+    expect(r.dbg.attach).not.toHaveBeenCalled()
+  })
+
+  it('switching to Compatible lets go of the debugger at once; the hub can switch it too, and junk changes nothing', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    await r.call('click', { ref: 'ref_5' })
+    expect(r.dbg.detach).not.toHaveBeenCalled()
+    expect(await r.popup({ t: 'setMode', mode: 'compatible' })).toEqual({ ok: true })
+    expect(r.dbg.detach).toHaveBeenCalledTimes(1)
+    r.sock.receive({ t: 'setMode', mode: 'direct' })
+    await vi.waitFor(() => expect(r.store.mode).toBe('direct'))
+    expect(await r.popup({ t: 'setMode', mode: 'sneaky' })).toEqual({ ok: false })
+    expect(r.store.mode).toBe('direct')
+  })
+
+  it('does not let a web page change the mode', async () => {
+    const r = await load()
+    const g = globalThis as Msg
+    g.chrome.runtime.onMessage.fns[0]({ t: 'setMode', mode: 'compatible' }, { id: 'ext', url: 'https://shop.example/', tab: { id: 100 } }, () => {})
+    await new Promise((res) => setTimeout(res, 20))
+    expect(r.store.mode).toBeUndefined()
+  })
+
+  it('never does an action twice when Chrome drops the debugger after the press', async () => {
+    const r = await load({
+      send: async (_m, p) => {
+        if (p?.type === 'mouseReleased') throw new Error('Detached while handling command.')
+        return {}
+      }
+    })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const x = await r.call('click', { ref: 'ref_5' })
+    expect(x).toMatchObject({ ok: true, data: { via: 'direct' } })
+    expect(x.data.note).toMatch(/snapshot/)
+    expect(r.sent.filter((c) => c.params?.type === 'mousePressed')).toHaveLength(1)
+    expect(r.page.domClick).not.toHaveBeenCalled()
+  })
+
+  it('Stop in the middle of a Direct action ends it, without page scripts taking over', async () => {
+    let r!: Rig
+    r = await load({
+      send: async (_m, p) => {
+        if (p?.type === 'keyDown' && p.text === 't') {
+          r.detached(100, 'canceled_by_user')
+          throw new Error('Detached while handling command.')
+        }
+        return {}
+      }
+    })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    expect(await r.call('type', { ref: 'ref_9', text: 'kettle' })).toMatchObject({ ok: false, error: { code: 'stopped_by_user' } })
+    expect(r.page.domType).not.toHaveBeenCalled()
+  })
+
+  it('makes a minimized page draw for a picture and a wheel turn, and stops that afterwards', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    for (const [tool, what] of [['screenshot', 'Page.captureScreenshot'], ['scroll', 'Input.dispatchMouseEvent']] as const) {
+      r.cdp.length = 0
+      expect((await r.call(tool)).ok, tool).toBe(true)
+      const at = (m: string): number => r.cdp.lastIndexOf(m)
+      expect(r.cdp.indexOf('Page.startScreencast')).toBeGreaterThanOrEqual(0)
+      expect(at(what)).toBeGreaterThan(at('Page.startScreencast'))
+      expect(at('Page.stopScreencast')).toBeGreaterThan(at(what))
+    }
+  })
+
+  it('empties a field when asked to clear it with nothing to type', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    await r.call('type', { ref: 'ref_9', text: '', clear: true })
+    expect(r.sent.filter((c) => c.method === 'Input.dispatchKeyEvent').map((c) => c.params.key)).toEqual(['Delete', 'Delete'])
+  })
+
+  it('throws a visible-tab picture away when the person switched tabs while it was taken', async () => {
+    const r = await load({ mode: 'compatible' })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const [mine] = r.tabs.values()
+    mine!.active = true
+    r.win.state = 'normal'
+    r.capture.mockImplementationOnce(async () => {
+      mine!.active = false
+      return `data:image/png;base64,${PNG}`
+    })
+    expect(await r.call('screenshot')).toMatchObject({ ok: false, error: { code: 'debugger_blocked' } })
+  })
+
+  it('asks Chrome only for an extension’s name, and never changes one', async () => {
+    const fs = await import('node:fs')
+    const dir = new URL('../resources/browser-extension/', import.meta.url)
+    const code = ['background.js', 'popup.js', 'lib/blockers.js', 'lib/mode.js', 'lib/input.js'].map((f) => fs.readFileSync(new URL(f, dir), 'utf8')).join('\n')
+    expect([...code.matchAll(/management\.(\w+)/g)].map((m) => m[1])).toEqual(['get'])
   })
 })

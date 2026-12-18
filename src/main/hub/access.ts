@@ -29,6 +29,7 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
   'dropKeyCreate',
   'browserPair',
   'browserForget',
+  'browserMode',
   // Agents and what lines run
   'saveProfiles',
   'remoteAdd',

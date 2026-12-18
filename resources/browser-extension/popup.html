@@ -29,6 +29,29 @@
         <button id="stop-all" type="button" class="danger" hidden>Stop all agents</button>
       </section>
 
+      <form id="mode" class="modes" hidden>
+        <fieldset>
+          <legend>How agents click and type</legend>
+          <label>
+            <input type="radio" name="mode" value="auto" aria-describedby="hint-auto" />
+            <span>Automatic <small id="hint-auto">Direct where Chrome allows it, page scripts where another extension blocks it.</small></span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="direct" aria-describedby="hint-direct" />
+            <span>Direct only <small id="hint-direct">Real clicks and keys, like your own. Stops where another extension blocks it, and says which.</small></span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="compatible" aria-describedby="hint-compatible" />
+            <span>Compatible only <small id="hint-compatible">Page scripts, next to any extension. Sites can tell it isn’t a person.</small></span>
+          </label>
+        </fieldset>
+        <div id="blocked" class="blocked" role="status" hidden>
+          <p id="blocked-title"></p>
+          <p class="hint">Set its Site access to “On click” or “On specific sites”, then reload the page.</p>
+          <div id="blocked-open" class="row wrap"></div>
+        </div>
+      </form>
+
       <div class="toggle">
         <label for="enabled">Let agents drive this browser</label>
         <input id="enabled" type="checkbox" role="switch" />

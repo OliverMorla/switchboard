@@ -415,9 +415,52 @@ describe('the extension’s own checks', () => {
   it('asks for only the permissions it needs, and talks only to this computer', () => {
     const m = JSON.parse(fs.readFileSync(path.join(__dirname, '../resources/browser-extension/manifest.json'), 'utf8'))
     expect(m.manifest_version).toBe(3)
-    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'scripting', 'storage', 'tabGroups', 'tabs'])
+    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'management', 'scripting', 'storage', 'tabGroups', 'tabs'])
     expect(m.permissions).not.toContain('cookies')
     expect(m.externally_connectable).toBeUndefined()
     expect(m.content_security_policy.extension_pages).toMatch(/connect-src ws:\/\/127\.0\.0\.1:\*/)
+  })
+})
+
+describe('how a browser takes input', () => {
+  it('shows the mode the extension reports, passes a change on to it, and logs the change', async () => {
+    const r = await rig()
+    const { e, id } = await paired(r)
+    const id32 = 'c'.repeat(32)
+    e.send({ t: 'mode', mode: 'auto', blocked: { site: 'https://shop.example', by: [{ id: id32, name: 'Coupon Helper' }, { id: 'junk', name: 'x' }] } })
+    await expect.poll(() => r.bridge.info().browsers[0]).toMatchObject({ mode: 'auto', blocked: { site: 'https://shop.example', by: [{ id: id32, name: 'Coupon Helper' }] } })
+    expect(r.bridge.setMode(id, 'direct')).toBe(true)
+    expect(await e.next('setMode')).toEqual({ t: 'setMode', mode: 'direct' })
+    // The extension keeps the setting: Settings shows the new one when it says so.
+    expect(r.bridge.info().browsers[0]!.mode).toBe('auto')
+    e.send({ t: 'mode', mode: 'direct', blocked: null })
+    await expect.poll(() => r.bridge.info().browsers[0]!.mode).toBe('direct')
+    expect(r.bridge.info().browsers[0]!.blocked).toBeUndefined()
+    expect(r.logs.at(-1)).toMatch(/Direct/)
+    e.send({ t: 'mode', mode: 'nonsense' })
+    expect(r.bridge.setMode('someone-else', 'auto')).toBe(false)
+    e.ws.close()
+    await expect.poll(() => r.bridge.info().connected).toBe(false)
+    expect(r.bridge.setMode(id, 'auto')).toBe(false)
+  })
+
+  it('ignores a mode from a connection that hasn’t proved its pairing', async () => {
+    const r = await rig()
+    const e = await extension(r.port)
+    e.send({ t: 'hello', v: 1 })
+    await e.next('unpaired')
+    e.send({ t: 'mode', mode: 'compatible' })
+    e.send({ t: 'ping' })
+    await e.next('pong')
+    expect(r.bridge.info().browsers).toEqual([])
+    expect(r.logs).toEqual([])
+  })
+
+  it('tells the agent and the audit log which way an action went', () => {
+    const reply = (via: string, note = '') => ({ ok: true as const, data: { done: 'Clicked ref_5.', via, note } })
+    expect(formatResult('click', reply('direct')).text).toBe('Clicked ref_5. (Direct: real browser input.)')
+    expect(formatResult('click', reply('compatible', 'Page script.')).text).toBe('Clicked ref_5. Page script.')
+    expect(auditText(line, 'click', { ref: 'ref_5' }, 'https://shop.example', reply('direct'))).toMatch(/real input/)
+    expect(auditText(line, 'click', { ref: 'ref_5' }, 'https://shop.example', reply('compatible'))).toMatch(/page script/)
   })
 })

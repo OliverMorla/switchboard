@@ -4,6 +4,7 @@ import type { SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
+import { BrowserModes } from './BrowserModes'
 import { PauseIdleRow } from './SettingsMore'
 import { Row, Section, Switch } from './ui'
 import { FindProjects } from './FindProjects'
@@ -432,17 +433,20 @@ function ChromeExtension({ admin }: { admin: boolean }) {
       {b.browsers.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label="Paired browsers">
           {b.browsers.map((x) => (
-            <li key={x.id} className="flex items-center gap-3 rounded-[10px] px-3 py-2 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-              <Globe size={14} className="flex-none text-fog" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] text-chalk">{x.name}</div>
-                <div className="text-[12px] text-fog">
-                  {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+            <li key={x.id} className="flex flex-col gap-3 rounded-[10px] px-3 py-2 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+              <div className="flex items-center gap-3">
+                <Globe size={14} className="flex-none text-fog" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] text-chalk">{x.name}</div>
+                  <div className="text-[12px] text-fog">
+                    {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                  </div>
                 </div>
+                <button className="btn btn-ghost !h-8" disabled={!admin} aria-label={`Remove ${x.name}`} onClick={() => hub.browserForget(x.id)}>
+                  <Trash2 size={13} /> Remove
+                </button>
               </div>
-              <button className="btn btn-ghost !h-8" disabled={!admin} aria-label={`Remove ${x.name}`} onClick={() => hub.browserForget(x.id)}>
-                <Trash2 size={13} /> Remove
-              </button>
+              <BrowserModes browser={x} disabled={!admin} />
             </li>
           ))}
         </ul>

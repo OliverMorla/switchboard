@@ -1164,11 +1164,31 @@ export interface RemoteStatus {
   tailnet?: { dnsName: string; ip?: string; peers: { name: string; os: string; online: boolean; dnsName?: string }[] }
 }
 
+/**
+ * How a browser takes agents' input: `direct` is real browser input (Chrome's DevTools protocol) or
+ * nothing, `compatible` is page scripts only, `auto` is direct where Chrome allows it, else compatible.
+ */
+export type BrowserMode = 'auto' | 'direct' | 'compatible'
+
+/** The last page where Chrome refused real input, and whose extensions were in the way. */
+export interface BrowserBlocked {
+  site: string
+  by: { id: string; name?: string }[]
+}
+
 /** Switchboard's Chrome extension, as Settings shows it. */
 export interface BrowserInfo {
   /** A paired extension is connected now. */
   connected: boolean
-  browsers: { id: string; name: string; at: number; connected: boolean }[]
+  browsers: {
+    id: string
+    name: string
+    at: number
+    connected: boolean
+    /** Known while it's connected: the extension keeps it. Missing from an extension older than modes. */
+    mode?: BrowserMode
+    blocked?: BrowserBlocked
+  }[]
   /** The code to type into the extension's popup, while pairing is open. */
   pairing?: { code: string; until: number }
   /** Where the extension's folder is on this computer, for Load unpacked. */
@@ -1589,6 +1609,8 @@ export type ClientMsg =
   /** Chrome extension: show a pairing code, take it back, or forget a paired browser (managing profile, this computer). */
   | { t: 'browserPair'; action: 'start' | 'cancel' }
   | { t: 'browserForget'; id: string }
+  /** How a connected browser takes agents' input (managing profile, this computer). */
+  | { t: 'browserMode'; id: string; mode: BrowserMode }
   /** Notifications on this device while Switchboard is closed (Web Push). */
   | { t: 'pushSubscribe'; rid: number; sub: { endpoint: string; keys: { p256dh: string; auth: string } }; device: string }
   | { t: 'pushDevices'; rid: number }

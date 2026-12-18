@@ -4,7 +4,7 @@ import path from 'node:path'
 import type http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import type { BrowserInfo } from '../../shared/protocol'
+import type { BrowserBlocked, BrowserInfo, BrowserMode } from '../../shared/protocol'
 
 /**
  * The browser bridge: Switchboard's own Chrome extension dials in here (ws://127.0.0.1:<port>/browser)
@@ -18,6 +18,10 @@ export const BROWSER_PROTOCOL = 1
 
 export const BROWSER_TOOLS = ['tabs', 'navigate', 'snapshot', 'click', 'type', 'press_key', 'scroll', 'screenshot', 'text'] as const
 export type BrowserTool = (typeof BROWSER_TOOLS)[number]
+
+export const BROWSER_MODES = ['auto', 'direct', 'compatible'] as const satisfies readonly BrowserMode[]
+export const isBrowserMode = (v: unknown): v is BrowserMode => (BROWSER_MODES as readonly unknown[]).includes(v)
+const MODE_NAMES: Record<BrowserMode, string> = { auto: 'Automatic', direct: 'Direct', compatible: 'Compatible' }
 
 const PAIR_MS = 5 * 60_000
 const PAIR_TRIES = 5
@@ -110,6 +114,9 @@ interface Conn {
   nonce?: string
   authed: boolean
   timer?: NodeJS.Timeout
+  /** What the extension says it's set to; it keeps the setting, this is for Settings to show. */
+  mode?: BrowserMode
+  blocked?: BrowserBlocked
 }
 
 export interface BrowserError {
@@ -137,6 +144,18 @@ export interface BridgeHost {
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined)
 const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)
+
+/** The extension's word on which other extensions block real input, with sizes and types checked. */
+export function cleanBlocked(v: unknown): BrowserBlocked | undefined {
+  const o = v as { site?: unknown; by?: unknown } | null | undefined
+  if (!o || typeof o !== 'object' || !Array.isArray(o.by)) return undefined
+  const by = o.by.slice(0, 8).flatMap((b: { id?: unknown; name?: unknown } | null) => {
+    if (typeof b?.id !== 'string' || !/^[a-p]{32}$/.test(b.id)) return []
+    const name = str(b.name, 45)
+    return [name ? { id: b.id, name } : { id: b.id }]
+  })
+  return { site: str(o.site, 300) ?? '', by }
+}
 
 /** Keep only what each tool takes, with the right types and sizes. */
 export function cleanArgs(tool: BrowserTool, a: Record<string, unknown>): Record<string, unknown> {
@@ -218,7 +237,7 @@ export function formatResult(tool: BrowserTool, r: Reply): BrowserResult {
       return { ok: true, text: rows.length ? untrusted(undefined, 'tab list', `${head}\n${rows.join('\n')}`) : head }
     }
     case 'navigate':
-      return { ok: true, text: `Now at ${s('url') ?? '?'}${s('title') ? ` (“${s('title')!.slice(0, 120)}”)` : ''}. Take a snapshot to read it.${s('note') ? `\n${s('note')}` : ''}` }
+      return { ok: true, text: `Now at ${s('url') ?? '?'}${s('title') ? ` (“${s('title')!.slice(0, 120)}”)` : ''}${typeof d.tab === 'number' ? `, in your tab ${d.tab}` : ''}. Take a snapshot to read it.${s('note') ? `\n${s('note')}` : ''}` }
     case 'snapshot': {
       const tail = d.truncated ? `\n(Stopped at ${d.count} lines; pass max for more, or all: false for controls only.)` : ''
       return { ok: true, text: `${untrusted(s('url'), s('title'), s('tree') ?? '')}${tail}\nUse a [ref_N] with switchboard_browser_click or switchboard_browser_type.` }
@@ -228,11 +247,12 @@ export function formatResult(tool: BrowserTool, r: Reply): BrowserResult {
     case 'screenshot':
       return {
         ok: true,
-        text: `Screenshot of ${s('url') ?? 'the tab'}, ${d.width}×${d.height} pixels: x and y for switchboard_browser_click are pixels in this image.`,
+        text: `Screenshot of ${s('url') ?? 'the tab'}, ${d.width}×${d.height} pixels: x and y for switchboard_browser_click are pixels in this image.${s('note') ? ` ${s('note')}` : ''}`,
         image: { data: s('data') ?? '', width: Number(d.width) || 0, height: Number(d.height) || 0 }
       }
     default:
-      return { ok: true, text: `${s('done') ?? 'Done.'}${s('note') ? ` ${s('note')}` : ''}` }
+      // Page scripts say so in the note, with the reason.
+      return { ok: true, text: `${s('done') ?? 'Done.'}${d.via === 'direct' ? ' (Direct: real browser input.)' : ''}${s('note') ? ` ${s('note')}` : ''}` }
   }
 }
 
@@ -253,7 +273,8 @@ export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<str
                 ? `opened ${originOf(String(args.url ?? '')) ?? args.url}`
                 : `read the page (${tool})`
   const where = site && tool !== 'navigate' ? ` on ${site}` : ''
-  return `@${line.name} in Chrome: ${what}${where}${r.ok ? '' : ` — refused (${r.error.code})`}`
+  const how = r.ok && r.data.via === 'direct' ? ' (real input)' : r.ok && r.data.via === 'compatible' ? ' (page script)' : ''
+  return `@${line.name} in Chrome: ${what}${where}${how}${r.ok ? '' : ` — refused (${r.error.code})`}`
 }
 
 interface LineState {
@@ -301,11 +322,11 @@ export class BrowserBridge {
   // ── Settings ──────────────────────────────────────────────────────────────
 
   info(): BrowserInfo {
-    const live = new Set([...this.conns].filter((c) => c.authed).map((c) => c.record?.id))
+    const live = new Map([...this.conns].filter((c) => c.authed && c.record).map((c) => [c.record!.id, c]))
     const p = this.pairing && this.pairing.until > this.now() ? this.pairing : undefined
     return {
       connected: !!this.active,
-      browsers: this.browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, connected: live.has(b.id) })),
+      browsers: this.browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, connected: live.has(b.id), mode: live.get(b.id)?.mode, blocked: live.get(b.id)?.blocked })),
       pairing: p ? { code: p.code, until: p.until } : undefined
     }
   }
@@ -333,6 +354,14 @@ export class BrowserBridge {
     for (const c of [...this.conns]) if (c.record?.id === id) c.ws.close(4401, 'Forgotten')
     this.host.log(null, 'browser.pair', `Removed the paired browser “${b.name}”`)
     this.host.changed()
+  }
+
+  /** Ask a connected browser to take input another way. The extension keeps the setting and answers with it. */
+  setMode(id: string, mode: BrowserMode): boolean {
+    const c = [...this.conns].find((x) => x.authed && x.record?.id === id)
+    if (!c) return false
+    this.sendTo(c, { t: 'setMode', mode })
+    return true
   }
 
   // ── Connections ───────────────────────────────────────────────────────────
@@ -432,13 +461,20 @@ export class BrowserBridge {
         this.host.log(null, 'browser.pair', `Paired a browser: “${name}”`)
         return this.ready(c)
       }
+      case 'mode': {
+        if (!c.authed || !isBrowserMode(m.mode)) return
+        if (c.mode && c.mode !== m.mode) this.host.log(null, 'browser.mode', `“${c.record?.name}” takes agents’ input as ${MODE_NAMES[m.mode]} now`)
+        c.mode = m.mode
+        c.blocked = cleanBlocked(m.blocked)
+        return this.host.changed()
+      }
       case 'result': {
         if (!c.authed || typeof m.id !== 'number') return
         const w = this.waiters.get(m.id)
         if (!w) return
         this.waiters.delete(m.id)
         const e = m.error as BrowserError | undefined
-        return w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 500), origin: str(e?.origin, 300) } })
+        return w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 1200), origin: str(e?.origin, 300) } })
       }
       case 'stopped': {
         if (!c.authed || typeof m.session !== 'string') return

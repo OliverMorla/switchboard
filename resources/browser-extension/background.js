@@ -1,15 +1,21 @@
 // Switchboard Browser Bridge: the service worker. It dials out to the Switchboard hub on this
 // computer (no port of its own), proves its pairing, and runs agents' tool calls in their own tab
-// groups through the Chrome DevTools Protocol, so it works with Chrome minimized or in the background.
+// groups: through the Chrome DevTools Protocol (real input, also with Chrome minimized or in the
+// background), or through page scripts, as this browser's mode says (lib/mode.js).
 // The hub decides which sites a line may use; this side checks the tab's site again before acting.
 
-import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor, debuggerBlocked } from './lib/proto.js'
+import { findBlockers } from './lib/blockers.js'
+import { createInput, Interrupted, NOTCH } from './lib/input.js'
+import { MODES, modeOf, debuggerBlocked, directBlocked, scriptNote, shotRefused } from './lib/mode.js'
+import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor } from './lib/proto.js'
 
 const DEFAULT_PORT = 47317
 /** The debugger (and Chrome's "is debugging this browser" bar) goes away after this long without a call. */
 const IDLE_MS = 60_000
 const CDP_MS = 15_000
 const LOAD_MS = 30_000
+/** How long after an agent's action a tab that opens still counts as opened by it. */
+const OPENS_MS = 8_000
 
 const status = { state: 'connecting', error: '', name: '' }
 let ws = null
@@ -20,8 +26,41 @@ let heartbeat = null
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function settings() {
-  const s = await chrome.storage.local.get(['port', 'enabled', 'browserId', 'token'])
-  return { port: Number(s.port) || DEFAULT_PORT, enabled: s.enabled !== false, browserId: s.browserId, token: s.token }
+  const s = await chrome.storage.local.get(['port', 'enabled', 'browserId', 'token', 'mode'])
+  return { port: Number(s.port) || DEFAULT_PORT, enabled: s.enabled !== false, browserId: s.browserId, token: s.token, mode: modeOf(s.mode) }
+}
+
+// ── How input goes in (Automatic, Direct, Compatible) ───────────────────────
+
+/** The last page where Chrome refused the debugger, and who was in the way; gone once it's allowed again. */
+let blocked = null
+
+/** Switchboard's Settings shows what the popup shows; this browser keeps the setting. */
+async function tellMode() {
+  send({ t: 'mode', mode: (await settings()).mode, blocked })
+}
+
+async function setMode(mode) {
+  if (!MODES.includes(mode)) return false
+  await chrome.storage.local.set({ mode })
+  // Compatible never uses the debugger: let go of it now, with Chrome's bar.
+  if (mode === 'compatible') {
+    blocked = null
+    for (const [tabId, a] of attached) {
+      if (!a.cdp) continue
+      a.cdp = false
+      await chrome.debugger.detach({ tabId }).catch(() => {})
+    }
+  }
+  await tellMode()
+  return true
+}
+
+/** Remember what the last try at real input met; says so only when that changed. */
+async function setBlocked(next) {
+  if (JSON.stringify(next) === JSON.stringify(blocked)) return
+  blocked = next
+  await tellMode()
 }
 
 // ── Sessions: one per Switchboard line, each with its own tab group ──────────
@@ -30,12 +69,42 @@ async function settings() {
 let sessions = null
 async function loadSessions() {
   if (!sessions) {
-    const { sessions: s = {} } = await chrome.storage.session.get('sessions')
-    sessions = new Map(Object.entries(s))
+    const { sessions: s } = await chrome.storage.session.get('sessions')
+    // Two calls can get here at once after the worker restarts: they share one map.
+    const found = s ?? (await leftBefore())
+    sessions ??= new Map(Object.entries(found))
   }
   return sessions
 }
-const saveSessions = () => chrome.storage.session.set({ sessions: Object.fromEntries(sessions ?? []) })
+
+/**
+ * Reloading the extension empties its session storage, but the lines' tabs and groups are still
+ * there. Take back the tabs that are still in the group they were left in, under the same name, and
+ * nothing else in it: a tab the person dropped in the group stays theirs.
+ */
+async function leftBefore() {
+  const { left = {} } = await chrome.storage.local.get(['left'])
+  const out = {}
+  for (const [id, s] of Object.entries(left)) {
+    const group = await chrome.tabGroups.get(s.groupId).catch(() => null)
+    if (!group || group.title !== `@${s.name}`) continue
+    const there = new Set((await chrome.tabs.query({ groupId: group.id })).map((t) => t.id))
+    const tabs = s.tabs.filter((t) => there.has(t))
+    if (tabs.length) out[id] = { ...s, windowId: group.windowId, tabs, current: tabs.includes(s.current) ? s.current : tabs.at(-1) }
+  }
+  return out
+}
+
+async function saveSessions() {
+  const all = Object.fromEntries(sessions ?? [])
+  await chrome.storage.session.set({ sessions: all })
+  const left = Object.fromEntries(
+    Object.entries(all)
+      .filter(([, s]) => s.groupId !== undefined && s.tabs.length)
+      .map(([id, { name, groupId, tabs, current, from }]) => [id, { id, name, groupId, tabs, current, from }])
+  )
+  await chrome.storage.local.set({ left })
+}
 
 function upsertSession(info) {
   let s = sessions.get(info.id)
@@ -48,8 +117,16 @@ function upsertSession(info) {
 /** tabId → { session, timer, cdp } while an agent uses the tab; `cdp`: the debugger is attached to it. */
 const attached = new Map()
 
-/** Said with any result done through page scripts, so the agent knows what the site saw. */
-const SCRIPT_NOTE = 'Another extension has a frame in this page, so Chrome doesn’t let Switchboard use the debugger here; this ran as a page script, which the site sees as script events rather than a person’s.'
+/**
+ * Old tab id → the id that took its place. Chrome swaps a tab for another when it shows a page it
+ * prerendered (a search result, say) or one from its back-forward cache: same tab on screen, same
+ * history, new id (chrome.tabs.onReplaced).
+ */
+const replacedBy = new Map()
+function follow(tabId) {
+  for (let n = 0; replacedBy.has(tabId) && n < 50; n++) tabId = replacedBy.get(tabId)
+  return tabId
+}
 
 class Refusal extends Error {
   constructor(code, message, origin) {
@@ -134,7 +211,10 @@ async function onHub(m) {
     }
     case 'ready':
       status.name = m.name ?? ''
-      return setStatus('ready')
+      setStatus('ready')
+      return tellMode()
+    case 'setMode':
+      return void (await setMode(m.mode))
     case 'unpaired': {
       const s = await settings()
       if (s.browserId) await chrome.storage.local.remove(['browserId', 'token'])
@@ -185,6 +265,56 @@ async function handleCall(m) {
   }
 }
 
+/**
+ * One action, the way this browser's mode says: `real` through the debugger, `script` through the
+ * page. An action that may have reached the page is never done a second time another way.
+ */
+async function perform(o) {
+  // A tab that opens while it runs, or soon after, was opened by it.
+  o.sess.actedAt = Infinity
+  try {
+    return await attempt(o)
+  } finally {
+    o.sess.actedAt = Date.now()
+  }
+}
+
+async function attempt({ tab, sess, mode, real, script }) {
+  const started = Date.now()
+  // Stopped while this ran (closing Chrome's debugging bar counts): don't carry on any way.
+  const checkStop = () => {
+    if ((sess.stoppedAt ?? 0) >= started) throw new Refusal('stopped_by_user')
+  }
+  if (mode !== 'compatible') {
+    // Twice: a page that just changed can drop the debugger and take it back.
+    for (let tries = 0; tries < 2; tries++) {
+      if (!(await tryAttach(tab.id, sess))) break
+      try {
+        const r = await real()
+        r.data.via = 'direct'
+        await setBlocked(null)
+        return r
+      } catch (e) {
+        checkStop()
+        if (e instanceof Interrupted) {
+          const typed = e.done ? ` after ${e.done} characters` : ''
+          return ok({ via: 'direct', done: `Sent it, and Chrome let go of the page${typed}.`, note: 'Take a snapshot to see what happened before doing it again.' })
+        }
+        if (!debuggerBlocked(e?.message)) throw e
+        touch(follow(tab.id), sess).cdp = false
+      }
+    }
+    checkStop()
+    const by = await findBlockers(chrome, follow(tab.id))
+    await setBlocked({ site: originOf(tab.url ?? '') ?? '', by })
+    if (mode === 'direct') throw new Refusal('direct_blocked', directBlocked(by))
+  }
+  const r = await script()
+  r.data.via = 'compatible'
+  r.data.note = [r.data.note, scriptNote(mode, blocked?.by ?? [])].filter(Boolean).join(' ')
+  return r
+}
+
 async function run(tool, sess, a, allow) {
   switch (tool) {
     case 'tabs':
@@ -196,22 +326,8 @@ async function run(tool, sess, a, allow) {
   checkSite(tab, allow)
   touch(tab.id, sess)
   await showIndicator(tab.id, sess)
-  const started = Date.now()
-  /** The debugger way when Chrome allows it on this tab, else the page-script way. */
-  const either = async (viaCdp, viaPage) => {
-    if (await tryAttach(tab.id, sess)) {
-      try {
-        return await viaCdp()
-      } catch (e) {
-        if (!debuggerBlocked(e?.message)) throw e
-      }
-    }
-    // Stopped while this call ran (the debugging bar closed counts): don't carry on another way.
-    if ((sess.stoppedAt ?? 0) >= started) throw new Refusal('stopped_by_user')
-    const r = await viaPage()
-    r.data.note = [r.data.note, SCRIPT_NOTE].filter(Boolean).join(' ')
-    return r
-  }
+  const { mode } = await settings()
+  const act = (real, script) => perform({ tab, sess, mode, real, script })
   switch (tool) {
     case 'snapshot': {
       const r = await page(tab.id, 'snapshot', [{ all: a.all !== false, max: a.max ?? 800 }])
@@ -238,14 +354,14 @@ async function run(tool, sess, a, allow) {
       }
       const what = `Clicked ${a.ref ? `${a.ref}${label ? ` (${label})` : ''}` : `at ${Math.round(x)},${Math.round(y)}`}.`
       const before = await windowState(tab.windowId)
-      return either(
+      return act(
         async () => {
           await ghost(tab.id)
           await page(tab.id, 'armLinks', [1500])
-          await mouseClick(tab.id, x, y, a.button ?? 'left', a.double ? 2 : 1)
+          await input.click(tab.id, x, y, a.button ?? 'left', a.double ? 2 : 1)
           await sleep(250)
           await keepInBackground(before)
-          const after = await chrome.tabs.get(tab.id)
+          const after = await chrome.tabs.get(follow(tab.id))
           return ok({ done: what, url: after.url, note })
         },
         async () => {
@@ -253,7 +369,7 @@ async function run(tool, sess, a, allow) {
           if (!r.ok) throw new Refusal(r.code)
           await sleep(250)
           await keepInBackground(before)
-          const after = await chrome.tabs.get(tab.id)
+          const after = await chrome.tabs.get(follow(tab.id))
           return ok({ done: what, url: after.url, note: r.opened ? 'It opened in a new tab in your group, now your current tab.' : '' })
         }
       )
@@ -261,14 +377,16 @@ async function run(tool, sess, a, allow) {
     case 'type': {
       const text = String(a.text ?? '')
       const done = `Typed ${text.length} characters${a.ref ? ` into ${a.ref}` : ''}${a.submit ? ' and pressed Enter' : ''}.`
-      return either(
+      return act(
         async () => {
           if (a.ref) {
             const r = await page(tab.id, 'focus', [a.ref, !!a.clear])
             if (!r.ok) throw new Refusal(r.code)
           }
-          if (text) await cdp(tab.id, 'Input.insertText', { text })
-          if (a.submit) await pressKey(tab.id, 'Enter', [])
+          if (text) await input.type(tab.id, text)
+          // The old text is selected: with nothing to type over it, delete it.
+          else if (a.ref && a.clear) await input.press(tab.id, 'Delete')
+          if (a.submit) await input.press(tab.id, 'Enter', [], !!text)
           return ok({ done })
         },
         async () => {
@@ -284,9 +402,9 @@ async function run(tool, sess, a, allow) {
       if (!k) throw new Refusal('failed', `Unknown key “${a.key}”.`)
       const before = await windowState(tab.windowId)
       const done = `Pressed ${[...(a.mods ?? []), a.key].join('+')}.`
-      return either(
+      return act(
         async () => {
-          await pressKey(tab.id, a.key, a.mods)
+          await input.press(tab.id, a.key, a.mods)
           await sleep(150)
           await keepInBackground(before)
           return ok({ done })
@@ -306,7 +424,7 @@ async function run(tool, sess, a, allow) {
         const pos = await page(tab.id, 'scrollInfo', [a.ref ?? null])
         return ok({ done: `Scrolled ${amount < 0 ? 'up' : 'down'}; now ${Math.round(pos.y)} of ${Math.round(pos.height)} pixels from the top.` })
       }
-      return either(
+      return act(
         async () => {
           let x
           let y
@@ -320,30 +438,73 @@ async function run(tool, sess, a, allow) {
             y = m.cssLayoutViewport.clientHeight / 2
           }
           await ghost(tab.id)
-          await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: amount * 100 })
-          await sleep(250)
-          const pos = await page(tab.id, 'scrollInfo', [a.ref ?? null])
+          await whileDrawing(tab, () => input.wheel(tab.id, x, y, amount * NOTCH))
+          // Until it has moved as far as asked, or stays put (the end of the page, or a page that scrolls its own way).
+          let pos = await page(tab.id, 'scrollInfo', [a.ref ?? null])
+          for (let i = 0, still = 0; i < 12 && still < 3 && Math.abs(pos.y - before.y) < Math.abs(amount * NOTCH) - 1; i++) {
+            await sleep(100)
+            const next = await page(tab.id, 'scrollInfo', [a.ref ?? null])
+            still = next.y === pos.y ? still + 1 : 0
+            pos = next
+          }
           // A page in a minimized window may not scroll from the wheel: move it directly then.
-          if (pos.y === before.y && pos.canScroll) await page(tab.id, 'scrollBy', [a.ref ?? null, amount * 100])
+          if (pos.y === before.y && pos.canScroll) await page(tab.id, 'scrollBy', [a.ref ?? null, amount * NOTCH])
           return where()
         },
         async () => {
-          await page(tab.id, 'scrollBy', [a.ref ?? null, amount * 100])
+          await page(tab.id, 'scrollBy', [a.ref ?? null, amount * NOTCH])
           return where()
         }
       )
     }
     case 'screenshot': {
-      const shot = await either(
+      const r = await act(
         async () => ok(await screenshot(tab)),
-        async () => ok(await visibleShot(tab))
-      ).then((r) => r.data)
+        async () => ok(await visibleShot(tab, mode))
+      )
+      const shot = r.data
       // Clicks at x,y come in this image's pixels; the page works in CSS pixels.
       sess.scale = shot.scale
-      return ok({ data: shot.data, width: shot.width, height: shot.height, url: tab.url, note: shot.note })
+      return ok({ data: shot.data, width: shot.width, height: shot.height, url: tab.url, via: shot.via })
     }
   }
   throw new Refusal('failed', `Unknown tool ${tool}.`)
+}
+
+/** Width and height from a PNG's header (base64). */
+function pngSize(data) {
+  const bin = atob(data.slice(0, 32))
+  const at = (i) => ((bin.charCodeAt(i) << 24) | (bin.charCodeAt(i + 1) << 16) | (bin.charCodeAt(i + 2) << 8) | bin.charCodeAt(i + 3)) >>> 0
+  return { width: at(16), height: at(20) }
+}
+
+/**
+ * Without the debugger, Chrome only pictures the tab a person can see: the front tab of a window
+ * that isn't minimized. It never brings a tab forward to take one, and it throws the picture away if
+ * the person switched tabs meanwhile, since it would then show a tab of theirs.
+ */
+async function visibleShot(tab, mode) {
+  const onScreen = async () => {
+    const now = await chrome.tabs.get(follow(tab.id)).catch(() => null)
+    const win = now && (await chrome.windows.get(now.windowId).catch(() => null))
+    return now?.active && win && win.state !== 'minimized' ? now : null
+  }
+  const refuse = () => {
+    throw new Refusal('debugger_blocked', shotRefused(mode, blocked?.by ?? []))
+  }
+  const before = (await onScreen()) ?? refuse()
+  const take = () => chrome.tabs.captureVisibleTab(before.windowId, { format: 'png' })
+  const url = await take().catch(async (e) => {
+    // Chrome allows two of these a second.
+    if (!/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(String(e?.message))) throw e
+    await sleep(1100)
+    return take()
+  })
+  const after = (await onScreen()) ?? refuse()
+  if (after.id !== before.id || after.windowId !== before.windowId || after.url !== before.url) refuse()
+  const data = url.slice(url.indexOf(',') + 1)
+  const ratio = await page(after.id, 'ratio', []).catch(() => 1)
+  return { data, ...pngSize(data), scale: ratio || 1 }
 }
 
 /**
@@ -351,35 +512,35 @@ async function run(tool, sess, a, allow) {
  * waits for one (or returns an old one), so it is made to lay out and draw first. No clip: a clip is
  * worked out from the page's scroll now, while the picture may be the last frame drawn.
  */
-/**
- * Without the debugger, Chrome only pictures the tab a person can see: the front tab of a window
- * that isn't minimized. It never brings a tab forward to take one.
- */
-async function visibleShot(tab) {
-  const win = await chrome.windows.get(tab.windowId).catch(() => null)
-  if (!tab.active || !win || win.state === 'minimized')
-    throw new Refusal(
-      'debugger_blocked',
-      'Another extension has a frame in this page, so Chrome only lets Switchboard picture it while it’s the tab on screen, and it’s in the background now. Read it with switchboard_browser_snapshot or switchboard_browser_text instead.'
-    )
-  const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' })
-  const data = url.slice(url.indexOf(',') + 1)
-  const bin = atob(data.slice(0, 32))
-  const width = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16) | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0
-  const height = ((bin.charCodeAt(20) << 24) | (bin.charCodeAt(21) << 16) | (bin.charCodeAt(22) << 8) | bin.charCodeAt(23)) >>> 0
-  const ratio = await page(tab.id, 'ratio', []).catch(() => 1)
-  return { data, width, height, scale: ratio || 1 }
+async function screenshot(tab) {
+  return whileDrawing(tab, (hidden) => capture(tab, hidden))
 }
 
-async function screenshot(tab) {
+/**
+ * Runs `fn` with the page drawing frames. Chrome draws none for a minimized window or a tab behind
+ * another, and a wheel turn or a picture then waits a second or more for one. A screencast makes it
+ * draw; its pictures (16 pixels wide) are thrown away.
+ */
+async function whileDrawing(tab, fn) {
+  const win = await chrome.windows.get(tab.windowId).catch(() => null)
+  const hidden = win?.state === 'minimized' || !tab.active
+  if (!hidden) return fn(false)
+  await cdp(tab.id, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1 })
+  try {
+    return await fn(true)
+  } finally {
+    await cdp(tab.id, 'Page.stopScreencast').catch(() => {})
+  }
+}
+
+async function capture(tab, hidden) {
   const m = await cdp(tab.id, 'Page.getLayoutMetrics')
   const css = m.cssLayoutViewport
   const fresh = async () => {
     await cdp(tab.id, 'Emulation.setDeviceMetricsOverride', { width: Math.round(css.clientWidth), height: Math.round(css.clientHeight), deviceScaleFactor: 0, mobile: false })
     await cdp(tab.id, 'Emulation.clearDeviceMetricsOverride')
   }
-  const win = await chrome.windows.get(tab.windowId).catch(() => null)
-  if (win?.state === 'minimized' || !tab.active) await fresh()
+  if (hidden) await fresh()
   let shot
   try {
     shot = await cdp(tab.id, 'Page.captureScreenshot', { format: 'png', fromSurface: true }, 8000)
@@ -390,10 +551,8 @@ async function screenshot(tab) {
       throw new Refusal('timeout', 'Chrome didn’t draw the page for a screenshot. Read it with switchboard_browser_snapshot instead.')
     })
   }
-  const bin = atob(shot.data.slice(0, 32))
-  const width = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16) | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0
-  const height = ((bin.charCodeAt(20) << 24) | (bin.charCodeAt(21) << 16) | (bin.charCodeAt(22) << 8) | bin.charCodeAt(23)) >>> 0
-  return { data: shot.data, width, height, scale: css.clientWidth ? width / css.clientWidth : 1 }
+  const size = pngSize(shot.data)
+  return { data: shot.data, ...size, scale: css.clientWidth ? size.width / css.clientWidth : 1 }
 }
 
 /** The window's state and its active tab, before an agent action that might open something. */
@@ -428,6 +587,7 @@ async function tabsTool(sess, a, allow) {
   }
   if (a.action === 'close' || a.action === 'select') {
     if (typeof a.tab !== 'number') throw new Refusal('failed', 'Say which tab.')
+    a.tab = follow(a.tab)
     mine(sess, a.tab)
     if (a.action === 'close') {
       await detach(a.tab)
@@ -453,17 +613,48 @@ async function listTabs(sess) {
   return out
 }
 
+/**
+ * One page back or forward in the tab's history; false when there's none. The page's own history goes
+ * first: Chrome's Back (chrome.tabs.goBack) leaves out every page left without a person's click or key
+ * (its guard against sites that trap Back), so after page-script clicks it skips pages or refuses.
+ */
+async function step(tab, dir) {
+  const where = () => page(tab.id, 'entry', []).catch(() => null)
+  const before = await where()
+  if (before && (await page(tab.id, 'go', [dir]).catch(() => null))?.ok) {
+    if (await waitLoad(tab.id, tab.url)) return true
+    // An entry with the same address (pushState) moved without loading anything.
+    const now = await where()
+    if (now && now !== before) return true
+  }
+  // A page that takes no scripts (an error page, say), or one that was the first or the last.
+  const went = await (dir === 'back' ? chrome.tabs.goBack(tab.id) : chrome.tabs.goForward(tab.id)).then(
+    () => true,
+    () => false
+  )
+  if (went) await waitLoad(tab.id, tab.url)
+  return went
+}
+
 async function navigate(sess, a, allow) {
-  const tab = await currentTab(sess, a.tab)
+  let tab = await currentTab(sess, a.tab)
+  let note = ''
   const url = String(a.url ?? '')
   const before = tab.url
-  if (url === 'back' || url === 'forward' || url === 'reload') {
+  if (url === 'reload') {
     checkSite(tab, allow)
-    const go = url === 'back' ? () => chrome.tabs.goBack(tab.id) : url === 'forward' ? () => chrome.tabs.goForward(tab.id) : () => chrome.tabs.reload(tab.id)
-    await go().catch(() => {
-      throw new Refusal('failed', `There’s nothing to go ${url} to.`)
-    })
-    await waitLoad(tab.id, url === 'reload' ? null : before)
+    await chrome.tabs.reload(tab.id)
+    await waitLoad(tab.id, null)
+  } else if (url === 'back' || url === 'forward') {
+    checkSite(tab, allow)
+    if (!(await step(tab, url))) {
+      // A link that opened its own tab left the page it was on in the tab before: that's "back" here.
+      const from = url === 'back' ? await openerOf(sess, tab.id) : null
+      if (!from) throw new Refusal('failed', `There’s nothing to go ${url} to.`)
+      note = `That page had opened in its own tab (${tab.id}, still open), so this is the tab it came from; it’s your current tab now.`
+      sess.current = from.id
+      tab = from
+    }
   } else {
     const why = blockedReason(url)
     if (why) throw new Refusal('site_blocked', why)
@@ -472,25 +663,26 @@ async function navigate(sess, a, allow) {
     await chrome.tabs.update(tab.id, { url })
     await waitLoad(tab.id, before)
   }
-  const now = await chrome.tabs.get(tab.id)
+  const now = await chrome.tabs.get(follow(tab.id))
   const site = originOf(now.url ?? '')
   const allowed = !site || allow.has(site)
   if (allowed && site) {
-    touch(tab.id, sess)
-    await showIndicator(tab.id, sess)
+    touch(now.id, sess)
+    await showIndicator(now.id, sess)
   }
   return ok({
+    tab: now.id,
     url: now.url,
     title: allowed ? now.title : '',
-    note: allowed ? '' : `It went on to ${site}, which the person hasn’t allowed for you yet; your next action there asks them.`
+    note: allowed ? note : `It went on to ${site}, which the person hasn’t allowed for you yet; your next action there asks them.`
   })
 }
 
-/** Resolves once the tab has loaded something new (or reloaded), or after LOAD_MS anyway. */
+/** Waits until the tab has loaded something new (or reloaded), LOAD_MS at most. False when nothing happened. */
 async function waitLoad(tabId, fromUrl) {
   let saw = false
   const listen = (id, info) => {
-    if (id === tabId && info.status === 'loading') saw = true
+    if (id === follow(tabId) && info.status === 'loading') saw = true
   }
   chrome.tabs.onUpdated.addListener(listen)
   const start = Date.now()
@@ -499,16 +691,31 @@ async function waitLoad(tabId, fromUrl) {
       await sleep(120)
       let t
       try {
-        t = await chrome.tabs.get(tabId)
+        t = await chrome.tabs.get(follow(tabId))
       } catch {
         throw new Refusal('failed', 'The tab closed.')
       }
       const moved = fromUrl !== null && (t.url ?? '') !== fromUrl
-      if (t.status === 'complete' && (saw || moved || Date.now() - start > 1500)) return
+      if (t.status === 'complete' && (saw || moved || Date.now() - start > 1500)) return saw || moved
     }
+    return true
   } finally {
     chrome.tabs.onUpdated.removeListener(listen)
   }
+}
+
+/** The tab a link was clicked in, for a tab that link opened; null when it's closed or isn't this line's. */
+async function openerOf(sess, tabId) {
+  const id = follow(sess.from?.[tabId])
+  return sess.tabs.includes(id) ? await chrome.tabs.get(id).catch(() => null) : null
+}
+
+/** A tab that Chrome put to sleep to save memory has no page to read or click: load it again. */
+async function awake(tab) {
+  if (!tab.discarded && tab.status !== 'unloaded') return tab
+  await chrome.tabs.reload(tab.id)
+  await waitLoad(tab.id, null)
+  return chrome.tabs.get(follow(tab.id))
 }
 
 function mine(sess, tabId) {
@@ -517,10 +724,12 @@ function mine(sess, tabId) {
 
 async function currentTab(sess, tabId) {
   if (typeof tabId === 'number') {
+    tabId = follow(tabId)
     mine(sess, tabId)
     try {
-      return await chrome.tabs.get(tabId)
-    } catch {
+      return await awake(await chrome.tabs.get(tabId))
+    } catch (e) {
+      if (e instanceof Refusal) throw e
       sess.tabs = sess.tabs.filter((t) => t !== tabId)
       throw new Refusal('failed', `Tab ${tabId} is closed.`)
     }
@@ -528,10 +737,11 @@ async function currentTab(sess, tabId) {
   for (const id of [sess.current, ...[...sess.tabs].reverse()]) {
     if (id === undefined || !sess.tabs.includes(id)) continue
     try {
-      const t = await chrome.tabs.get(id)
-      sess.current = id
+      const t = await awake(await chrome.tabs.get(id))
+      sess.current = t.id
       return t
-    } catch {
+    } catch (e) {
+      if (e instanceof Refusal) throw e
       sess.tabs = sess.tabs.filter((x) => x !== id)
     }
   }
@@ -570,14 +780,16 @@ function checkSite(tab, allow) {
 
 // ── Page scripts (isolated world: the page can't see or change them) ────────
 
-async function page(tabId, name, args) {
+async function page(id, name, args) {
+  const tabId = follow(id)
   await chrome.scripting.executeScript({ target: { tabId }, files: ['page.js'] })
   const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: (n, a) => globalThis.__sbPage[n](...a), args: [name, args] })
   if (r?.result === undefined) throw new Refusal('failed', 'The page didn’t answer.')
   return r.result
 }
 
-async function indicatorCall(tabId, name, args) {
+async function indicatorCall(id, name, args) {
+  const tabId = follow(id)
   try {
     await chrome.scripting.executeScript({ target: { tabId }, func: (n, a) => globalThis.__sbIndicator?.[n](...a), args: [name, args] })
   } catch {
@@ -613,7 +825,8 @@ function touch(tabId, sess) {
  * The debugger on this tab, when Chrome allows it. False when it doesn't because another extension
  * has a frame in the page (checked again on every call: such frames come and go).
  */
-async function tryAttach(tabId, sess) {
+async function tryAttach(id, sess) {
+  const tabId = follow(id)
   const a = touch(tabId, sess)
   if (a.cdp) return true
   try {
@@ -639,7 +852,8 @@ async function detach(tabId) {
   void badge()
 }
 
-async function cdp(tabId, method, params = {}, ms = CDP_MS) {
+async function cdp(id, method, params = {}, ms = CDP_MS) {
+  const tabId = follow(id)
   let timer
   try {
     return await Promise.race([
@@ -651,24 +865,7 @@ async function cdp(tabId, method, params = {}, ms = CDP_MS) {
   }
 }
 
-async function mouseClick(tabId, x, y, button, count) {
-  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-  for (let i = 1; i <= count; i++) {
-    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons: button === 'right' ? 2 : button === 'middle' ? 4 : 1, clickCount: i })
-    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount: i })
-  }
-}
-
-async function pressKey(tabId, name, mods) {
-  const k = keyEvent(name)
-  if (!k) throw new Refusal('failed', `Unknown key “${name}”.`)
-  const modifiers = modifierBits(mods)
-  // With Ctrl, Alt or Meta held, a key is a shortcut and types nothing.
-  const text = modifiers & 7 ? undefined : k.text
-  const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers }
-  await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text })
-  await cdp(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
-}
+const input = createInput({ cdp, sleep })
 
 // ── Stopping ────────────────────────────────────────────────────────────────
 
@@ -714,9 +911,35 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   for (const s of sessions.values())
     if (s.tabs.includes(tabId)) {
       s.tabs = s.tabs.filter((t) => t !== tabId)
+      if (s.from) delete s.from[tabId]
       if (s.current === tabId) s.current = s.tabs.at(-1)
     }
   await saveSessions()
+})
+
+// Chrome swapped one of a line's tabs for a prerendered or cached page: the new id takes the old one's
+// place everywhere (its line, current tab, group, indicator); the history comes along with the page.
+chrome.tabs.onReplaced.addListener(async (added, removed) => {
+  replacedBy.set(removed, added)
+  const a = attached.get(removed)
+  if (a) {
+    clearTimeout(a.timer)
+    attached.delete(removed)
+  }
+  await loadSessions()
+  const sess = [...sessions.values()].find((s) => s.tabs.includes(removed))
+  if (!sess) return
+  sess.tabs = [...new Set(sess.tabs.map((t) => (t === removed ? added : t)))]
+  if (sess.current === removed) sess.current = added
+  await saveSessions()
+  const tab = await chrome.tabs.get(added).catch(() => null)
+  const group = sess.groupId === undefined ? null : await chrome.tabGroups.get(sess.groupId).catch(() => null)
+  if (tab && group && tab.groupId !== group.id && group.windowId === tab.windowId) await chrome.tabs.group({ groupId: group.id, tabIds: [added] }).catch(() => {})
+  // The debugger was on the old page; the next call attaches again if Chrome lets it.
+  if (a) {
+    touch(added, sess)
+    await showIndicator(added, sess)
+  }
 })
 
 // A link the agent clicked opened a new tab: it belongs to that line, in its group, as its current tab.
@@ -724,7 +947,10 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   await loadSessions()
   const sess = [...sessions.values()].find((s) => (tab.openerTabId !== undefined && s.tabs.includes(tab.openerTabId)) || (tab.groupId > 0 && tab.groupId === s.groupId))
   if (!sess || sess.tabs.includes(tab.id)) return
+  // Only a tab the agent's own action opened: one the person opens beside it (Ctrl+T) is theirs.
+  if (Date.now() - (sess.actedAt ?? 0) > OPENS_MS || blockedReason(tab.pendingUrl || tab.url || 'about:blank')) return
   sess.tabs.push(tab.id)
+  if (tab.openerTabId !== undefined) sess.from = { ...sess.from, [tab.id]: tab.openerTabId }
   sess.current = tab.id
   const group = sess.groupId === undefined ? null : await chrome.tabGroups.get(sess.groupId).catch(() => null)
   if (group && group.windowId === tab.windowId) await chrome.tabs.group({ groupId: group.id, tabIds: [tab.id] }).catch(() => {})
@@ -751,7 +977,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         const url = String(m.url ?? '')
         if (!sess || blockedReason(url)) return reply({ ok: false })
         const t = await newTab(sess, url)
-        sess.current = t.id
+        sess.from = { ...sess.from, [t.id]: sender.tab.id }
         await saveSessions()
         reply({ ok: true })
       })()
@@ -772,7 +998,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         const s = await settings()
         await loadSessions()
         const driving = [...sessions.values()].filter((x) => [...attached.values()].some((a) => a.session === x.id)).map((x) => ({ id: x.id, name: x.name, tabs: x.tabs.length }))
-        return reply({ ...status, port: s.port, enabled: s.enabled, paired: !!s.browserId, driving })
+        return reply({ ...status, port: s.port, enabled: s.enabled, paired: !!s.browserId, driving, mode: s.mode, blocked })
       }
       case 'pair': {
         if (!ws || ws.readyState !== WebSocket.OPEN) return reply({ ok: false, error: 'Switchboard isn’t reachable yet.' })
@@ -793,6 +1019,13 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'setEnabled':
         await chrome.storage.local.set({ enabled: !!m.on })
         if (!m.on) await stopAll('user')
+        return reply({ ok: true })
+      case 'setMode':
+        return reply({ ok: await setMode(m.mode) })
+      case 'openDetails':
+        // The person pressed it in the popup: show Chrome's page for that extension; what changes there is theirs to do.
+        if (!/^[a-p]{32}$/.test(String(m.id))) return reply({ ok: false })
+        await chrome.tabs.create({ url: `chrome://extensions/?id=${m.id}`, active: true })
         return reply({ ok: true })
       case 'stopAll':
         await stopAll('user')

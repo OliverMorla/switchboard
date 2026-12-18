@@ -5,4 +5,3 @@ export function blockedReason(url: string): string | null
 export function keyEvent(name: unknown): { key: string; code: string; keyCode: number; text?: string } | null
 export function modifierBits(mods: unknown): number
 export function groupColor(hex: unknown): string
-export function debuggerBlocked(message: unknown): boolean
