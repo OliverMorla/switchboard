@@ -52,6 +52,8 @@ sb open claude --in webshop --model opus --effort high "…"   # --model/--effor
 
 Before you open a helper for something an earlier one worked on, run `sb children`: `sb chats read <chat>` gives you what it found, and `sb chats open <chat>` brings it back with its context. Both cost far less than starting over.
 
+`sb chats delete` and `sb removed delete` delete the user's history for good. Use them only when the user asked for exactly that, and show them `--dry-run` first. Inside a line the user has to allow it in Switchboard; if they say no, stop there.
+
 Before large edits in a project another line is working on, run `sb peers` and coordinate (`sb send`) or use a worktree (`sb open … --worktree <branch>`). To split a big task across several agents, use the `split` skill (`sb split <plan.json>`).
 
 ## Answer a prompt on a line

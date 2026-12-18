@@ -187,7 +187,7 @@ Switchboard scans folders of projects (by default `~/projects` inside WSL and `~
 - **Pausing on its own:** Settings → Performance → *Pause unused lines* (after 5 minutes unless you pick another time, or never) pauses lines nobody has used. A line stays on if it's working, has a question open, runs something in the background, has text you haven't sent, answers on a dev server port, or is open on a screen; a line of yours that finished stays on until you've seen it, while a finished helper pauses (the line that opened it still lists it, and a message wakes it). *Pause idle lines now* does it at once and says how much memory came free. The *Lines* heading's ⋯ menu pauses, resumes or removes every line at once.
 - **After a restart:** lines that were running come back paused, so nothing starts while the computer is still booting; each starts when you open it and press Enter, or when a message reaches it. *Start lines again after a restart* in Settings → Performance starts them all, one at a time.
 - **Several lines at once:** Ctrl (⌘ on a Mac) + click picks lines in the sidebar, Shift + click takes everything between. Right-click one of them to pause, end or remove them together; *Select it with those lines* in a line's menu picks it and every helper under it.
-- **Removed lines come back:** Undo puts a removed line back as it was. Later, *Put back removed lines* (in the sidebar's view menu and the command palette) lists them by project, the one you worked in last first, with helpers under the line that opened them. They return with their last screen and nothing starts until you resume one. An empty sidebar offers the last project's lines right away. The newest 300 are kept, on this computer only; *Clear this list* forgets them.
+- **Removed lines come back:** Undo puts a removed line back as it was. Later, *Put back removed lines* (in the sidebar's view menu and the command palette) lists them by project, the one you worked in last first, with helpers under the line that opened them. They return with their last screen and nothing starts until you resume one. An empty sidebar offers the last project's lines right away. The newest 300 are kept, on this computer only; *Clear this list* forgets them, and the bin beside a project (or *Delete* for the ones you tick) deletes them for good, with their last screens and everything they printed.
 - **Setup guide:** Settings → Setup → Start goes through the choices people change most in six steps: look, default agent and editor, sidebar, alerts, microphone, and this computer. It opens by itself the first time.
 - **Removing a line** takes it out of the list and keeps its chat: Undo in the message that follows, or find it in past chats.
 
@@ -236,6 +236,8 @@ sb chats read --in space-game launcher notes      # read the newest chat that me
                                                  # the files it changed, the commands it ran (no reopening)
 sb chats read <id> --from 40 --count 20          # page through a long one; --files lists every file it touched
 sb chats --since 2d --agent codex ; sb search "cargo build"   # recent chats; what any line printed, ended ones too
+sb chats delete <id> --dry-run                   # what deleting a chat would remove, and what stays; then without --dry-run
+sb chats delete --project webshop ; sb removed delete <id>    # every chat of a project; a removed line and its output
 sb split plan.json --wait 1800                   # one line per task, each with its prompt (see /split)
 ```
 
@@ -418,7 +420,11 @@ Push a `v*` tag: `.github/workflows/release.yml` builds Windows and macOS instal
 
 ## Privacy
 
-Switchboard has no telemetry and no account, and it starts each agent with its own telemetry off: Claude Code's usage metrics, error reports, `/feedback` uploads and surveys; Codex analytics and feedback; OpenCode sharing; Kimi telemetry (Settings → Privacy; Cursor and Antigravity keep this setting in your account with them, and Gemini CLI only reads it from its own `~/.gemini/settings.json`). Settings → Privacy also shows how much space each sign-in's chats take, deletes chats older than 7, 30 or 90 days, or all of them (Codex's through `codex delete`; chats open in a line are kept, and so is Claude Code's project memory), and clears the caches Claude Code documents as safe to delete. Deleting removes the copies on this computer, not what a provider keeps on its servers.
+Switchboard has no telemetry and no account, and it starts each agent with its own telemetry off: Claude Code's usage metrics, error reports, `/feedback` uploads and surveys; Codex analytics and feedback; OpenCode sharing; Kimi telemetry (Settings → Privacy; Cursor and Antigravity keep this setting in your account with them, and Gemini CLI only reads it from its own `~/.gemini/settings.json`). Settings → Privacy also shows how much space each sign-in's chats take, deletes chats older than 7, 30 or 90 days, or all of them (Codex's through `codex delete`; chats open in a line are kept, and so is Claude Code's project memory), and clears the caches Claude Code documents as safe to delete.
+
+**One chat, or one project's:** the bin in past chats (on the phone too) and `sb chats delete` show what goes and what stays, then ask. With a Claude Code chat go its sub-agents, file snapshots, prompts in Claude Code's recall, and the ended lines that had it open. A chat that's still open is kept, and so are Claude's memory and your files. OpenCode's chats can't be deleted from here: OpenCode leaves the text in its database. Codex keeps what you typed in its own prompt recall. Switchboard's activity log loses what it said about them: each entry stays with its time, marked as redacted. An agent that asks for a delete from inside a line has to wait for your OK in Switchboard.
+
+Deleting removes the copies on this computer, not what a provider keeps on its servers.
 
 Each profile has its own sign-in and chats for Claude Code, Codex, Gemini, Kimi and OpenCode (Cursor's projects and chats too, but not its sign-in; Antigravity has no setting for it).
 

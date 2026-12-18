@@ -63,6 +63,21 @@ export class Removed {
     this.save()
   }
 
+  /** Forget these for good. */
+  drop(personId: string, ids: string[]): void {
+    const want = new Set(ids)
+    const gone = this.list.filter((r) => r.personId === personId && want.has(r.id))
+    if (!gone.length) return
+    this.list = this.list.filter((r) => !gone.includes(r))
+    for (const r of gone) this.forgotten(r.id)
+    this.save()
+  }
+
+  /** Everyone's. */
+  all(): readonly RemovedRecord[] {
+    return this.list
+  }
+
   private save(): void {
     try {
       fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.list), { mode: 0o600 })

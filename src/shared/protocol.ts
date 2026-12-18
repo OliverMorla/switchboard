@@ -329,7 +329,7 @@ export interface ResearchServerInfo {
 export type ApprovalRule = 'push' | 'destroy' | 'publish' | 'database'
 
 /** What an approval is about: a risky command, or a site an agent wants to use in Chrome. */
-export type ApprovalKind = ApprovalRule | 'browser'
+export type ApprovalKind = ApprovalRule | 'browser' | 'forget'
 
 /** A risky step waiting for your yes or no. */
 export interface ApprovalInfo {
@@ -338,7 +338,7 @@ export interface ApprovalInfo {
   line: string
   project?: string
   rule: ApprovalKind
-  /** What the agent wants to run (for `browser`, the site: https://shop.example). */
+  /** What the agent wants to run (for `browser`, the site: https://shop.example; for `forget`, the chats or lines it wants gone). */
   command: string
   /** For `browser`: why it asks although all sites are allowed. */
   reason?: string
@@ -854,6 +854,66 @@ export interface ChatInfo {
   messages?: number
   /** Where a search matched inside the conversation. */
   snippet?: string
+}
+
+/** One of your chats, by what the hub needs to find it. Never a path. */
+export interface ChatRef {
+  agent: ChatAgent
+  where: 'local' | 'wsl'
+  id: string
+}
+
+/** What to delete for good: a chat, or every chat that ran in the same folder as it. */
+export interface DeleteChats extends ChatRef {
+  project?: boolean
+  /** With `project`: the chats in folders inside it too. */
+  inside?: boolean
+  /** With `project`: only this agent's. */
+  only?: ChatAgent
+}
+
+export interface DeleteEntry extends ChatRef {
+  title: string
+  /** Folder it ran in. */
+  folder: string
+  /** The agent, with its account and side. */
+  label: string
+  at: number
+  size: number
+  /** Why it stays, couldn't be deleted, or is related. */
+  why?: string
+}
+
+/** What a deletion would take, and what stays. Deleting names this plan, so what was shown is what goes. */
+export interface DeletePlan {
+  id: string
+  folder: string
+  count: number
+  bytes: number
+  oldest?: number
+  /** The newest ones. */
+  chats: DeleteEntry[]
+  kept: DeleteEntry[]
+  /** Ended and removed lines that were on them: they go too, with their last screens and saved output. */
+  lines: { id: string; name: string; title: string; removed?: true }[]
+  /** With `project`: chats in folders inside it, which stay unless asked for. */
+  inside?: { count: number; bytes: number }
+  /** Other chats about the same work, to pick from. */
+  related: DeleteEntry[]
+  /** What stays whatever Switchboard does. */
+  notes: string[]
+}
+
+export interface DeleteResult {
+  message: string
+  count: number
+  bytes: number
+  lines: number
+  /** Prompts taken out of Claude Code's recall; missing when that couldn't be done. */
+  prompts?: number
+  kept: DeleteEntry[]
+  failed: DeleteEntry[]
+  notes: string[]
 }
 
 /** A line another line opened. */
@@ -1639,6 +1699,15 @@ export type ClientMsg =
   /** Delete one sign-in's chats older than `days` (0: all of them). */
   | { t: 'purgeChats'; rid: number; key: string; days: number }
   | { t: 'clearCaches'; rid: number }
+  /** What deleting a chat, or a project's chats, would take (hub API 18). Changes nothing. */
+  | { t: 'deletePlan'; rid: number; what: DeleteChats }
+  /**
+   * Delete what a plan showed, with the related chats picked from it. From a line, it waits for your
+   * OK. `typed`: `sb` outside any line, where a person (or their own script) said yes; refused without it.
+   */
+  | { t: 'deleteChats'; rid: number; plan: string; also?: ChatRef[]; typed?: boolean }
+  /** Forget these removed lines for good: last screens and saved output too (hub API 18). From a line, it waits for your OK. */
+  | { t: 'forgetLines'; rid: number; ids: string[]; typed?: boolean }
   /** The memory caps on agents, and what they use now. */
   | { t: 'memory'; rid: number }
   /** Change a memory cap, in GB (0 = none). Answers with the new state. */
@@ -1724,7 +1793,8 @@ export type HubMsg =
   | { t: 'text'; rid: number; id: string; lines: string[]; state: SessionState }
   | { t: 'gitRefs'; rid: number; refs: GitRefs }
   | { t: 'gitDone'; rid: number; message: string; id?: string }
-  | { t: 'activity'; rid?: number; entries: ActivityEntry[] }
+  /** Without a `rid`: new entries, or with `all` the whole list again (some were redacted). */
+  | { t: 'activity'; rid?: number; entries: ActivityEntry[]; all?: boolean }
   | { t: 'projects'; projects: ProjectsState }
   | { t: 'attention'; id: string; title: string; note?: string }
   | { t: 'shot'; id: string; name: string; shot: Shot }
@@ -1745,6 +1815,9 @@ export type HubMsg =
   | { t: 'logs'; rid: number; lines: string[]; dir?: string }
   | { t: 'perf'; rid: number; state: PerfState; message?: string }
   | { t: 'chats'; rid: number; chats: ChatInfo[]; partial?: boolean }
+  | { t: 'deletePlan'; rid: number; plan: DeletePlan }
+  | { t: 'chatsDeleted'; rid: number; result: DeleteResult }
+  | { t: 'linesForgotten'; rid: number; count: number; lines: RemovedLine[] }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
   | { t: 'toolSearch'; rid: number; items: KitItem[]; sides: KitSide[] }

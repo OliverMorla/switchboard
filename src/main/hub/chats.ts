@@ -282,7 +282,7 @@ async function jsonlIn(p: string): Promise<string[]> {
   }
 }
 
-async function transcripts(root: ChatRoot): Promise<string[]> {
+async function transcripts(root: ChatRoot, all = false): Promise<string[]> {
   if (root.agent === 'claude') return (await Promise.all((await dirs(path.join(root.dir, 'projects'))).map(jsonlIn))).flat()
   // Codex: sessions/YYYY/MM/DD, newest days first; stop once there are plenty.
   const out: string[] = []
@@ -290,8 +290,9 @@ async function transcripts(root: ChatRoot): Promise<string[]> {
     for (const m of (await dirs(y)).sort().reverse())
       for (const d of (await dirs(m)).sort().reverse()) {
         out.push(...(await jsonlIn(d)))
-        if (out.length >= MAX_FILES * 2) return out
+        if (!all && out.length >= MAX_FILES * 2) return out
       }
+  if (all) out.push(...(await jsonlIn(path.join(root.dir, 'archived_sessions'))))
   return out
 }
 
@@ -452,12 +453,12 @@ export class Chats {
     })
   }
 
-  /** Every chat in these folders, newest first. */
-  async list(roots: ChatRoot[]): Promise<ChatInfo[]> {
+  /** Every chat in these folders, newest first; `everything`: past the newest few hundred too. */
+  async list(roots: ChatRoot[], everything = false): Promise<ChatInfo[]> {
     const lists = await Promise.all(
       roots.map(async (root) => {
         if (root.agent === 'opencode') return this.openCode(root)
-        const files = await transcripts(root)
+        const files = await transcripts(root, everything)
         const stats = await pool(files, 24, async (f) => {
           try {
             const st = await fsp.stat(f)
@@ -469,7 +470,7 @@ export class Chats {
         const recent = stats
           .filter((x): x is NonNullable<typeof x> => !!x && x.st.size > 0)
           .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)
-          .slice(0, MAX_FILES)
+          .slice(0, everything ? Infinity : MAX_FILES)
         const names = root.agent === 'codex' ? parseCodexNames(await fsp.readFile(path.join(root.dir, 'session_index.jsonl'), 'utf8').catch(() => '')) : new Map<string, string>()
         const chats = await pool(recent, 12, async ({ f, st }) => {
           const hit = this.cache.get(f)
@@ -510,6 +511,41 @@ export class Chats {
   /** A chat seen by the last list, for resuming (never trust a folder sent by a client). */
   get(agent: string, where: string, id: string): ChatInfo | undefined {
     return this.known.get(`${agent}:${where}:${id}`)?.chat
+  }
+
+  /** What the last list read in a transcript; nothing when nothing was said in it. */
+  at(file: string): ChatInfo | undefined {
+    return this.cache.get(file)?.chat ?? undefined
+  }
+
+  /** The folder each transcript of one root ran in, the ones nothing was said in too (no list shows those). */
+  async places(root: Pick<ChatRoot, 'agent' | 'dir'> & { where: 'local' | 'wsl' }): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    await pool(await transcripts(root, true), 12, async (f) => {
+      const known = this.at(f)?.cwd
+      if (known) return void out.set(f, known)
+      const st = await fsp.stat(f).catch(() => null)
+      const head = st?.size ? await readChunk(f, st.size, 'head', HEAD).catch(() => '') : ''
+      const cwd = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head)?.[1]
+      if (cwd) out.set(f, JSON.parse(cwd) as string)
+    })
+    return out
+  }
+
+  /** It was open in Claude Code's Remote Control: claude.ai/code may have a copy. */
+  async wasRemote(file: string): Promise<boolean> {
+    const st = await fsp.stat(file).catch(() => null)
+    if (!st) return false
+    for (const part of ['head', 'tail'] as const) if ((await readChunk(file, st.size, part, part === 'head' ? HEAD : TAIL).catch(() => '')).includes('"type":"bridge-session"')) return true
+    return false
+  }
+
+  /** Deleted transcripts: nothing read from them stays in memory. */
+  forget(files: string[]): void {
+    const gone = new Set(files)
+    for (const f of gone) this.cache.delete(f)
+    for (const [k, v] of this.known) if (gone.has(v.file)) this.known.delete(k)
+    this.reads.clear()
   }
 
   /** The transcript file behind a chat seen by the last list. */

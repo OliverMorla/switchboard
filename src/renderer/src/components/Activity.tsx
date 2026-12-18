@@ -6,6 +6,7 @@ import {
   FileKey,
   FilePenLine,
   FolderTree,
+  EyeOff,
   Gauge,
   GitBranch,
   KeyRound,
@@ -58,7 +59,10 @@ const ICON: Record<string, typeof Play> = {
   remote: Radio,
   'pairing.reset': KeyRound,
   approval: ShieldAlert,
-  budget: Gauge
+  budget: Gauge,
+  storage: Trash2,
+  redact: EyeOff,
+  redacted: EyeOff
 }
 /** Things worth a second look get the flame. */
 const LOUD = new Set(['limit', 'budget', 'approval', 'stop.all', 'signin.failed', 'pair.denied', 'screen.start', 'handoff'])
@@ -242,7 +246,7 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
                             {e.text}
                           </button>
                         ) : (
-                          <span className="text-[0.78125rem] text-chalk">{e.text}</span>
+                          <span className={`text-[0.78125rem] ${e.kind === 'redacted' ? 'text-fog' : 'text-chalk'}`}>{e.text}</span>
                         )}
                         {e.by && <span className="block text-[0.6875rem] text-smoke">by {e.by}</span>}
                       </span>

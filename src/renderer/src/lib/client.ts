@@ -7,6 +7,10 @@ import {
   type GitRefs,
   type HistoryHit,
   type ChatInfo,
+  type ChatRef,
+  type DeleteChats,
+  type DeletePlan,
+  type DeleteResult,
   type ChildLine,
   type RemovedLine,
   type MemoryInfo,
@@ -428,6 +432,12 @@ class HubClient {
         return this.onFeed?.(m)
       case 'chats':
         return this.settle(m.rid, { chats: m.chats, partial: !!m.partial })
+      case 'deletePlan':
+        return this.settle(m.rid, m.plan)
+      case 'chatsDeleted':
+        return this.settle(m.rid, m.result)
+      case 'linesForgotten':
+        return this.settle(m.rid, { count: m.count, lines: m.lines })
       case 'children':
         return this.settle(m.rid, m.children)
       case 'removed':
@@ -515,7 +525,7 @@ class HubClient {
         if (m.rid !== undefined) return this.settle(m.rid, m.entries)
         // Live entries: prepend while the timeline is open.
         const open = useStore.getState().activity
-        if (open) useStore.setState({ activity: [...m.entries, ...open].slice(0, 300) })
+        if (open) useStore.setState({ activity: m.all ? m.entries : [...m.entries, ...open].slice(0, 300) })
         return
       }
       case 'shot':
@@ -700,6 +710,18 @@ class HubClient {
   }
   forgetRemoved(): Promise<RemovedLine[] | null> {
     return this.request((rid) => ({ t: 'forgetRemoved', rid }))
+  }
+
+  /** Forget these removed lines for good, with their last screens and what they printed (hub API 18). */
+  forgetLines(ids: string[]): Promise<{ count: number; lines: RemovedLine[] } | null> {
+    return this.request((rid) => ({ t: 'forgetLines', rid, ids }))
+  }
+  /** What deleting a chat, or a project's chats, would take (hub API 18); then delete exactly that. */
+  deletePlan(what: DeleteChats): Promise<DeletePlan | null> {
+    return this.request((rid) => ({ t: 'deletePlan', rid, what }))
+  }
+  deleteChats(plan: string, also: ChatRef[]): Promise<DeleteResult | null> {
+    return this.request((rid) => ({ t: 'deleteChats', rid, plan, also }))
   }
 
   /** PowerShell as administrator, in its own window on the computer. Windows asks there first. */

@@ -67,7 +67,7 @@ function ChatsSection() {
   }
   const caches = rows?.reduce((n, r) => n + r.caches, 0) ?? 0
   return (
-    <Section title="Chats on this computer" hint="Each agent keeps its chats as files, and they add up. Chats open in a line, and any written in the last few minutes, are always kept.">
+    <Section title="Chats on this computer" hint="Each agent keeps its chats as files, and they add up. Chats open in a line, and any written in the last few minutes, are always kept. To delete a single chat or one project’s, use the bin beside it in past chats.">
       <div className="flex flex-col gap-5">
         {rows === null ? (
           <div className="flex flex-col gap-5" aria-busy="true" aria-label="Measuring">

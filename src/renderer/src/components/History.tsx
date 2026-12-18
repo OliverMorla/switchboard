@@ -6,6 +6,7 @@ import { hub } from '@/lib/client'
 import { kindLabel } from '@/lib/lines'
 import { ago } from '@/lib/platform'
 import { showSession, useStore } from '@/lib/store'
+import { useTabTrap } from '@/lib/tabTrap'
 import { ChatsPane } from './Chats'
 
 const ease = [0.23, 1, 0.32, 1] as const
@@ -51,12 +52,20 @@ export function History() {
                 </button>
               ))}
             </div>
+            <TabTrap />
             {tab === 'chats' ? <ChatsPane key="chats" initial={query} close={close} /> : <Search_ key="output" initial={query} close={close} />}
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
   )
+}
+
+/** Keeps Tab in the dialog around it, for as long as that's open. */
+function TabTrap() {
+  const ref = useRef<HTMLElement | null>(null)
+  useTabTrap(ref)
+  return <span hidden ref={(el) => void (ref.current = el?.closest<HTMLElement>('[role=dialog]') ?? null)} />
 }
 
 interface Group {

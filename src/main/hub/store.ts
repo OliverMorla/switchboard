@@ -25,6 +25,13 @@ export class LineStore {
     writeSafe(this.file, JSON.stringify(records), 5 * 60_000)
   }
 
+  /** Saved twice, so the copy beside it doesn't keep a line that was just deleted. */
+  saveClean(records: LineRecord[]): void {
+    const text = JSON.stringify(records)
+    writeSafe(this.file, text)
+    writeSafe(this.file, text)
+  }
+
   saveScreen(id: string, data: string): void {
     if (!ID_RE.test(id)) return
     fs.mkdirSync(this.screens, { recursive: true })

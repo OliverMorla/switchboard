@@ -86,4 +86,44 @@ describe('audit log', () => {
     expect(new AuditLog(file).verify()).toBe(1)
     expect(verifyChain(lines.filter((_, i) => i !== 1).map((l) => JSON.parse(l)))).toBe(1)
   })
+
+  it('redacts entries in place, says so, and still notices tampering', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-audit-')), 'audit.jsonl')
+    const log = new AuditLog(file)
+    log.add('ada', { at: 1, kind: 'message', text: 'You → @claude: zebra plans', sessionId: 'a', by: 'zebra phone' })
+    log.add('sam', { at: 2, kind: 'message', text: 'You → @claude: zebra too', sessionId: 'a' })
+    // It went to an older file since.
+    fs.renameSync(file, `${file}.1`)
+    log.add('ada', { at: 3, kind: 'message', text: '@claude → @codex: zebra', sessionId: 'b', with: ['a'] })
+    log.add('ada', { at: 4, kind: 'line.start', text: 'Started @codex', sessionId: 'b' })
+    const hashes = (): string[] => [`${file}.1`, file].flatMap((f) => fs.readFileSync(f, 'utf8').trim().split('\n')).map((l) => JSON.parse(l).hash)
+    const before = hashes()
+    expect(log.redact('ada', () => (r) => r.sessionId === 'a' || !!r.with?.includes('a'))).toBe(2)
+    expect(hashes().slice(0, 4)).toEqual(before)
+    const all = fs.readFileSync(`${file}.1`, 'utf8') + fs.readFileSync(file, 'utf8')
+    // Another profile's entry isn't hers to redact.
+    expect(all.match(/zebra[^"]*/g)).toEqual(['zebra too'])
+    expect(log.list(['ada']).map((e) => [e.at > 4 ? 'now' : e.at, e.kind, e.sessionId])).toEqual([['now', 'redact', undefined], [4, 'line.start', 'b'], [3, 'redacted', undefined], [1, 'redacted', undefined]])
+    expect(log.list(['ada'])[0]).toEqual({ at: expect.any(Number), kind: 'redact', text: 'Redacted 2 entries about what was deleted' })
+    expect(log.verify()).toBe(-1)
+    // Nothing left to do, so nothing is written; a reopened log carries on, and lists the same.
+    expect(log.redact('ada', () => (r) => r.sessionId === 'a')).toBe(0)
+    const again = new AuditLog(file)
+    again.add('ada', { at: 9, kind: 'line.end', text: 'Ended', sessionId: 'b' })
+    expect(again.verify()).toBe(-1)
+    expect(again.list(['ada']).some((e) => e.kind === 'redacted')).toBe(true)
+
+    // Blanking one by hand, or writing something into a blank, shows.
+    const was = fs.readFileSync(file, 'utf8')
+    const rows = was.trim().split('\n').map((l) => JSON.parse(l))
+    const put = (r: unknown[]): void => fs.writeFileSync(file, r.map((x) => `${JSON.stringify(x)}\n`).join(''))
+    const { at, person, prev, hash } = rows[1]
+    put([rows[0], { ...rows[0], at, person, prev, hash }, ...rows.slice(2)])
+    expect(again.verify()).toBe(3)
+    put([{ ...rows[0], text: 'Nothing to see' }, ...rows.slice(1)])
+    expect(again.verify()).toBe(2)
+    // So does taking out the entry that says what was redacted.
+    put(rows.filter((r) => !r.redacts))
+    expect(again.verify()).toBe(0)
+  })
 })

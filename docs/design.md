@@ -489,11 +489,11 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 | **PIN** | The computer | `setOptions`, `setAutoContinue`, `setPerf`, `setMemory`, `restartComputer`, `shutdown`, `adminShell`, `cpuSensor`, `routeHome`, `homeRoutes` | Settings that apply to everyone, power, services, memory caps, an administrator window, a driver, and how the computer's traffic is routed (an exit node, Tailscale subnets). |
 | Asks for the PIN | The locks themselves | `setPin`, `passkeyStart`, `passkeyAdd`, `passkeyRemove` | Allowed in any session, because each checks the PIN typed now (`passkeyAdd` needs the challenge `passkeyStart` gave for it). |
 | Yes | Signing in, the connection | `signIn`, `signOut`, `passkeyChallenge`, `focus`, `refresh`, `clientLog` | Before or around signing in; nothing changes. |
-| Yes | Your own lines | `create`, `duplicate`, `attach`, `detach`, `input`, `resize`, `kill`, `pause`, `pauseIdle`, `restart`, `resume`, `resumeMany`, `remove`, `rename`, `pin`, `setName`, `continue`, `send`, `read`, `type`, `say`, `answer`, `dismissLimit`, `switchModel`, `runInChrome`, `switchSide`, `children`, `removed`, `bringBack`, `forgetRemoved`, `chatResume`, `removeShot`, `setupRun`, `stopAll`, `approve` | What Face ID is for. A shell line can already do anything the computer's user can, which is why profiles aren't a wall (README, Profiles), so refusing lines would protect nothing. |
+| Yes | Your own lines | `create`, `duplicate`, `attach`, `detach`, `input`, `resize`, `kill`, `pause`, `pauseIdle`, `restart`, `resume`, `resumeMany`, `remove`, `rename`, `pin`, `setName`, `continue`, `send`, `read`, `type`, `say`, `answer`, `dismissLimit`, `switchModel`, `runInChrome`, `switchSide`, `children`, `removed`, `bringBack`, `forgetRemoved`, `forgetLines`, `chatResume`, `removeShot`, `setupRun`, `stopAll`, `approve` | What Face ID is for. A shell line can already do anything the computer's user can, which is why profiles aren't a wall (README, Profiles), so refusing lines would protect nothing. |
 | Yes | Your own projects and files | `gitRefs`, `gitSwitch`, `gitWorktree`, `files`, `fileIndex`, `fileRead`, `fileSave`, `openEditor`, `openables`, `openPath`, `repo`, `folder`, `scanProjects` | Inside your lines' folders, under the file editor's own rules (8.1). |
 | Yes | Schedules | `saveSchedule`, `pauseSchedule`, `deleteSchedule`, `runSchedule` | Lines that start later; the same as starting them now. |
 | Yes | Reading | `chatWatch`, `chatUnwatch`, `chatGlance`, `chats`, `chatRead`, `historySearch`, `historyRead`, `storage`, `memory`, `resources`, `watchResources`, `toolSearch`, `machines`, `sshHosts`, `specs`, `perf`, `logs`, `activity`, `setup`, `setupPreview`, `remoteProbe` | Looks only; `logs` also needs the hub's own computer. |
-| Yes | Your own data | `purgeChats`, `clearCaches`, `savePerson`, `drops`, `dropAdd`, `dropRemove`, `dropKeys`, `dropKeyRemove`, `sends`, `sendDrops`, `sendCancel`, `sendResume`, `sendDismiss` | Your chats, caches, name, colour, history sharing and Inbox: yours, like your lines. Sending files to your other devices (the admin's only) lands them in that computer's owner's Inbox, or in Downloads with Taildrop, where they can only be read; `sb send-file` reads the file itself, so an agent sends only what it can already read. |
+| Yes | Your own data | `purgeChats`, `deletePlan`, `deleteChats`, `clearCaches`, `savePerson`, `drops`, `dropAdd`, `dropRemove`, `dropKeys`, `dropKeyRemove`, `sends`, `sendDrops`, `sendCancel`, `sendResume`, `sendDismiss` | Your chats, caches, name, colour, history sharing and Inbox: yours, like your lines. Sending files to your other devices (the admin's only) lands them in that computer's owner's Inbox, or in Downloads with Taildrop, where they can only be read; `sb send-file` reads the file itself, so an agent sends only what it can already read. |
 | Yes | Notifications | `pushSubscribe`, `pushDevices`, `pushRemove`, `pushTest`, `telegramTest` | A subscription is marked with the sign-in that made it, so removing that passkey or changing the PIN takes it away. `sb` can't subscribe, remove or test: an agent's subscription would carry no passkey mark (a line's key signs in fresh), so it would outlive a Remove and keep getting, and answering, approvals. |
 | Yes | The screen | `screen`, `screenPick`, `screenAck`, `screenInput`, `screenClip`, `screenSignal` | The managing profile only, with its bar showing. The computer asks first, unless that device was given *Always allow* there: then nobody has to be at the computer. Removing a passkey, or a PIN change, has the desktop app forget the device ids those sign-ins asked from (sent when it next connects if it's closed; the hub remembers askers only while it runs). *Reset pairing* has it forget every device. Only the viewer, still signed in as the admin, drives it, and signing out or switching profile stops it. |
 | Yes | Waking a computer | `wake` | Sends a wake-up packet to one of your machines; changes nothing. |
@@ -528,6 +528,38 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 - **A compromised computer:** whoever controls the hub controls what it accepts.
 
 **Not checked on real hardware yet:** Face ID on an iPhone, in Safari and in the Home Screen app (Chrome with a virtual authenticator passes the whole flow), Touch ID and Android, and the Safari tap rule with a slow network.
+
+### 8.3 Deleting for good: one chat, a project's chats, removed lines
+
+You can delete a chat, every chat of one project, or single removed lines: the bin in past chats and in Removed lines, or `sb chats delete` and `sb removed delete`.
+
+**A plan first, then only that plan.** A client names a chat by agent, side and id, never by path. The hub looks the id up among the chats it finds for that person, and answers with a plan: what goes, what stays and why, which ended lines go too, related chats. Deleting names the plan, so nothing can go that wasn't shown. Each chat is checked again just before it's deleted.
+
+**What goes with a Claude Code chat:** its transcript and sub-agents, file snapshots, tasks, uploads, pasted images, `session-env`, debug log and old to-dos, all by its id; its prompts in `history.jsonl`, with pasted text only those prompts used; and the ended, paused or removed lines that would open it, with their last screens and saved output. Codex chats go through `codex delete`.
+
+**What stays, and is said to stay:**
+
+| What | Why |
+| --- | --- |
+| A chat open in a running line, or in Claude Code outside Switchboard | The agent would write it back, or lose it mid-work. End or pause the line first. |
+| A chat written in the last 10 minutes, unless it's certainly closed | Something Switchboard can't see may have it open. |
+| `memory/` and the project's files | They're yours, not the chat's. `claude purge` deletes memory, so it isn't used. |
+| `.claude.json` and its backups | Claude Code rewrites the file while it runs. It holds the chat's id and numbers, not what was said. |
+| That something was there, in Activity | Its entries are redacted, not removed (below). Messages a deleted line sent to a line you keep are redacted too, but only those logged since 0.5.17: before that the log didn't note who sent them. |
+| What you typed to Codex, and traces in its index | `codex delete` (0.179) leaves its `history.jsonl`, and the title and first message as unused bytes in `state_5.sqlite` until Codex reuses them. |
+| OpenCode's chats | `opencode session delete --standalone` (2.4.5) works, also while another OpenCode has the database open. But the whole conversation lives in `opencode.db`, which doesn't wipe freed space: a deleted title was still readable in the file with OpenCode closed. That isn't "for good", so it isn't offered. |
+| Gemini, Cursor and other agents' chats | No way to delete one that's been checked. |
+| What the provider keeps, and a copy on claude.ai/code | Not on this computer. The plan mentions claude.ai/code when the chat had a Remote Control link. |
+
+**`history.jsonl` while Claude Code runs.** Claude Code takes a lock (the folder `history.jsonl.lock`) to write it, and the hub takes the same one (checked on 2.1.352: `claude purge` waits for it). If it isn't free within 8 seconds, the prompts stay and the result says so.
+
+**Related chats** (a copy, a handed-off chat, a helper's) are listed unticked. Nothing is deleted because it looks related.
+
+**Agents can't decide this.** From inside a line the hub asks you in Switchboard, whatever the approval settings are; `--yes` doesn't skip it, and notifications don't offer Allow. `sb` also refuses when it sees an agent's environment outside a line, or only part of a line's. `purgeChats` and `forgetRemoved` are closed to `sb`. The limit is the one from 8.2: an agent runs as you, so one that sets out to can read the pairing token and pose as you, or delete the files itself. This stops mistakes and shortcuts, not malice.
+
+**Redacting Activity.** The log is hash-chained, so an entry can't be taken out or changed quietly. Deleting a chat, a line or a project (or chats in bulk, Settings → Privacy) blanks the entries about it: those of its lines, those that quote its title, and, for a whole project, those of lines that started in its folder and are gone from the list. A blanked entry keeps its time and the hash it had, so the chain still runs through it, and one new entry lists the hashes of everything blanked. `AuditLog.verify()` accepts a blank only when a later entry names it, so blanking one by hand still shows. The older file (`audit.jsonl.1`) is rewritten the same way. Each entry since 0.5.17 also has a random salt that goes with its text, so the hash left behind can't confirm a guess at what it said; for older entries someone with the file could still test guesses. As before, the chain shows edits; it doesn't stop someone who rewrites the whole file.
+
+**What the log says about a delete:** how many and how big, never titles or folders.
 
 ## 9. Rules of the road (keep the system legitimate)
 

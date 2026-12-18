@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, MessagesSquare, Search, TextSearch, X } from 'lucide-react'
+import { Copy, MessagesSquare, Search, TextSearch, Trash2, X } from 'lucide-react'
 import type { ChatInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { ago } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
+import { DeleteChat } from './DeleteChat'
 
 type Filter = 'all' | 'claude' | 'codex' | 'opencode'
 const AGENT: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
@@ -28,14 +29,23 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
   const [deep, setDeep] = useState<{ q: string; chats: ChatInfo[]; partial: boolean } | null>(null)
   const [busy, setBusy] = useState<'list' | 'deep' | 'open' | null>('list')
   const [sel, setSel] = useState(0)
+  const [doomed, setDoomed] = useState<ChatInfo | null>(null)
+  // Older hubs can't delete one chat.
+  const canDelete = (info?.api ?? 1) >= 18
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  const load = (): void =>
     void hub.chats().then((r) => {
       setBusy(null)
       setAll(r?.chats ?? [])
     })
+  useEffect(load, [])
+  // Wherever the focus is. While deleting, DeleteChat takes Escape first.
+  useEffect(() => {
+    const key = (e: KeyboardEvent): void => void (e.key === 'Escape' && close())
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
   }, [])
 
   const term = q.trim()
@@ -75,6 +85,18 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
   const color = (a: string): string => agents.find((x) => x.id === a)?.color ?? 'var(--color-smoke)'
   const twoSides = info?.platform === 'win32' && (all ?? []).some((c) => c.where === 'wsl')
 
+  if (doomed)
+    return (
+      <DeleteChat
+        chat={doomed}
+        project={folder(doomed.cwd)}
+        only={filter === 'all' ? undefined : { id: filter, name: AGENT[filter]! }}
+        back={() => setDoomed(null)}
+        close={close}
+        done={() => (setDeep(null), load())}
+      />
+    )
+
   return (
     <>
       <div className="flex items-center gap-3 border-b border-rail px-4 sm:px-5">
@@ -88,7 +110,6 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
           aria-label="Find a chat"
           className="h-[54px] min-w-0 flex-1 bg-transparent text-[0.9375rem] text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') close()
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(rows - 1, i + 1)))
             if (e.key === 'ArrowUp') (e.preventDefault(), setSel((i) => Math.max(0, i - 1)))
             if (e.key === 'Enter') (e.preventDefault(), pick(sel))
@@ -158,7 +179,7 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                   )}
                 </div>
                 <button
-                  className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100"
+                  className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100 focus-visible:opacity-100 phone:!hidden"
                   title={`Copy “${resumeCmd(c)}”`}
                   aria-label="Copy the resume command"
                   onClick={(e) => {
@@ -168,6 +189,16 @@ export function ChatsPane({ initial, close }: { initial: string; close: () => vo
                 >
                   <Copy size={13} />
                 </button>
+                {canDelete && c.agent !== 'opencode' && (
+                  <button
+                    className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100 focus-visible:opacity-100 phone:!-my-1 phone:!h-11 phone:!w-11 phone:opacity-100"
+                    title="Delete this chat, or every chat in its folder, for good"
+                    aria-label={`Delete “${c.title.slice(0, 80)}” for good`}
+                    onClick={(e) => (e.stopPropagation(), setDoomed(c))}
+                  >
+                    <Trash2 size={13} className="phone:size-[17px]" />
+                  </button>
+                )}
               </div>
             ))}
             {canDeep && (

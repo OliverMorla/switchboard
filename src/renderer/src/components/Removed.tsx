@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Undo2, X } from 'lucide-react'
+import { Trash2, Undo2, X } from 'lucide-react'
 import type { RemovedLine } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { bringBack, kindLabel } from '@/lib/lines'
 import { ago } from '@/lib/platform'
 import { SIDE_LABEL } from '@/lib/railGroups'
 import { groupRemoved, type RemovedGroup } from '@/lib/removed'
-import { useStore } from '@/lib/store'
+import { toast, useStore } from '@/lib/store'
+import { useTabTrap } from '@/lib/tabTrap'
 
 const when = (t: number): string => (ago(t) === 'now' ? 'just now' : `${ago(t)} ago`)
 const count = (n: number): string => `${n} line${n === 1 ? '' : 's'}`
@@ -21,11 +22,16 @@ export function RemovedDialog() {
 
 function Dialog() {
   const close = (): void => useStore.setState({ removedOpen: false })
+  const box = useRef<HTMLDivElement>(null)
+  useTabTrap(box)
   const [lines, setLines] = useState<RemovedLine[] | null>(null)
   const [find, setFind] = useState('')
   const [on, setOn] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [clear, setClear] = useState(false)
+  /** Lines about to be forgotten for good. */
+  const [gone, setGone] = useState<string[] | null>(null)
+  const canForget = useStore((s) => (s.hub?.api ?? 1) >= 18)
   useEffect(() => void hub.removed().then((r) => setLines(r ?? [])), [])
   useEffect(() => {
     const key = (e: KeyboardEvent): void => void (e.key === 'Escape' && close())
@@ -39,6 +45,16 @@ function Dialog() {
     const ok = await bringBack(ids)
     setBusy(false)
     if (ok) close()
+  }
+  const forget = async (ids: string[]): Promise<void> => {
+    setBusy(true)
+    const r = await hub.forgetLines(ids)
+    setBusy(false)
+    setGone(null)
+    if (!r) return
+    setLines(r.lines)
+    setOn(new Set([...on].filter((id) => !ids.includes(id))))
+    toast(`Deleted ${count(r.count)} for good`)
   }
   const toggle = (ids: string[], add: boolean): void =>
     setOn((was) => {
@@ -56,6 +72,7 @@ function Dialog() {
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
       <motion.div
+        ref={box}
         role="dialog"
         aria-modal="true"
         aria-labelledby="removed-title"
@@ -93,15 +110,27 @@ function Dialog() {
           ) : !groups.length ? (
             <p className="px-3 py-5 text-[0.875rem] text-fog">No removed line matches “{find.trim()}”.</p>
           ) : (
-            groups.map((g) => <Group key={g.key} g={g} on={on} toggle={toggle} busy={busy} back={(ids) => void back(ids)} />)
+            groups.map((g) => <Group key={g.key} g={g} on={on} toggle={toggle} busy={busy} back={(ids) => void back(ids)} forget={canForget ? setGone : undefined} />)
           )}
         </div>
 
         {!!lines?.length && (
           <footer className="flex flex-none flex-wrap items-center gap-2 border-t border-rail px-6 py-3.5">
-            {clear ? (
+            {gone ? (
               <>
-                <p className="min-w-[180px] flex-1 text-[0.8125rem] text-fog">Forget all {lines.length}? Their conversations stay in past chats.</p>
+                <p className="min-w-[200px] flex-1 text-[0.8125rem] text-fog" role="alert">
+                  Delete {named(lines, gone)} for good? {gone.length === 1 ? 'Its last screen and everything it printed go' : 'Their last screens and everything they printed go'} too. You can’t undo this. {gone.length === 1 ? 'Its chat stays' : 'Their chats stay'} in past chats.
+                </p>
+                <button className="btn btn-ghost !h-9 phone:!h-11" disabled={busy} onClick={() => setGone(null)}>
+                  Cancel
+                </button>
+                <button className="btn btn-danger !h-9 phone:!h-11" disabled={busy} onClick={() => void forget(gone)}>
+                  {busy ? 'Deleting…' : `Delete ${count(gone.length)}`}
+                </button>
+              </>
+            ) : clear ? (
+              <>
+                <p className="min-w-[180px] flex-1 text-[0.8125rem] text-fog">Forget all {lines.length}? Their chats stay in past chats, and what they printed stays in Line output.</p>
                 <button className="btn btn-ghost !h-9" onClick={() => setClear(false)}>
                   Cancel
                 </button>
@@ -114,6 +143,11 @@ function Dialog() {
                 <button className="btn btn-ghost !h-9 -ml-3" onClick={() => setClear(true)}>
                   Clear this list…
                 </button>
+                {canForget && on.size > 0 && (
+                  <button className="btn btn-ghost btn-danger !h-9" disabled={busy} onClick={() => setGone([...on])}>
+                    Delete {count(on.size)}…
+                  </button>
+                )}
                 <span className="flex-1" />
                 <button className="btn btn-primary !h-9 !px-4" disabled={!on.size || busy} onClick={() => void back([...on])}>
                   {busy ? 'Putting them back…' : on.size ? `Put back ${count(on.size)}` : 'Pick lines to put back'}
@@ -127,7 +161,14 @@ function Dialog() {
   )
 }
 
-function Group({ g, on, toggle, busy, back }: { g: RemovedGroup; on: Set<string>; toggle: (ids: string[], add: boolean) => void; busy: boolean; back: (ids: string[]) => void }) {
+/** “@codex”, or how many, and from where when it's all one project. */
+function named(lines: RemovedLine[], ids: string[]): string {
+  const l = lines.filter((x) => ids.includes(x.id))
+  if (l.length === 1) return `@${l[0]!.name}`
+  return `${count(l.length)}${new Set(l.map((x) => x.place)).size === 1 ? ` from ${l[0]!.place}` : ''}`
+}
+
+function Group({ g, on, toggle, busy, back, forget }: { g: RemovedGroup; on: Set<string>; toggle: (ids: string[], add: boolean) => void; busy: boolean; back: (ids: string[]) => void; forget?: (ids: string[]) => void }) {
   const ids = g.rows.map((r) => r.line.id)
   return (
     <section className="mt-4 first:mt-1" aria-label={g.place}>
@@ -142,6 +183,11 @@ function Group({ g, on, toggle, busy, back }: { g: RemovedGroup; on: Set<string>
         <button className="btn btn-ghost !h-8 flex-none !text-[0.78125rem]" disabled={busy} aria-label={`Put back all ${count(ids.length)} of ${g.place}`} onClick={() => back(ids)}>
           <Undo2 size={13} aria-hidden /> {ids.length === 1 ? 'Put back' : `Put back all ${ids.length}`}
         </button>
+        {forget && (
+          <button className="icon-btn flex-none phone:!size-11" disabled={busy} title="Delete for good" aria-label={`Delete ${ids.length === 1 ? 'the line' : `all ${count(ids.length)}`} of ${g.place} for good`} onClick={() => forget(ids)}>
+            <Trash2 size={14} aria-hidden />
+          </button>
+        )}
       </div>
       <ul>
         {g.rows.map(({ line: l, depth, under }) => (

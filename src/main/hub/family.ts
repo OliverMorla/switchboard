@@ -61,6 +61,14 @@ export class Family {
     this.dirty = true
   }
 
+  /** Forget these lines, and that others were opened from their conversations. */
+  dropLines(person: string, ids: string[]): void {
+    const want = new Set(ids)
+    const chats = new Set(this.list.filter((r) => r.person === person && want.has(r.id) && r.chat).map((r) => r.chat))
+    this.list = this.list.filter((r) => r.person !== person || !want.has(r.id)).map((r) => (r.person === person && (want.has(r.parent) || (r.parentChat && chats.has(r.parentChat))) ? { ...r, parentChat: undefined } : r))
+    this.dirty = true
+  }
+
   /** What's known about a conversation that a line opened. */
   byChat(person: string, kind: string, chat: string): ChildRecord | undefined {
     return this.list.findLast((r) => r.person === person && r.kind === kind && r.chat === chat)

@@ -10,7 +10,8 @@ const WANTS: Record<ApprovalKind, string> = {
   destroy: 'wants to delete',
   publish: 'wants to publish or deploy',
   database: 'wants to change a database',
-  browser: 'wants to use a website in Chrome'
+  browser: 'wants to use a website in Chrome',
+  forget: 'wants to delete for good'
 }
 
 function useNow(ms: number): number {
@@ -80,6 +81,7 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
       <pre className="max-h-[7.5em] overflow-auto rounded-[9px] bg-raise-2 px-3 py-2.5 font-[family-name:var(--font-term)] text-[13px] leading-[1.5] break-all whitespace-pre-wrap text-chalk">
         {a.command}
       </pre>
+      {a.rule === 'forget' && <p className="text-[13px] leading-relaxed text-fog">This can’t be undone.</p>}
       {a.rule === 'browser' && (
         <p className="text-[13px] leading-relaxed text-fog">
           {a.reason && <span className="text-chalk">{a.reason} </span>}

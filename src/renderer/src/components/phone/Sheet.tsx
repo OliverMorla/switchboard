@@ -1,8 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useDragControls } from 'motion/react'
-
-const FOCUSABLE = 'button:not([disabled]),a[href],input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])'
+import { keepTab } from '@/lib/tabTrap'
 
 /** A bottom sheet: drag it down by its top, tap outside, or press Escape to put it away. */
 export function Sheet({ open, onClose, title, children, hideTitle = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; hideTitle?: boolean }) {
@@ -22,18 +21,7 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
         e.stopPropagation()
         close.current()
       }
-      if (e.key !== 'Tab' || !ref.current) return
-      const all = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-      const first = all[0]
-      const last = all.at(-1)
-      if (!first || !last) return
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      }
+      keepTab(e, ref.current)
     }
     window.addEventListener('keydown', key, true)
     return () => {

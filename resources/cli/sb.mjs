@@ -54,6 +54,17 @@ Works anywhere on the hub machine (Windows, WSL, macOS), inside a Switchboard li
   sb chats read --line <line>               the conversation of a line that's open now
   sb chats open <id> [--here | --into <line>]
                                             reopen one (--here: switch this line to it)
+  sb chats delete <id> [--dry-run] [--yes]  delete one for good: its transcript, sub-agents, file
+                                            snapshots, prompts in recall, and ended lines that had
+                                            it open. Shows what goes and what stays first, then asks
+  sb chats delete --project <name|folder> [--inside] [--agent A] [--dry-run] [--yes]
+                                            every chat that ran in that folder (--inside: and in the
+                                            folders in it)
+  sb removed [--project <name>]             lines that were removed from the list, with their ids
+  sb removed delete <id…> | --project <name> [--dry-run] [--yes]
+                                            forget them for good: last screens and all they printed
+                                            (--yes: don't ask, for scripts. Inside a line the user
+                                            is always asked, in Switchboard; nothing skips that)
   sb search <words…> [--everyone]           search what every line printed, ended ones too (any
                                             agent, with or without a transcript)
   sb split <plan.json | -> [--in <project>] [--dry-run] [--wait N]
@@ -1153,6 +1164,72 @@ const ops = {
     })
   },
 
+  /** Delete a past conversation, or a project's, for good. */
+  async chatDelete(a) {
+    return withHub(async (c) => {
+      await needDelete(c)
+      const agent = a.agent ? lc(a.agent) : undefined
+      let what
+      if (a.project) {
+        const x = await chatIn(c, a.project)
+        what = { agent: x.agent, where: x.where, id: x.id, project: true, inside: !!a.inside, only: agent }
+      } else {
+        const r = await c.call({ t: 'chats' }, ['chats'], 60000)
+        const hits = r.chats.filter((x) => (x.id === a.id || x.id.startsWith(a.id)) && (!agent || x.agent === agent))
+        if (hits.length > 1) throw new SbError(`${a.id} matches ${hits.length} conversations; give more of the id, or --agent:\n${hits.map((x) => `  ${x.id}  ${AGENT_NAMES[x.agent]}${x.where === 'wsl' ? ' (WSL)' : ''}  ${x.title.slice(0, 60)}`).join('\n')}`)
+        if (hits.length) what = { agent: hits[0].agent, where: hits[0].where, id: hits[0].id }
+      }
+      const ask = (w) => c.call({ t: 'deletePlan', what: w }, ['deletePlan'], 120000)
+      let plan
+      if (what) plan = (await ask(what)).plan
+      // Older than the newest few hundred: the hub still finds it by its whole id.
+      else for (const w of ['claude', 'codex'].flatMap((x) => ['local', 'wsl'].map((where) => ({ agent: x, where, id: a.id })))) plan ??= (await ask(w).catch(() => undefined))?.plan
+      if (!plan) throw new SbError(`No conversation ${a.id}. See sb chats.`)
+      const text = planText(plan)
+      if (a.dryRun) return ok(`${text}\n\nNothing was deleted (--dry-run).`, plan)
+      if (!plan.count && !a.project) throw new SbError(plan.kept[0]?.why ?? 'There is nothing to delete.')
+      if (!plan.count) return ok(text, plan)
+      await sureToDelete(a, text)
+      const { result } = await c.call({ t: 'deleteChats', plan: plan.id, ...(!inLine && { typed: true }) }, ['chatsDeleted'], 45 * 60000)
+      const left = [...result.kept.map((x) => `Kept ${x.id}: ${x.why}`), ...result.failed.map((x) => `Not deleted ${x.id}: ${x.why}`), ...result.notes.map((n) => `- ${n}`)]
+      const r = ok([result.message, ...left].join('\n'), result)
+      return result.failed.length ? { ...r, ok: false, code: 1 } : r
+    })
+  },
+
+  async removed(a = {}) {
+    return withHub(async (c) => {
+      const r = await c.call({ t: 'removed' }, ['removed'], 30000)
+      const list = removedIn(r.lines, a.project)
+      if (!list.length) return ok(`No removed lines${a.project ? ` from ${a.project}` : ''}.`, [])
+      return ok(`Removed lines, newest first:\n\n${list.map(removedRow).join('\n')}\n\nForget one for good: sb removed delete <id>`, list)
+    })
+  },
+
+  /** Forget removed lines for good, with their last screens and what they printed. */
+  async removedDelete(a) {
+    return withHub(async (c) => {
+      await needDelete(c)
+      const r = await c.call({ t: 'removed' }, ['removed'], 30000)
+      let list
+      if (a.project) list = removedIn(r.lines, a.project)
+      else
+        list = a.ids.map((id) => {
+          const hits = r.lines.filter((l) => l.id === id || l.id.startsWith(id))
+          const named = hits.length ? hits : r.lines.filter((l) => l.name === lc(id.replace(/^@/, '')))
+          if (!named.length) throw new SbError(`No removed line ${id}. See sb removed.`)
+          if (named.length > 1) throw new SbError(`${id} is ${named.length} removed lines. Use the id:\n${named.map(removedRow).join('\n')}`)
+          return named[0]
+        })
+      if (!list.length) throw new SbError(`No removed lines from ${a.project}. See sb removed.`)
+      const text = `This forgets ${many(list.length, 'removed line')}, with their last screens and everything they printed. Their chats stay (sb chats delete).\n${list.map(removedRow).join('\n')}`
+      if (a.dryRun) return ok(`${text}\n\nNothing was deleted (--dry-run).`, list)
+      await sureToDelete(a, text)
+      const done = await c.call({ t: 'forgetLines', ids: list.map((l) => l.id), ...(!inLine && { typed: true }) }, ['linesForgotten'], 45 * 60000)
+      return ok(`Forgot ${many(done.count, 'removed line')} for good.`, { count: done.count })
+    })
+  },
+
   async chatOpen(a) {
     return withHub(async (c) => {
       const r = await c.call({ t: 'chats' }, ['chats'], 60000)
@@ -1351,6 +1428,68 @@ function chatRow(x) {
   return { id: x.id, agent: x.agent, where: x.where, title: x.title, folder: x.cwd, branch: x.branch, at: x.at, account: x.account, prompt: x.prompt, last: x.last, snippet: x.snippet }
 }
 
+const mb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
+const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`
+
+/** Environment variables that coding agents set for the commands they run. */
+const AGENT_ENV = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CODEX_CI', 'OPENCODE', 'GEMINI_CLI', 'CURSOR_AGENT', 'AI_AGENT']
+
+/**
+ * Before deleting for good. In a line the hub asks the user in Switchboard, always. Elsewhere you
+ * answer here, or a script says --yes; an agent can't answer for you.
+ */
+async function sureToDelete(a, text) {
+  if (inLine) {
+    if (env.SWITCHBOARD_PERSON || env.SWITCHBOARD_URL) throw new SbError('Inside a line, deleting goes through that line, so the user is asked. Unset SWITCHBOARD_PERSON and SWITCHBOARD_URL.')
+    process.stderr.write(`${text}\n\nWaiting for the user to allow this in Switchboard…\n`)
+    return
+  }
+  // Only some of a line's variables: it's in one, and can't say which.
+  if (session || key || inbox) throw new SbError(`${text}\n\nNothing was deleted: this looks like a Switchboard line, but not all of its SWITCHBOARD_ variables are set, so the user can't be asked. Run it with the line's own environment.`)
+  if (AGENT_ENV.some((k) => env[k])) throw new SbError(`${text}\n\nNothing was deleted: an agent is running this outside a Switchboard line, where the user can't be asked. They can run it in a terminal, or delete it in Switchboard.`)
+  if (a.yes) return
+  if (!process.stdin.isTTY || a.json) throw new SbError(`${text}\n\nNothing was deleted. Add --yes to delete without being asked, or --dry-run to only look.`)
+  process.stdout.write(`${text}\n\n`)
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  const said = await new Promise((r) => (rl.on('close', () => r('')), rl.question("Delete for good? This can't be undone. [y/N] ", r)))
+  rl.close()
+  if (!/^y(es)?$/i.test(said.trim())) throw new SbError('Nothing was deleted.')
+}
+
+function planText(p) {
+  const row = (x) => `  ${x.title.slice(0, 70)}\n      ${x.label} · ${x.folder} · ${ago(x.at)} · ${mb(x.size)} · ${x.id}${x.why ? `\n      ${x.why}` : ''}`
+  const out = [p.count ? `This deletes ${many(p.count, 'chat')} (${mb(p.bytes)}):` : 'There is nothing here to delete.', ...p.chats.slice(0, 30).map(row)]
+  if (p.count > 30) out.push(`  …and ${p.count - 30} more`)
+  if (p.lines.length) out.push('', `With ${p.lines.length === 1 ? 'the ended line that had' : `${p.lines.length} ended lines that had`} ${p.count === 1 ? 'it' : 'them'} open, and all ${p.lines.length === 1 ? 'it' : 'they'} printed: ${p.lines.map((l) => `@${l.name}`).join(', ')}`)
+  if (p.kept.length) out.push('', `These stay:`, ...p.kept.map(row))
+  if (p.inside) out.push('', `${many(p.inside.count, 'chat')} (${mb(p.inside.bytes)}) in folders inside it stay${p.inside.count === 1 ? 's' : ''}. Add --inside to take them too.`)
+  if (p.related.length) out.push('', 'Related, and not deleted:', ...p.related.map(row))
+  out.push('', '- This removes the copies on this computer, not what Anthropic, OpenAI or another provider keeps.', ...p.notes.map((n) => `- ${n}`))
+  return out.join('\n')
+}
+
+async function needDelete(c) {
+  // The hub signs sb in by itself when there's one profile without a PIN. It has to know this is a
+  // line, so it can ask the user.
+  if (inLine && !env.SWITCHBOARD_PERSON && !env.SWITCHBOARD_URL) await signIn(c)
+  if ((c.hub?.api ?? 1) < 18) throw new SbError('The Switchboard running now is too old to delete chats and lines one by one. Update it, then try again.')
+}
+
+/** A chat that ran in the folder a name or path means, to say which project's chats to delete. */
+async function chatIn(c, want) {
+  await loadProjects(c)
+  const p = findProject(c, want)
+  const r = await c.call({ t: 'chats', ...(p ? { projectId: p.id } : { q: want }) }, ['chats'], 60000)
+  const clean = (x) => x.replace(/[\\/]+$/, '')
+  const path_ = p?.path ?? (/[\\/~]/.test(want) || want === '.' ? hubFolder(want, c.hub.platform).path : null)
+  const name = lc(want)
+  const hits = r.chats.filter((x) => (path_ ? samePath(x.cwd, path_, x.where === 'wsl' ? 'linux' : c.hub.platform) : lc(clean(x.cwd).split(/[\\/]/).pop()) === name))
+  const folders = [...new Set(hits.map((x) => clean(x.cwd)))]
+  if (!hits.length) throw new SbError(`No chats ran in ${path_ ?? `a folder called "${want}"`}.${r.chats.length && p ? ' There are some in folders inside it: name one of those.' : ''}`)
+  if (folders.length > 1) throw new SbError(`"${want}" is ${folders.length} folders. Give the whole path:\n${folders.map((x) => `  ${x}`).join('\n')}`)
+  return hits[0]
+}
+
 /** Where a history or split command points: --in, else the line you're in, else the current folder's project. */
 function placeArgs(c, a) {
   if (a.all) return {}
@@ -1363,6 +1502,9 @@ function placeArgs(c, a) {
   const here = projectAt(c)
   return here ? { projectId: here.id, label: here.name } : {}
 }
+
+const removedRow = (l) => `  ${l.id}  @${l.name} · ${l.title.slice(0, 60)} · ${AGENT_NAMES[l.kind] ?? l.kind} · ${l.place}${l.side === 'wsl' ? ' (WSL)' : ''} · removed ${ago(l.removedAt)}`
+const removedIn = (lines, project) => (project ? lines.filter((l) => lc(l.place) === lc(project)) : lines)
 
 const MAX_SPLIT = 8
 const NAME = /^[a-z0-9][a-z0-9-]{0,23}$/
@@ -1692,8 +1834,8 @@ async function cli(argv) {
 
 // ── Hub commands from the shell ─────────────────────────────────────────────
 
-const VALUE_FLAGS = new Set(['--as', '--in', '--name', '--wait', '--timeout', '-n', '--lines', '--file', '--model', '--effort', '--worktree', '--agent', '--into', '--on', '--from', '--count', '--around', '--chars', '--since', '--line'])
-const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here', '--daily', '--weekdays', '--files', '--everyone', '--problems'])
+const VALUE_FLAGS = new Set(['--as', '--in', '--name', '--wait', '--timeout', '-n', '--lines', '--file', '--model', '--effort', '--worktree', '--agent', '--into', '--on', '--from', '--count', '--around', '--chars', '--since', '--line', '--project'])
+const BOOL_FLAGS = new Set(['--json', '--no-enter', '--wsl', '--all', '--fork', '--dry-run', '--here', '--daily', '--weekdays', '--files', '--everyone', '--problems', '--yes', '--inside'])
 
 /** Split hub-command arguments into flags and words; `--` ends the flags. */
 function parseFlags(args) {
@@ -1806,12 +1948,23 @@ async function hubCli(cmd, args) {
         const id = rest[0] === 'last' || /^[0-9a-f][0-9a-f-]{5,}$/i.test(rest[0] ?? '') ? rest.shift() : undefined
         return out(await ops.chatRead({ id, q: rest.join(' ').trim(), line: f.line, in: f.in, all: f.all, agent: f.agent, from: f.from, count: f.count, around: f.around, chars: f.chars, files: !!f.files }))
       }
+      if (words[0] === 'delete') {
+        if (!words[1] === !f.project || words.length > 2) fail('Usage: sb chats delete <id> | --project <name|folder> [--inside] [--agent A] [--dry-run] [--yes]')
+        if (words[1] && !/^[\w-]{6,80}$/.test(words[1])) fail('Give the id of the conversation (see sb chats).')
+        return out(await ops.chatDelete({ id: words[1], project: f.project, inside: !!f.inside, agent: f.agent, dryRun: !!f['dry-run'], yes: !!f.yes, json: !!f.json }))
+      }
       if (words[0] === 'open') {
         if (!words[1]) fail('Usage: sb chats open <id> [--here | --into <line>]')
         if (f.here && !inLine) fail('--here only works inside a line.')
         return out(await ops.chatOpen({ id: words[1], into: f.here ? session : f.into }))
       }
       return out(await ops.chats({ q: words.join(' ').trim(), in: f.in, all: f.all, agent: f.agent, lines: f.lines, since: f.since }))
+    }
+    case 'removed': {
+      if (!words.length) return out(await ops.removed({ project: f.project ?? f.in }))
+      if (words[0] !== 'delete') fail(`Unknown "sb removed ${words[0]}". Use sb removed, or sb removed delete <id…>.`)
+      if ((words.length < 2) === !f.project) fail('Usage: sb removed delete <id…> | --project <name> [--dry-run] [--yes]')
+      return out(await ops.removedDelete({ ids: words.slice(1), project: f.project, dryRun: !!f['dry-run'], yes: !!f.yes, json: !!f.json }))
     }
     case 'send-file':
     case 'sendfile': {

@@ -23,7 +23,7 @@ const NO_REPLY_MS = 12_000
 /** What it said before a question reaches us just after the question does. */
 const QUESTION_MS = 1200
 const sign = (x: ChatItem): string => `${x.k}\0${x.at ?? ''}\0${x.text}`
-const WANTS = { push: 'push', destroy: 'delete something', publish: 'publish or deploy', database: 'change a database', browser: 'use a website in Chrome' }
+const WANTS = { push: 'push', destroy: 'delete something', publish: 'publish or deploy', database: 'change a database', browser: 'use a website in Chrome', forget: 'delete something for good' }
 
 export class Call {
   view: CallView = { phase: 'paused', heard: '', saying: '' }

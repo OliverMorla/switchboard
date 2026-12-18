@@ -212,6 +212,12 @@ export class History {
     }
   }
 
+  /** Everything one line printed. */
+  removeLine(personId: string, sessionId: string): void {
+    const f = this.files(personId, sessionId)
+    for (const x of [f.log, f.meta, `${f.log}.tmp`]) fs.rmSync(x, { force: true })
+  }
+
   removePerson(personId: string): void {
     fs.rmSync(this.dir(personId), { recursive: true, force: true })
   }
