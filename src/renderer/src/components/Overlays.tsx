@@ -4,6 +4,7 @@ import { BranchSheet } from './BranchPicker'
 import { ChildrenDialog } from './Children'
 import { CommandPalette } from './CommandPalette'
 import { Preview } from './Files'
+import { DeleteLineChat } from './DeleteLineChat'
 import { History } from './History'
 import { InboxDialog } from './Inbox'
 import { SendToDialog } from './SendTo'
@@ -26,6 +27,7 @@ export function Overlays() {
       <Activity />
       <KeyHelp />
       {phone ? <BranchSheet /> : <ChildrenDialog />}
+      <DeleteLineChat />
       <RemovedDialog />
       <InboxDialog />
       <SendToDialog />

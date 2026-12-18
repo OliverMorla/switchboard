@@ -65,7 +65,7 @@ export function App() {
 function useRest(phone: boolean): { rest: boolean; asked: boolean } {
   const [quiet, setQuiet] = useState(false)
   const ready = useStore((s) => s.hub !== null)
-  const asked = useStore((s) => !!(s.palette || s.settings || s.guide || s.help || s.activity || s.branchPicker || s.childrenOf || s.removedOpen || s.shots || s.preview || s.screen) || s.history !== null)
+  const asked = useStore((s) => !!(s.palette || s.settings || s.guide || s.help || s.activity || s.branchPicker || s.childrenOf || s.deleteChatOf || s.removedOpen || s.shots || s.preview || s.screen) || s.history !== null)
   useEffect(() => {
     if (!ready) return
     const t = setTimeout(() => {
@@ -83,7 +83,7 @@ function NoOverlays({ asked, retry }: { asked: boolean; retry: () => void }) {
   useEffect(() => {
     if (!asked) return void (early.current = false)
     if (!early.current) return retry()
-    useStore.setState({ palette: null, settings: null, guide: null, help: false, history: null, activity: null, branchPicker: null, childrenOf: null, removedOpen: false, shots: null, preview: null })
+    useStore.setState({ palette: null, settings: null, guide: null, help: false, history: null, activity: null, branchPicker: null, childrenOf: null, deleteChatOf: null, removedOpen: false, shots: null, preview: null })
     toast('That part of Switchboard couldn’t be loaded. Check the connection, or reload.', 'error', { label: 'Reload', run: () => location.reload() })
   }, [asked, retry])
   return null

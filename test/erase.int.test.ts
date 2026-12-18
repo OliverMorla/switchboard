@@ -75,7 +75,7 @@ describe.skipIf(!pty || process.platform === 'win32')('deleting for good, end to
   }
   const asking = (): ApprovalInfo[] => (msgs.findLast((m) => m.t === 'approvals') as { list: ApprovalInfo[] } | undefined)?.list ?? []
   /** Everything Switchboard keeps in its data folder, for looking for what should be gone. */
-  const kept = (d = data): string => fs.readdirSync(d, { withFileTypes: true }).map((e) => (e.isDirectory() ? kept(path.join(d, e.name)) : `${e.name}\n${fs.readFileSync(path.join(d, e.name), 'latin1')}`)).join('\n')
+  const kept = (d = data, not: string[] = []): string => fs.readdirSync(d, { withFileTypes: true }).filter((e) => !not.includes(e.name)).map((e) => (e.isDirectory() ? kept(path.join(d, e.name), not) : `${e.name}\n${fs.readFileSync(path.join(d, e.name), 'latin1')}`)).join('\n')
 
   beforeAll(async () => {
     for (const k of Object.keys(process.env)) if (/^(SWITCHBOARD|CLAUDE|CODEX|XDG)/.test(k)) delete process.env[k]
@@ -154,7 +154,8 @@ describe.skipIf(!pty || process.platform === 'win32')('deleting for good, end to
     expect(fs.readFileSync(path.join(claude, 'history.jsonl'), 'utf8')).toMatch(/^.*typed in x.*\n$/)
     expect(hub.sessions.has(id)).toBe(false)
     expect((await call({ t: 'removed' }, 'removed')).lines).toEqual([])
-    const left = kept()
+    // What the other line was told is on its own screen, saved now and then, and that line stays.
+    const left = kept(data, [`${other}.ans`, `${other}.log`])
     expect(left).not.toContain(secret)
     expect(left).not.toContain(s.chatId!)
     expect(left).not.toContain(`${id}.ans`)

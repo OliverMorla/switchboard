@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { ArrowRightLeft, AtSign, Camera, CopyPlus, GitBranch, GitFork, ListX, MonitorCog, Paperclip, Pause, Pencil, Pin, PinOff, Play, Power, RotateCcw, SquareTerminal, MessageSquareText } from 'lucide-react'
+import { ArrowRightLeft, AtSign, Camera, CopyPlus, GitBranch, GitFork, ListX, MonitorCog, Paperclip, Pause, Pencil, Pin, PinOff, Play, Power, RotateCcw, SquareTerminal, MessageSquareText, Trash2 } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { isShell, openBranchPicker, removeLines, setPinned, targetLabel, targets, useCanPin } from '@/lib/lines'
+import { isShell, openBranchPicker, removeLines, setPinned, targetLabel, targets, useCanDeleteChat, useCanPin } from '@/lib/lines'
 import { useCanPause } from '@/lib/resources'
 import { showSession, toast, useStore } from '@/lib/store'
 import { ChildList } from '../Children'
@@ -55,6 +55,7 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
   const canPause = useCanPause()
   const canPin = useCanPin()
+  const canDelete = useCanDeleteChat(s)
   const ended = s.state === 'exited'
   const agent = !isShell(s)
   const inside = !!onView
@@ -146,6 +147,11 @@ function Main({ s, close, go, view, onView }: { s: SessionInfo; close: () => voi
       <SheetRow icon={<ListX size={20} />} hint={s.chatId && 'Keeps the chat'} onClick={run(() => removeLines([s]))}>
         {ended ? 'Remove from list' : 'End and remove'}
       </SheetRow>
+      {canDelete && (
+        <SheetRow danger icon={<Trash2 size={20} />} onClick={run(() => useStore.setState({ deleteChatOf: s }))}>
+          Delete chat for good…
+        </SheetRow>
+      )}
     </>
   )
 }

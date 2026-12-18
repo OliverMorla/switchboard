@@ -61,15 +61,15 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
 }
 
 /** One action in a sheet. */
-export function SheetRow({ icon, children, hint, onClick, checked, disabled }: { icon?: ReactNode; children: ReactNode; hint?: ReactNode; onClick: () => void; checked?: boolean; disabled?: boolean }) {
+export function SheetRow({ icon, children, hint, onClick, checked, disabled, danger }: { icon?: ReactNode; children: ReactNode; hint?: ReactNode; onClick: () => void; checked?: boolean; disabled?: boolean; danger?: boolean }) {
   return (
     <button
-      className="flex min-h-[52px] w-full items-center gap-4 rounded-[14px] px-3 text-left text-chalk active:bg-raise-2 disabled:text-smoke"
+      className={`flex min-h-[52px] w-full items-center gap-4 rounded-[14px] px-3 text-left active:bg-raise-2 disabled:text-smoke ${danger ? 'text-danger' : 'text-chalk'}`}
       onClick={onClick}
       disabled={disabled}
       {...(checked === undefined ? {} : { role: 'radio', 'aria-checked': checked })}
     >
-      {icon && <span className="grid w-6 flex-none place-items-center text-fog">{icon}</span>}
+      {icon && <span className={`grid w-6 flex-none place-items-center ${danger ? '' : 'text-fog'}`}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {hint && <span className="max-w-[45%] flex-none truncate text-[0.875rem] text-smoke">{hint}</span>}
     </button>

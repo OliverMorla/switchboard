@@ -3,7 +3,9 @@ import { ArrowLeft, X } from 'lucide-react'
 import type { ChatInfo, ChatRef, DeleteEntry, DeletePlan, DeleteResult } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { ago } from '@/lib/platform'
-import { toast } from '@/lib/store'
+import { openIn } from '@/lib/lineChat'
+import { useCanPause } from '@/lib/resources'
+import { toast, useStore } from '@/lib/store'
 
 const size = (b: number): string => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
 const chats = (n: number): string => `${n} chat${n === 1 ? '' : 's'}`
@@ -13,9 +15,10 @@ const FEW = 6
 
 /**
  * Delete one past chat, or every chat of its project, for good. The hub says what would go and what
- * stays, and then deletes exactly what it showed.
+ * stays, and then deletes exactly what it showed. Without a `project`, only the one chat is offered;
+ * without `back`, there's no list to go back to.
  */
-export function DeleteChat({ chat, project, only, back, close, done }: { chat: ChatInfo; project: string; only?: { id: ChatInfo['agent']; name: string }; back: () => void; close: () => void; done: () => void }) {
+export function DeleteChat({ chat, project, only, back, close, done }: { chat: ChatRef & { title: string }; project?: string; only?: { id: ChatInfo['agent']; name: string }; back?: () => void; close: () => void; done?: () => void }) {
   const [one, setOne] = useState<DeletePlan | null>(null)
   const [all, setAll] = useState<DeletePlan | null>(null)
   const [scope, setScope] = useState<'chat' | 'project'>('chat')
@@ -25,10 +28,42 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
   const [result, setResult] = useState<DeleteResult | null>(null)
   const title = useId()
   const ref = { agent: chat.agent, where: chat.where, id: chat.id }
+  const leave = back ?? close
+  // A line that has it open stops first: the hub keeps a chat that's in use.
+  const line = useStore((s) => openIn(Object.values(s.sessions), ref))
+  const pauses = useCanPause() && !!line?.resumable
+  const [stopping, setStopping] = useState(false)
+  const cancel = useRef<HTMLButtonElement>(null)
 
   // The hub has said why when it answers nothing.
-  useEffect(() => void hub.deletePlan(ref).then((p) => (p ? setOne(p) : back())), [])
+  useEffect(() => void hub.deletePlan(ref).then((p) => (p ? setOne(p) : leave())), [])
   useEffect(() => {
+    if (!stopping || line) return
+    let off = false
+    void (async () => {
+      // Its process can need a moment more to be gone.
+      for (let i = 0; i < 6 && !off; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 500))
+        const p = await hub.deletePlan(ref)
+        if (off) return
+        if (!p) return leave()
+        setOne(p)
+        if (p.count) break
+      }
+      if (!off) setStopping(false)
+    })()
+    return () => void (off = true)
+  }, [stopping, !line])
+  const stop = (): void => {
+    if (!line) return
+    setStopping(true)
+    // The button pressed goes away: stay in the dialog, on the safe one.
+    cancel.current?.focus()
+    if (pauses) hub.pause(line.id)
+    else hub.kill(line.id)
+  }
+  useEffect(() => {
+    if (!project) return
     let off = false
     setAll(null)
     void hub.deletePlan({ ...ref, project: true, inside, only: only?.id }).then((p) => !off && setAll(p))
@@ -36,8 +71,8 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
   }, [inside])
 
   // Escape goes back to the list, also when the button that had the focus is gone.
-  const escape = useRef(back)
-  escape.current = () => busy || back()
+  const escape = useRef(leave)
+  escape.current = () => void (busy || leave())
   useEffect(() => {
     const key = (e: KeyboardEvent): void => void (e.key === 'Escape' && (e.stopPropagation(), escape.current()))
     window.addEventListener('keydown', key, true)
@@ -48,7 +83,11 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
   const picked = (plan?.related ?? []).filter((r) => also.has(keyOf(r)))
   const count = (plan?.count ?? 0) + picked.length
   // Only worth a choice when the project has more than this one.
-  const more = !all || all.count + all.kept.length > 1 || !!all.inside || inside
+  const more = !!project && (!all || all.count + all.kept.length > 1 || !!all.inside || inside)
+
+  const it = one?.chats[0] ?? one?.kept[0]
+  const about = it ? `${it.label}, ${size(it.size)}, last used ${when(it.at)}` : 'Looking…'
+  const working = line?.state === 'working' || line?.state === 'starting'
 
   const go = async (): Promise<void> => {
     if (!plan) return
@@ -56,23 +95,25 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
     const r = await hub.deleteChats(plan.id, picked)
     setBusy(false)
     // Something changed since it was shown: look again.
-    if (!r) return back()
-    done()
+    if (!r) return leave()
+    done?.()
     if (r.kept.length || r.failed.length || r.prompts === undefined) return setResult(r)
     toast(r.message)
-    back()
+    leave()
   }
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-labelledby={title}>
       <header className="flex flex-none items-center gap-2 border-b border-rail py-2.5 pr-4 pl-3 sm:pr-5">
-        <button className="icon-btn phone:!size-11" aria-label="Back to past chats" autoFocus disabled={busy} onClick={back}>
-          <ArrowLeft size={16} />
-        </button>
-        <h2 id={title} className="min-w-0 flex-1 text-[1.0625rem] font-semibold tracking-[-0.015em]">
-          {result ? 'What was deleted' : 'Delete for good'}
+        {back && (
+          <button className="icon-btn phone:!size-11" aria-label="Back to past chats" autoFocus disabled={busy} onClick={back}>
+            <ArrowLeft size={16} />
+          </button>
+        )}
+        <h2 id={title} className={`${back ? '' : 'pl-2 sm:pl-3'} min-w-0 flex-1 text-[1.0625rem] font-semibold tracking-[-0.015em]`}>
+          {result ? 'What was deleted' : back ? 'Delete for good' : 'Delete chat for good'}
         </h2>
-        <button className="icon-btn phone:!size-11" aria-label="Close" disabled={busy} onClick={close}>
+        <button className="icon-btn phone:!size-11" aria-label="Close" autoFocus={!back} disabled={busy} onClick={close}>
           <X size={16} />
         </button>
       </header>
@@ -89,8 +130,15 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
           </>
         ) : (
           <>
-            <div role="radiogroup" aria-label="What to delete" className="flex flex-col gap-1">
-              <Choice on={scope === 'chat'} pick={() => setScope('chat')} name={chat.title} hint={one ? `${one.chats[0]?.label ?? one.kept[0]?.label ?? ''}, ${size(one.bytes || one.kept[0]?.size || 0)}, last used ${when(chat.at)}` : 'Looking…'} />
+            <div {...(project && { role: 'radiogroup', 'aria-label': 'What to delete' })} className="flex flex-col gap-1">
+              {project ? (
+                <Choice on={scope === 'chat'} pick={() => setScope('chat')} name={chat.title} hint={about} />
+              ) : (
+                <p>
+                  <span className="line-clamp-2 break-words text-chalk">{chat.title}</span>
+                  <span className="block text-[0.78125rem] text-fog phone:text-[0.875rem]">{about}</span>
+                </p>
+              )}
               {more && (
                 <Choice
                   on={scope === 'project'}
@@ -115,14 +163,14 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
             ) : (
               <>
                 {scope === 'project' && <Entries key={plan.id} title={`Deletes ${chats(plan.count)}`} list={plan.chats} total={plan.count} empty="No chats here can be deleted now." />}
-                <Entries title={scope === 'chat' ? 'This one can’t go yet' : 'Stays'} list={plan.kept} />
+                {scope === 'chat' && plan.kept.length === 1 ? <p className="text-fog">{plan.kept[0]!.why}</p> : <Entries title={scope === 'chat' ? 'This one can’t go yet' : 'Stays'} list={plan.kept} />}
                 {plan.lines.length > 0 && (
                   <p className="text-fog">
                     {plan.lines.length === 1 ? 'The line' : 'The lines'} <span className="text-chalk">{names(plan.lines.map((l) => `@${l.name}`))}</span> {plan.lines.length === 1 ? 'goes' : 'go'} too, with {plan.lines.length === 1 ? 'its last screen and everything it' : 'their last screens and everything they'} printed. {plan.lines.length === 1 ? 'It' : 'They'} couldn’t open {scope === 'chat' ? 'this chat' : 'those chats'} again.
                   </p>
                 )}
                 {plan.count > 0 && plan.related.length > 0 && (
-                  <fieldset>
+                  <fieldset className="min-w-0">
                     <legend className="mb-1 font-medium text-chalk">Also about this work. Pick any to delete too.</legend>
                     {plan.related.map((r) => (
                       <label key={keyOf(r)} className="flex min-h-11 items-start gap-3 py-1.5">
@@ -153,18 +201,24 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
 
       <footer className="flex flex-none flex-wrap items-center gap-2 border-t border-rail px-5 py-3.5 sm:px-6 phone:pb-[calc(14px+env(safe-area-inset-bottom))]">
         {result ? (
-          <button className="btn ml-auto !h-9 phone:!h-11" onClick={back}>
-            Back to past chats
+          <button className="btn ml-auto !h-9 phone:!h-11" onClick={leave}>
+            {back ? 'Back to past chats' : 'Done'}
           </button>
         ) : (
           <>
-            <p className="min-w-[180px] flex-1 text-[0.8125rem] text-fog phone:text-[0.875rem]">{count ? `You can’t undo this, or resume ${count === 1 ? 'it' : 'them'}.` : ''}</p>
-            <button className="btn btn-ghost !h-9 phone:!h-11" disabled={busy} onClick={back}>
+            <p role="status" className="min-w-[180px] flex-1 empty:hidden phone:basis-full text-[0.8125rem] text-fog phone:text-[0.875rem]">{count ? `You can’t undo this, or resume ${count === 1 ? 'it' : 'them'}.` : line && scope === 'chat' ? `${working ? 'It’s working now, and this stops it. ' : ''}Nothing is deleted yet.` : ''}</p>
+            <button ref={cancel} className="btn btn-ghost !h-9 phone:!h-11 phone:flex-1 sm:ml-auto" disabled={busy} onClick={leave}>
               Cancel
             </button>
-            <button className="btn btn-danger !h-9 phone:!h-11" disabled={busy || !plan?.count} onClick={() => void go()}>
+            {scope === 'chat' && one && !one.count && (line || stopping) ? (
+              <button className="btn !h-9 phone:!h-11 phone:flex-1" disabled={stopping} onClick={stop}>
+                {stopping ? 'Stopping…' : `${pauses ? 'Pause' : 'End'} @${line!.name} first`}
+              </button>
+            ) : (
+            <button className="btn btn-danger !h-9 phone:!h-11 phone:flex-1" disabled={busy || !plan?.count} onClick={() => void go()}>
               {busy ? 'Deleting…' : count > 1 ? `Delete ${chats(count)}` : 'Delete chat'}
             </button>
+            )}
           </>
         )}
       </footer>

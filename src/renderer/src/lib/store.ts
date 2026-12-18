@@ -66,6 +66,8 @@ interface State {
   branchPicker: string | null
   /** The line whose opened lines are listed. */
   childrenOf: string | null
+  /** The line whose chat is about to be deleted for good, as it was: deleting takes the line too. */
+  deleteChatOf: SessionInfo | null
   /** The window with lines that left the list. */
   removedOpen: boolean
   /** The Inbox: what your devices sent each other (hub API 14); null until the hub says. */
@@ -269,6 +271,7 @@ export const useStore = create<State>(() => ({
   historyTab: (typeof localStorage !== 'undefined' && localStorage.getItem('sb.historyTab') === 'output' ? 'output' : 'chats') as 'chats' | 'output',
   branchPicker: null,
   childrenOf: null,
+  deleteChatOf: null,
   removedOpen: false,
   drops: null,
   sends: [],

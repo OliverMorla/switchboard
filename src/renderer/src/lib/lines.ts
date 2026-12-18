@@ -1,6 +1,7 @@
 import { kindMeta } from '@shared/kinds'
 import type { Profile, Project, SessionInfo } from '@shared/protocol'
 import { hub } from './client'
+import { chatOfLine } from './lineChat'
 import { ago } from './platform'
 import { setRailView, showSession, toast, useStore } from './store'
 import { STATE_TEXT } from '@/components/Lamp'
@@ -158,6 +159,9 @@ export const useKeepsRemoved = (): boolean => useStore((s) => (s.hub?.api ?? 1) 
 
 /** The hub keeps pinned lines (hub API 13). */
 export const useCanPin = (): boolean => useStore((s) => (s.hub?.api ?? 1) >= 13)
+
+/** Whether this line's chat can be deleted for good (older hubs can't delete one chat). */
+export const useCanDeleteChat = (s: SessionInfo): boolean => useStore((st) => (st.hub?.api ?? 1) >= 18) && !!chatOfLine(s)
 
 /** Pin a line to the top of the sidebar, or put it back in its group. */
 export function setPinned(s: Pick<SessionInfo, 'id' | 'name'>, on: boolean): void {

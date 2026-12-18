@@ -531,7 +531,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 
 ### 8.3 Deleting for good: one chat, a project's chats, removed lines
 
-You can delete a chat, every chat of one project, or single removed lines: the bin in past chats and in Removed lines, or `sb chats delete` and `sb removed delete`.
+You can delete a chat, every chat of one project, or single removed lines: *Delete chat for good…* in a line's menu (Claude Code and Codex, where Switchboard knows the chat), the bin in past chats and in Removed lines, or `sb chats delete` and `sb removed delete`.
 
 **A plan first, then only that plan.** A client names a chat by agent, side and id, never by path. The hub looks the id up among the chats it finds for that person, and answers with a plan: what goes, what stays and why, which ended lines go too, related chats. Deleting names the plan, so nothing can go that wasn't shown. Each chat is checked again just before it's deleted.
 

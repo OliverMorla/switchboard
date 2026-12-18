@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Pin, PinOff, Play, Power, Pause, RotateCcw, GitFork, ListChecks, ListX } from 'lucide-react'
+import { AtSign, Bot, ClipboardCopy, Code, Columns2, Copy, CopyPlus, FilePenLine, FolderGit2, FolderOpen, PanelRight, Pencil, Pin, PinOff, Play, Power, Pause, RotateCcw, GitFork, ListChecks, ListX, Trash2 } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openLink } from '@/lib/browser'
@@ -8,7 +8,7 @@ import { openFolder, opensHere } from '@/lib/open'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { useRepo } from '@/lib/repo'
 import { memText } from '@/lib/groupMemory'
-import { isShell, removeLines, setPinned, useCanPin } from '@/lib/lines'
+import { isShell, removeLines, setPinned, useCanDeleteChat, useCanPin } from '@/lib/lines'
 import { pickFamily } from '@/lib/pick'
 import { useCanPause } from '@/lib/resources'
 import { setAgents, useCanSsh } from '@/lib/ssh'
@@ -17,8 +17,8 @@ import { Kbd } from './Kbd'
 import { Menu, MenuDivider, MenuItem, useLastAt } from './Menu'
 
 const WIDTH = 280
-/** About how tall the menu is with every item (19 rows, 4 dividers, padding). */
-const TALL = 698
+/** About how tall the menu is with every item (20 rows, 4 dividers, padding). */
+const TALL = 730
 
 /**
  * A line's right-click menu in the sidebar: the everyday things you'd otherwise open the line for.
@@ -49,6 +49,7 @@ export function LineContextMenu({
   const canSsh = useCanSsh()
   const hasKids = useStore((st) => Object.values(st.sessions).some((x) => x.parent?.id === s.id))
   const canPin = useCanPin()
+  const canDelete = useCanDeleteChat(s)
 
   const copy = (text: string, what: string): void => {
     void navigator.clipboard
@@ -189,6 +190,11 @@ export function LineContextMenu({
         >
           {ended ? 'Remove from list' : 'End and remove from list'}
         </MenuItem>
+        {canDelete && (
+          <MenuItem icon={<Trash2 size={14} />} danger onClick={() => useStore.setState({ deleteChatOf: s })}>
+            Delete chat for good…
+          </MenuItem>
+        )}
       </Menu>
     </div>,
     document.body

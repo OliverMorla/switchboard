@@ -29,12 +29,13 @@ import {
   GitFork,
   ListX,
   MessagesSquare,
-  Sparkles
+  Sparkles,
+  Trash2,
 } from 'lucide-react'
 import type { ChatGlance, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
-import { isShell, kindLabel, limitLabel, removeLines, targetLabel, targets } from '@/lib/lines'
+import { isShell, kindLabel, limitLabel, removeLines, targetLabel, targets, useCanDeleteChat } from '@/lib/lines'
 import { openEditor } from '@/lib/editor'
 import { useRepo } from '@/lib/repo'
 import { hasPanel, openLink, otherPlace, placesOf } from '@/lib/browser'
@@ -171,6 +172,7 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
   const hand = s.state !== 'exited' && !s.ssh ? targets(s) : []
   // Agents that can copy a conversation (agents.yaml `fork`).
   const canFork = useStore((st) => !!st.agents.find((a) => a.id === s.kind)?.fork)
+  const canDelete = useCanDeleteChat(s)
 
   return (
     <div className="pane-head" ref={head}>
@@ -329,6 +331,11 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             ) : (
               <MenuItem icon={<ListX size={14} />} hint={s.chatId && 'keeps the chat'} onClick={() => removeLines([s])}>
                 Remove from list
+              </MenuItem>
+            )}
+            {canDelete && (
+              <MenuItem icon={<Trash2 size={14} />} danger onClick={() => useStore.setState({ deleteChatOf: s })}>
+                Delete chat for good…
               </MenuItem>
             )}
           </Menu>
