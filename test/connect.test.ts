@@ -361,6 +361,9 @@ describe('models on other machines', () => {
     expect(cfg.provider['switchboard-remote'].options.baseURL).toBe('http://mac:1234/v1')
     expect(cfg.provider['switchboard-remote'].models['qwen-27b'].limit.context).toBe(65536)
     expect(cfg.model).toBe('switchboard-remote/qwen-27b')
+    // Nothing from this line may reach another provider, not even its title.
+    expect(cfg.small_model).toBe('switchboard-remote/qwen-27b')
+    expect(cfg.enabled_providers).toEqual(['switchboard-remote'])
     expect(cfg.mcp.switchboard).toBeTruthy()
   })
 })

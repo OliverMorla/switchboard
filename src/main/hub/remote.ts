@@ -43,7 +43,9 @@ export function parseRemoteModels(v1: unknown, lmstudio?: unknown): { id: string
 
 /**
  * What a remote line adds at launch: the provider, and the model to pick. The model goes in the
- * config only: OpenCode 2 has no `-m` on its main command and exits when it gets one.
+ * config only: OpenCode 2 has no `-m` on its main command and exits when it gets one. While it
+ * starts, OpenCode 2 offers the model used last, so only this provider is allowed: an early message
+ * fails instead of going to a cloud model, and titles are written by the remote model too.
  */
 export function remoteLaunch(remote: RemoteModel): { config: Record<string, unknown> } {
   const context = remote.context && remote.context > 0 ? remote.context : 32768
@@ -58,7 +60,9 @@ export function remoteLaunch(remote: RemoteModel): { config: Record<string, unkn
           models: { [remote.model]: { name: remote.label ? `${remote.model} (${remote.label})` : remote.model, limit: { context, output: Math.min(16384, Math.floor(context / 4)) } } }
         }
       },
-      model: `${REMOTE_PROVIDER}/${remote.model}`
+      model: `${REMOTE_PROVIDER}/${remote.model}`,
+      small_model: `${REMOTE_PROVIDER}/${remote.model}`,
+      enabled_providers: [REMOTE_PROVIDER]
     }
   }
 }
