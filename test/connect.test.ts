@@ -354,7 +354,8 @@ describe('models on other machines', () => {
     const { remoteLaunch } = await import('../src/main/hub/remote')
     const { mcpLaunch } = await import('../src/main/hub/mcp')
     const r = remoteLaunch({ url: 'http://mac:1234/v1', model: 'qwen-27b', context: 65536, label: 'mac' })
-    expect(r.args).toEqual(['-m', 'switchboard-remote/qwen-27b'])
+    // OpenCode 2 exits on `-m`, so the model travels in the config alone.
+    expect(r).not.toHaveProperty('args')
     const l = mcpLaunch({ style: 'opencode', wsl: false, sessionId: 's1', cli: '/x/sb.mjs', env: {}, dir: '/tmp', opencodeBase: JSON.stringify(r.config) } as never)
     const cfg = JSON.parse(l.env.OPENCODE_CONFIG_CONTENT!)
     expect(cfg.provider['switchboard-remote'].options.baseURL).toBe('http://mac:1234/v1')

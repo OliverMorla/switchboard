@@ -41,11 +41,13 @@ export function parseRemoteModels(v1: unknown, lmstudio?: unknown): { id: string
     .map((id) => ({ id, context: extra.get(id)?.context, loaded: extra.get(id)?.loaded }))
 }
 
-/** What a remote line adds at launch: the provider, and the model to pick. */
-export function remoteLaunch(remote: RemoteModel): { args: string[]; config: Record<string, unknown> } {
+/**
+ * What a remote line adds at launch: the provider, and the model to pick. The model goes in the
+ * config only: OpenCode 2 has no `-m` on its main command and exits when it gets one.
+ */
+export function remoteLaunch(remote: RemoteModel): { config: Record<string, unknown> } {
   const context = remote.context && remote.context > 0 ? remote.context : 32768
   return {
-    args: ['-m', `${REMOTE_PROVIDER}/${remote.model}`],
     config: {
       $schema: 'https://opencode.ai/config.json',
       provider: {

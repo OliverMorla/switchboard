@@ -3784,7 +3784,7 @@ export class Hub extends EventEmitter<HubEvents> {
       if (dflt.length) p = { ...p, args: withArgs(p, dflt) }
       if (p.remote) {
         const r = remoteLaunch(p.remote)
-        p = { ...p, args: [...r.args, ...p.args], env: { ...p.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(r.config) } }
+        p = { ...p, env: { ...p.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(r.config) } }
       }
       p = { ...p, env: this.personEnv(person, p) }
       // Telemetry off for this launch; a variable the line sets itself wins.
