@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import type { Profile } from '@shared/protocol'
-import { contextName, isShell, kindLabel, openLine } from '@/lib/lines'
+import { contextName, isShell, kindLabel, openLine, remoteHint } from '@/lib/lines'
 import { useProfiles, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Lamp } from './Lamp'
@@ -42,7 +42,7 @@ export function Launcher({ pane, compact }: { pane: number; compact?: boolean })
             {p.id === defaultId && <span className="label !text-[11px] !text-flame">Default</span>}
           </div>
           <div className="mt-0.5 truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke">
-            {[p.command.replace(/\.exe$/i, ''), ...p.args].join(' ') || kindLabel(p.kind)}
+            {remoteHint(p) || [p.command.replace(/\.exe$/i, ''), ...p.args].join(' ') || kindLabel(p.kind)}
           </div>
         </div>
       </motion.button>

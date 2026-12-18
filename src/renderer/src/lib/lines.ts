@@ -13,6 +13,14 @@ export const projectScore = (p: Project): number => Math.max(p.openedAt ?? 0, p.
 
 export const kindLabel = (kind: string): string => kindMeta(kind, useStore.getState().agents).label
 
+/** What an agent on another machine's model is: "Qwen4 35B A3B on Mac Studio", or just where when that's its name. Others: nothing. */
+export const remoteHint = (p: Profile): string => {
+  if (!p.remote) return ''
+  const name = p.remote.title ?? p.remote.model
+  const at = p.remote.label
+  return name === p.name ? (at ? `On ${at}` : 'On another machine') : `${name}${at ? ` on ${at}` : ''}`
+}
+
 /** A line in General, the hub's folder for questions that aren't about a project. */
 export const isGeneral = (project?: { id: string }): boolean => !!project?.id.startsWith('general:')
 

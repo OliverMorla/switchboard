@@ -671,6 +671,18 @@ export interface RemoteModel {
   context?: number
   /** Where it runs, shown in the app: "Mac Studio". */
   label?: string
+  /** The model's own name, as its server gives it: "Qwen4 35B A3B". */
+  title?: string
+}
+
+/** A chat model on another machine. `loaded`: in memory there now; unset when the server doesn't say. */
+export interface ServedModel {
+  id: string
+  name: string
+  context?: number
+  loaded?: boolean
+  /** What to ask the server for when that isn't `id`: LM Studio lets a loaded model have a nickname. */
+  as?: string
 }
 
 /** Where a project lives: on this machine's own filesystem, or inside WSL (Windows hubs). */
@@ -1561,6 +1573,8 @@ export type ClientMsg =
   | { t: 'openSsh'; rid: number; host: string; where: 'local' | 'wsl'; cols: number; rows: number }
   /** Whether other agents may read a terminal on another computer and type in it. */
   | { t: 'sshAgents'; id: string; on: boolean }
+  /** Load a model on an LM Studio server, in place of the one loaded there now. Only the user, never `sb`. */
+  | { t: 'remoteLoad'; rid: number; url: string; model: string }
   | { t: 'remoteAdd'; rid: number; url: string; model: string; name: string; context?: number; label?: string }
   /** Open a past chat in a new line; with `into`, switch that line to it when it can (same agent, side and folder). */
   | { t: 'chatResume'; rid: number; agent: string; where: string; id: string; into?: string }
@@ -1830,7 +1844,7 @@ export type HubMsg =
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
   | { t: 'setupProgress'; rid: number; text: string }
   | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string; needsPin?: boolean }
-  | { t: 'remoteModels'; rid: number; url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] }
+  | { t: 'remoteModels'; rid: number; url: string; label?: string; models: ServedModel[] }
   | { t: 'historyPage'; rid: number; page: HistoryPage | null }
   /** `action: 'wsl'`: WSL stopped answering; the window offers to restart it. */
   | { t: 'notice'; message: string; action?: 'wsl' }

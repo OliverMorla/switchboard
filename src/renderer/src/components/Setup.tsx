@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ArrowUpCircle, Check, Cpu, Download, ExternalLink, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
-import type { SetupAgent, SetupState, SharedTool } from '@shared/protocol'
+import type { ServedModel, SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
@@ -616,7 +616,7 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
 
 // ── Remote models ───────────────────────────────────────────────────────────
 
-type Probe = { url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] }
+type Probe = { url: string; label?: string; models: ServedModel[] }
 
 /**
  * Models served by another machine on your tailnet (LM Studio on a Mac Studio, Ollama on a
@@ -634,6 +634,28 @@ function RemoteModels() {
   const [name, setName] = useState('')
   const [context, setContext] = useState(65536)
   const [busy, setBusy] = useState(false)
+  const sessions = useStore((s) => s.sessions)
+  const canLoad = useStore((s) => (s.hub?.api ?? 1) >= 19)
+  /** What each server has now, by address. */
+  const [served, setServed] = useState<Record<string, ServedModel[]>>({})
+  const [swap, setSwap] = useState<string | null>(null)
+  const [loading, setLoading] = useState<string | null>(null)
+  const urls = [...new Set(remotes.map((p) => p.remote!.url))].join(' ')
+  const look = async (u: string): Promise<void> => {
+    const r = await hub.remoteProbe(u)
+    if (r) setServed((was) => ({ ...was, [u]: r.models }))
+  }
+  useEffect(() => {
+    if (me?.admin && canLoad) for (const u of urls.split(' ').filter(Boolean)) void look(u)
+  }, [urls, me?.admin, canLoad])
+  const load = async (p: (typeof remotes)[number]): Promise<void> => {
+    setSwap(null)
+    setLoading(p.id)
+    const r = await hub.remoteLoad(p.remote!.url, p.remote!.model)
+    setLoading(null)
+    if (r) toast(r.message ?? 'Loaded')
+    void look(p.remote!.url)
+  }
 
   const find = async (): Promise<void> => {
     setBusy(true)
@@ -665,9 +687,14 @@ function RemoteModels() {
   return (
     <Group
       title="Models on other machines"
-      hint="Use a model that runs on another computer on your tailnet, like LM Studio on a Mac Studio or Ollama on a desktop that’s always on. It becomes an agent line other agents can ask for reviews or hand work to. Share the server on your tailnet first (tailscale serve), never on the internet."
+      hint="Use a model that runs on another computer on your tailnet, like LM Studio on a Mac Studio or Ollama on a desktop that’s always on. Add one and the rest of that server’s models are listed too, each as an agent other agents can ask for reviews or hand work to. Share the server on your tailnet first (tailscale serve), never on the internet."
     >
-      {remotes.map((p) => (
+      {remotes.map((p) => {
+        const all = served[p.remote!.url]
+        const now = all?.find((m) => m.id === p.remote!.model)
+        const out = (all ?? []).filter((m) => m.loaded && m.id !== p.remote!.model)
+        const using = Object.values(sessions).filter((s) => s.state !== 'exited' && !s.paused && remotes.some((x) => x.id === s.profileId && x.remote!.url === p.remote!.url && out.some((m) => m.id === x.remote!.model)))
+        return (
         <div key={p.id} className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <Server size={14} className="text-fog" />
           <div className="min-w-[160px] flex-1">
@@ -675,18 +702,40 @@ function RemoteModels() {
               {p.name} <span className="text-fog">@{p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}</span>
             </div>
             <div className="truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke" title={p.remote!.url}>
-              {p.remote!.model} · {p.remote!.label ?? p.remote!.url}
+              {p.remote!.title ?? p.remote!.model} · {p.remote!.label ?? p.remote!.url}
               {p.remote!.context ? ` · ${Math.round(p.remote!.context / 1024)}k context` : ''}
+              {loading === p.id ? ' · loading…' : now?.loaded ? ' · loaded' : now?.loaded === false ? ' · not loaded' : all && !now ? ' · not there anymore' : ''}
             </div>
           </div>
-          <button className="btn !h-8" onClick={() => void hub.create(p.id)}>
-            <Play size={13} /> Open
-          </button>
+          {now?.loaded === false ? (
+            <button className="btn !h-8" disabled={!me?.admin || !!loading} onClick={() => (out.length ? setSwap(p.id) : void load(p))}>
+              {loading === p.id ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} {loading === p.id ? 'Loading…' : 'Load'}
+            </button>
+          ) : (
+            <button className="btn !h-8" onClick={() => void hub.create(p.id)}>
+              <Play size={13} /> Open
+            </button>
+          )}
           <button className="icon-btn" aria-label={`Remove ${p.name}`} title="Remove" disabled={!me?.admin} onClick={() => remove(p.id)}>
             <Trash2 size={14} />
           </button>
+          {swap === p.id && (
+            <div className="flex w-full flex-wrap items-center gap-2 border-t border-rail pt-3" role="alert">
+              <p className="min-w-[200px] flex-1 text-[12.5px] leading-relaxed text-fog">
+                This unloads {out.map((m) => m.name).join(' and ')} on {p.remote!.label ?? 'that computer'} first, for everything that uses it
+                {using.length ? `, ${using.map((s) => `@${s.name}`).join(' and ')} included` : ''}. Loading takes a minute or so.
+              </p>
+              <button className="btn btn-ghost !h-8" autoFocus onClick={() => setSwap(null)}>
+                Cancel
+              </button>
+              <button className="btn btn-primary !h-8" onClick={() => void load(p)}>
+                Unload and load
+              </button>
+            </div>
+          )}
         </div>
-      ))}
+        )
+      })}
       <div className="space-y-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <div className="flex flex-wrap gap-2">
           <input
@@ -709,7 +758,7 @@ function RemoteModels() {
               <select className="field w-full" value={model} onChange={(e) => (setModel(e.target.value), setContext(probe.models.find((m) => m.id === e.target.value)?.context ?? context))}>
                 {probe.models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.id}
+                    {m.name ?? m.id}
                     {m.loaded ? ' (loaded)' : ''}
                   </option>
                 ))}

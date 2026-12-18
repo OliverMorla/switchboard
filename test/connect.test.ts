@@ -350,6 +350,49 @@ describe('models on other machines', () => {
       { id: 'llama', context: 8192, loaded: false }
     ])
   })
+  const mac = { models: [
+    { type: 'llm', key: 'qwen4-35b-ad', display_name: 'Qwen4 35B Uncensored', max_context_length: 1048576, loaded_instances: [{ id: 'qwen4', config: { context_length: 131072 } }] },
+    { type: 'llm', key: 'qwen4-35b', display_name: 'Qwen4 35B', max_context_length: 1048576, loaded_instances: [] },
+    { type: 'embedding', key: 'nomic', display_name: 'Nomic', loaded_instances: [] }
+  ] }
+  const url = 'http://mac:1234/v1'
+  const agent = (o = {}, remote = {}) => ({ id: 'remote-nex', name: 'qwen4', kind: 'opencode', command: 'opencode', args: [], color: '#F2C14E', enabled: true, remote: { url, model: 'nex', context: 65536, label: 'Mac Studio', ...remote }, ...o }) as never
+
+  it('reads LM Studio’s own names, and tells a model from its nickname', async () => {
+    const { servedModels } = await import('../src/main/hub/remote')
+    expect(servedModels(mac, undefined)).toEqual([
+      { id: 'qwen4-35b-ad', name: 'Qwen4 35B Uncensored', loaded: true, context: 131072, as: 'qwen4' },
+      { id: 'qwen4-35b', name: 'Qwen4 35B', loaded: false, context: 65536 }
+    ])
+    // Ollama and others only give ids, and don't say what's loaded.
+    expect(servedModels(undefined, { data: [{ id: 'llama' }] })).toEqual([{ id: 'llama', name: 'llama' }])
+  })
+  it('corrects a name the server dropped, lists its other models, and leaves removed ones away', async () => {
+    const { servedModels, syncRemotes } = await import('../src/main/hub/remote')
+    const served = servedModels(mac, undefined)
+    const other = { id: 'claude', name: 'Claude', kind: 'claude', command: 'claude', args: [], color: '#E8875D', enabled: true } as never
+    const r = syncRemotes([other, agent()], ['cmd'], url, served)!
+    expect(r.fixed).toEqual(['@qwen4: nex → Qwen4 35B Uncensored'])
+    expect(r.added).toEqual(['Qwen4 35B'])
+    expect(r.profiles[0]).toBe(other)
+    expect(r.profiles[1]).toMatchObject({ id: 'remote-nex', name: 'qwen4', remote: { model: 'qwen4-35b-ad', title: 'Qwen4 35B Uncensored', context: 131072 } })
+    expect(r.profiles[2]).toMatchObject({ id: 'remote-qwen4-35b', name: 'Qwen4 35B', remote: { url, model: 'qwen4-35b', title: 'Qwen4 35B', label: 'Mac Studio' } })
+    // Nothing new: nothing to save. Removed: it stays away. Another server's agents: not its business.
+    expect(syncRemotes(r.profiles, r.offered, url, served)).toBeNull()
+    expect(syncRemotes(r.profiles.slice(0, 2), r.offered, url, served)).toBeNull()
+    expect(syncRemotes([other], [], url, served)).toBeNull()
+    expect(syncRemotes(r.profiles, r.offered, url, [])).toBeNull()
+    // Saved under the nickname: the same model. Nothing loaded: no guess at what an unknown name meant.
+    expect(syncRemotes([agent({}, { model: 'qwen4' })], [], url, served)!.profiles[0]).toMatchObject({ remote: { model: 'qwen4-35b-ad' } })
+    expect(syncRemotes([agent()], [], url, served.map((m) => ({ ...m, loaded: false })))!.profiles[0]).toMatchObject({ remote: { model: 'nex' } })
+  })
+  it('shows OpenCode the real name, asks for the nickname, and keeps old chats on it', async () => {
+    const { remoteLaunch, REMOTE_PROVIDER } = await import('../src/main/hub/remote')
+    const cfg = remoteLaunch({ url, model: 'qwen4-35b-ad', title: 'Qwen4 35B Uncensored', label: 'Mac Studio', context: 131072 }, { as: 'qwen4', was: ['nex'] }).config as { model: string; provider: Record<string, { models: unknown }> }
+    expect(cfg.model).toBe(`${REMOTE_PROVIDER}/qwen4-35b-ad`)
+    const m = { id: 'qwen4', name: 'Qwen4 35B Uncensored (Mac Studio)', limit: { context: 131072, output: 16384 } }
+    expect(cfg.provider[REMOTE_PROVIDER]!.models).toEqual({ 'qwen4-35b-ad': m, nex: m })
+  })
   it('gives OpenCode the provider and keeps it next to Switchboard MCP', async () => {
     const { remoteLaunch } = await import('../src/main/hub/remote')
     const { mcpLaunch } = await import('../src/main/hub/mcp')

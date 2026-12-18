@@ -263,7 +263,7 @@ OpenCode finds LM Studio (`:1234`) and Ollama (`:11434`) on its own; Setup shows
 
 ### Models on other machines
 
-Setup → *Models on other machines*: paste the address of a model server on your tailnet (LM Studio on a Mac Studio, Ollama on an always-on desktop), pick a model, and it becomes an agent line such as `@qwen`: OpenCode running on that model, with Switchboard's tools, so other agents can ask it for reviews or hand it work. Your own OpenCode settings aren't changed. Share the server on the tailnet only, e.g. on the Mac: `tailscale serve --bg --http=1234 http://127.0.0.1:1234`.
+Setup → *Models on other machines*: paste the address of a model server on your tailnet (LM Studio on a Mac Studio, Ollama on an always-on desktop), pick a model, and it becomes an agent line such as `@qwen`: OpenCode running on that model, with Switchboard's tools, so other agents can ask it for reviews or hand it work. Your own OpenCode settings aren't changed. The server's other chat models are listed too, under the names the server gives them, and so are ones you add there later; one you remove stays away. LM Studio usually has room for one big model at a time: *Load* beside a model says what it would unload first, and only you can do that, not an agent. Share the server on the tailnet only, e.g. on the Mac: `tailscale serve --bg --http=1234 http://127.0.0.1:1234`.
 
 New agent CLIs are one entry in `agents.yaml` (Settings → Agents → Open agents.yaml): command, resume arguments, config-folder variable and usage-limit text.
 

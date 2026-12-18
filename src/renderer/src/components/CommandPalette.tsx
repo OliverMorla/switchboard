@@ -7,7 +7,7 @@ import { toggleTheme, useTheme } from '@/lib/theme'
 import type { PerfOn, Project, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
-import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, targetLabel, targets, useProjectList } from '@/lib/lines'
+import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, remoteHint, targetLabel, targets, useProjectList } from '@/lib/lines'
 import { MODE_NAME, pickMode, useHasModes, useModesOn } from '@/lib/modes'
 import { kindMeta, parseMention } from '@shared/kinds'
 import { deviceInfo } from '@/lib/device'
@@ -601,7 +601,7 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
           {profiles.map((p) => (
             <Command.Item
               key={p.id}
-              value={`${p.name} ${p.command} ${p.kind}`}
+              value={`${p.name} ${p.command} ${p.kind} ${remoteHint(p)}`}
               onSelect={() => {
                 close()
                 void openProject(project.id, p.id)
@@ -614,7 +614,7 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
                 {p.name}
                 {p.id === defaultId && <span className="label !text-[0.5625rem] !text-flame/80">Default</span>}
               </span>
-              <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{base(p.command)}</span>
+              <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{remoteHint(p) || base(p.command)}</span>
             </Command.Item>
           ))}
         </Command.Group>
@@ -636,7 +636,7 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
                     <Lamp color={p.color} size={8} />
                   </span>
                   <span className="flex-1">{p.name} on Windows</span>
-                  <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{base(p.command)}</span>
+                  <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{remoteHint(p) || base(p.command)}</span>
                 </Command.Item>
               ))}
           </Command.Group>

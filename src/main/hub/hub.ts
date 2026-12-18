@@ -40,7 +40,7 @@ import {
   type SshHost,
   type ScheduleInfo,
   type PersonInfo,
-  type Profile,
+  type Profile, RemoteModel, ServedModel,
   type Project,
   type ProjectsState,
   type RemoteMode,
@@ -66,7 +66,7 @@ import { Chats } from './chats'
 import { pickTurns } from './transcript'
 import { findKit, sideKit } from './toolkit'
 import { AGENT_HOME, carryDest, copyChat, distroOf, editorPlace, folderKey, folderWithin, fromWslPath, needsDriveFolder, runsInWsl, sameDir, toLinuxPath, wslCdOf, type Side } from './sides'
-import { cleanRemote, normalizeRemoteUrl, parseRemoteModels, remoteLabel, remoteLaunch } from './remote'
+import { cleanRemote, LOAD_CONTEXT, normalizeRemoteUrl, remoteLabel, remoteLaunch, servedAs, servedModels, syncRemotes } from './remote'
 import { ConfigStore, newId, newToken, type HubConfig } from './config'
 import { detectProfiles, mergeDetected, withCommandPrompt } from './detect'
 import { childEnv, expandHome, loadShellEnv, resolveSpawn, which, WINDOWS_PTY, wslHomeDir } from './env'
@@ -617,6 +617,8 @@ export class Hub extends EventEmitter<HubEvents> {
     // Runs missed while the computer was off happen now; then every 20 seconds, whatever is due.
     this.runDueSchedules()
     this.scheduleTimer = setInterval(() => this.runDueSchedules(), 20_000)
+    void this.lookAtServers()
+    this.serverTimer = setInterval(() => void this.lookAtServers(), 5 * 60_000)
     this.exitTimer = setInterval(() => void this.keepRoutingHome(), 30_000)
     // Network changes (another Wi-Fi, waking up) show as new addresses: looked at every 10 s,
     // acted on once they've held for 5 s; and a full look every minute anyway.
@@ -626,6 +628,7 @@ export class Hub extends EventEmitter<HubEvents> {
 
   async stop(): Promise<void> {
     clearInterval(this.scheduleTimer)
+    clearInterval(this.serverTimer)
     clearInterval(this.exitTimer)
     clearInterval(this.netTimer)
     clearTimeout(this.netSettle)
@@ -660,6 +663,90 @@ export class Hub extends EventEmitter<HubEvents> {
     this.catalogErrors = r.errors
     this.models = loadModels(path.join(this.opts.resourcesDir, 'models.yaml'))
   }
+
+  /** Model servers on other machines, and the chat models each had when last asked. */
+  private served = new Map<string, ServedModel[]>()
+  private serverTimer?: NodeJS.Timeout
+
+  private async lookAtServer(url: string, ms: number): Promise<ServedModel[]> {
+    const root = url.replace(/\/v1$/, '')
+    const get = async (u: string): Promise<unknown> => {
+      const r = await fetch(u, { signal: AbortSignal.timeout(ms) })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      return r.json()
+    }
+    const [v1, native, v0] = await Promise.all([get(`${url}/models`), get(`${root}/api/v1/models`).catch(() => undefined), get(`${root}/api/v0/models`).catch(() => undefined)])
+    const models = servedModels(native, v1, v0)
+    this.served.set(url, models)
+    this.syncServer(url)
+    return models
+  }
+
+  /** Quietly: a machine that's off keeps its agents as they were. */
+  private async lookAtServers(): Promise<void> {
+    const urls = new Set(this.config.data.people.flatMap((p) => this.config.space(p.id).profiles.flatMap((x) => (x.remote ? [x.remote.url] : []))))
+    await Promise.all([...urls].map((u) => this.lookAtServer(u, 8000).catch(() => undefined)))
+  }
+
+  private syncServer(url: string): void {
+    for (const p of this.config.data.people) {
+      const space = this.config.space(p.id)
+      const r = syncRemotes(space.profiles, space.offered ?? [], url, this.served.get(url) ?? [])
+      if (!r) continue
+      space.profiles = r.profiles
+      space.offered = r.offered
+      this.config.save()
+      this.broadcastProfiles(p.id)
+      const at = r.profiles.find((x) => x.remote?.url === url)?.remote?.label ?? remoteLabel(url)
+      if (r.fixed.length) this.log(p.id, 'settings', `Corrected the model on ${at}: ${r.fixed.join(', ')}`)
+      if (r.added.length) this.log(p.id, 'settings', `Listed ${r.added.join(', ')} from ${at}`)
+    }
+  }
+
+  /** Asking LM Studio for a model that isn't loaded starts loading it beside the other: say so instead. */
+  private mustBeLoaded(remote: RemoteModel): void {
+    const list = this.served.get(remote.url) ?? []
+    const m = servedAs(list, remote.model)
+    if (!m || m.loaded !== false) return
+    const on = list.filter((x) => x.loaded).map((x) => x.name)
+    fail(`${m.name} isn’t loaded on ${remote.label ?? remoteLabel(remote.url)}${on.length ? ` (${on.join(' and ')} is)` : ''}. Load it in Settings → Setup → Models on other machines, then open it.`)
+  }
+
+  /** Swap what an LM Studio server has in memory. If the new one won't load, the old one comes back. */
+  private async loadOnServer(me: PersonRecord, at: RemoteModel, model: string, by: Client): Promise<string> {
+    const root = at.url.replace(/\/v1$/, '')
+    const place = at.label ?? remoteLabel(at.url)
+    if (this.loading.has(at.url)) fail(`${place} is already loading a model.`)
+    this.loading.add(at.url)
+    try {
+      const list = await this.lookAtServer(at.url, 8000).catch((e: Error) => fail(`Couldn’t reach ${place} (${e.message}).`))
+      const want = list.find((m) => m.id === model) ?? fail(`${place} doesn’t have that model anymore.`)
+      if (want.loaded === undefined) fail(`Only LM Studio can be told what to load. Load ${want.name} on ${place} itself.`)
+      if (want.loaded) return want.name
+      const post = async (what: 'load' | 'unload', body: unknown): Promise<void> => {
+        const r = await fetch(`${root}/api/v1/models/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(what === 'load' ? 5 * 60_000 : 60_000) })
+        if (!r.ok) throw new Error((await r.text()).slice(0, 200) || `HTTP ${r.status}`)
+      }
+      const was = list.filter((m) => m.loaded)
+      try {
+        for (const m of was) await post('unload', { instance_id: m.as ?? m.id })
+        // The context it had when it was last loaded, if an agent of yours knows it.
+        const before = this.config.space(me.id).profiles.find((x) => x.remote?.url === at.url && x.remote.model === want.id)?.remote?.context
+        await post('load', { model: want.id, context_length: before ?? want.context ?? LOAD_CONTEXT })
+      } catch (e) {
+        const now = await this.lookAtServer(at.url, 8000).catch(() => list)
+        let back = true
+        for (const m of was) if (!now.find((x) => x.id === m.id)?.loaded) back = (await post('load', { model: m.id, context_length: m.context ?? LOAD_CONTEXT }).then(() => true, () => false)) && back
+        fail(`${place} couldn’t load ${want.name}: ${(e as Error).message}.${was.length ? (back ? ` ${was.map((m) => m.name).join(' and ')} is loaded again.` : ` ${was.map((m) => m.name).join(' and ')} isn’t loaded either now: load it on ${place}.`) : ''}`)
+      }
+      this.log(me.id, 'settings', `Loaded ${want.name} on ${place}${was.length ? ` in place of ${was.map((m) => m.name).join(' and ')}` : ''}`, { by })
+      return want.name
+    } finally {
+      this.loading.delete(at.url)
+      void this.lookAtServer(at.url, 8000).catch(() => undefined)
+    }
+  }
+  private loading = new Set<string>()
 
   private async detectFor(personId: string): Promise<void> {
     const space = this.config.space(personId)
@@ -2464,6 +2551,8 @@ export class Hub extends EventEmitter<HubEvents> {
           // Kept with the line, so a restart or resume uses the same model and effort.
           p = { ...profile, args: withArgs(profile, r.args) }
         }
+        // Its state now; spawnLine says no when it isn't loaded.
+        if (p.remote) await this.lookAtServer(p.remote.url, 3000).catch(() => undefined)
         if (typeof m.worktree === 'string' && m.worktree.trim()) {
           if (!project || m.general === true || m.research === true) return this.send(c, { t: 'error', rid, message: 'A worktree needs a project: open the line in one.' })
           project = await this.projectWorktree(me.id, project, m.worktree.trim())
@@ -3143,26 +3232,24 @@ export class Hub extends EventEmitter<HubEvents> {
         const rid = num(m.rid, 0)
         this.requireAdmin(c)
         const url = normalizeRemoteUrl(String(m.url ?? '')) ?? fail('That doesn’t look like a server address. Try http://machine-name:1234')
-        const get = async (u: string): Promise<unknown> => {
-          const r = await fetch(u, { signal: AbortSignal.timeout(8000) })
-          if (!r.ok) throw new Error(`HTTP ${r.status}`)
-          return r.json()
-        }
-        let v1: unknown
-        try {
-          v1 = await get(`${url}/models`)
-        } catch (e) {
-          fail(`Couldn’t reach ${url} (${(e as Error).message}). Is the server running and shared on your tailnet?`)
-        }
-        const lms = await get(`${url.replace(/\/v1$/, '')}/api/v0/models`).catch(() => undefined)
-        const models = parseRemoteModels(v1, lms)
+        const models = await this.lookAtServer(url, 8000).catch((e: Error) => fail(`Couldn’t reach ${url} (${e.message}). Is the server running and shared on your tailnet?`))
         if (!models.length) fail('The server answered but lists no chat models. Load one there first.')
         return this.send(c, { t: 'remoteModels', rid, url, label: remoteLabel(url), models })
+      }
+      case 'remoteLoad': {
+        this.requireAdmin(c)
+        const url = normalizeRemoteUrl(String(m.url ?? ''))
+        // Only a server you added.
+        const p = this.config.space(me.id).profiles.find((x) => x.remote && x.remote.url === url) ?? fail('Add that server first.')
+        const name = await this.loadOnServer(me, p.remote!, String(m.model ?? ''), c)
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: `${name} is loaded on ${p.remote!.label ?? remoteLabel(url!)}` })
       }
       case 'remoteAdd': {
         const rid = num(m.rid, 0)
         this.requireAdmin(c)
-        const remote = cleanRemote({ url: m.url, model: m.model, context: m.context, label: m.label }) ?? fail('Pick a model from the list.')
+        const at = normalizeRemoteUrl(String(m.url ?? ''))
+        const known = at ? servedAs(this.served.get(at) ?? [], String(m.model ?? '')) : undefined
+        const remote = cleanRemote({ url: m.url, model: known?.id ?? m.model, context: m.context, label: m.label, title: known?.name }) ?? fail('Pick a model from the list.')
         const space = this.config.space(me.id)
         const name = (typeof m.name === 'string' && m.name.trim() ? m.name.trim() : remote!.model.split(/[@/:-]/)[0]!).slice(0, 40)
         const taken = new Set(space.profiles.map((p) => p.id))
@@ -3171,7 +3258,9 @@ export class Hub extends EventEmitter<HubEvents> {
         const opencode = this.agents.find((a) => a.id === 'opencode')
         const profile: Profile = { id, name, kind: 'opencode', command: opencode?.command ?? 'opencode', args: [], color: '#F2C14E', enabled: true, agentKeys: true, remote }
         this.saveProfiles(me, [...space.profiles, profile], space.defaultProfileId)
-        this.log(me.id, 'settings', `Added @${slugName(name)}: ${remote!.model} at ${remote!.label ?? remote!.url}`)
+        this.log(me.id, 'settings', `Added @${slugName(name)}: ${remote!.title ?? remote!.model} at ${remote!.label ?? remote!.url}`)
+        // The server's other models get agents too.
+        if (at) this.syncServer(at)
         return this.send(c, { t: 'done', rid, message: `Added @${slugName(name)}`, id })
       }
       case 'runInChrome': {
@@ -3792,6 +3881,7 @@ export class Hub extends EventEmitter<HubEvents> {
     profile: Profile,
     o: { cwd?: string; project?: Project; cols: number; rows: number; start?: Session['startWith']; banner?: string; parent?: Session }
   ): Session {
+    if (profile.remote) this.mustBeLoaded(profile.remote)
     const max = this.config.data.options.maxLive
     if (max && this.liveCount >= max) fail(`${this.liveCount} lines are running, the most you allowed (Settings → Setup → Performance). End one, or raise the limit.`)
     const group = o.project?.id ?? `cwd:${expandHome(o.cwd || profile.cwd)}`
@@ -3857,7 +3947,11 @@ export class Hub extends EventEmitter<HubEvents> {
       const dflt = defaultChoiceArgs(def && s.switchedTo ? { ...def, defaults: { ...def.defaults, model: s.switchedTo } } : def, s.base.args)
       if (dflt.length) p = { ...p, args: withArgs(p, dflt) }
       if (p.remote) {
-        const r = remoteLaunch(p.remote)
+        // As its agent has it now: the line may have been saved with a name the server has dropped.
+        const now = this.config.space(person.id).profiles.find((x) => x.id === p.id)?.remote
+        const saved = p.remote.model
+        const remote = now?.url === p.remote.url ? now : p.remote
+        const r = remoteLaunch(remote, { as: servedAs(this.served.get(remote.url) ?? [], remote.model)?.as, was: saved !== remote.model ? [saved] : [] })
         p = { ...p, env: { ...p.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(r.config) } }
       }
       p = { ...p, env: this.personEnv(person, p) }
@@ -3887,7 +3981,7 @@ export class Hub extends EventEmitter<HubEvents> {
       warn: this.agents.find((a) => a.id === o.base.kind)?.warn,
       declines: meta.agent && o.base.kind !== 'custom' ? (this.agents.find((a) => a.id === o.base.kind)?.declines ?? DECLINE_PATTERNS) : undefined,
       gates: meta.agent ? (def?.gates ?? GATE_PATTERNS) : undefined,
-      label: o.base.remote ? `${o.base.name} · ${o.base.remote.label ?? 'remote'}` : meta.label
+      label: o.base.remote ? `${o.base.remote.title ?? o.base.name} · ${o.base.remote.label ?? 'remote'}` : meta.label
     })
     this.sessions.set(s.id, s)
     this.wire(s)
@@ -6959,7 +7053,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 18,
+      api: 19,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

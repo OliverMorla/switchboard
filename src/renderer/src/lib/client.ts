@@ -42,7 +42,8 @@ import {
   type SetupState,
   type SharedTool,
   type DropItem,
-  type DropKeyInfo
+  type DropKeyInfo,
+  type ServedModel
 } from '@shared/protocol'
 import type { HubTarget } from './hubs'
 import type { Openable } from '@shared/openables'
@@ -924,8 +925,13 @@ class HubClient {
   }
 
   /** Ask a model server (LM Studio, Ollama, any OpenAI-compatible one) which models it serves. */
-  remoteProbe(url: string): Promise<{ url: string; label?: string; models: { id: string; context?: number; loaded?: boolean }[] } | null> {
+  remoteProbe(url: string): Promise<{ url: string; label?: string; models: ServedModel[] } | null> {
     return this.request((rid) => ({ t: 'remoteProbe', rid, url }))
+  }
+
+  /** Load a model on an LM Studio server, in place of the one that's loaded there. */
+  remoteLoad(url: string, model: string): Promise<Done | null> {
+    return this.request((rid) => ({ t: 'remoteLoad', rid, url, model }))
   }
 
   /** Add a line that runs OpenCode on one of those models (`@qwen`). */
