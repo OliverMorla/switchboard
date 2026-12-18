@@ -24,6 +24,7 @@ async function refresh() {
   $('mode').hidden = s.state === 'unpaired' && !s.paired
   for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === s.mode
   showBlocked(s.mode === 'compatible' ? null : s.blocked)
+  $('sites').hidden = s.state !== 'ready' || s.sites !== 'all'
   if (!portTouched) $('port').value = String(s.port)
   const list = $('driving')
   list.replaceChildren(
@@ -96,6 +97,11 @@ $('port').addEventListener('input', () => (portTouched = true))
 $('enabled').addEventListener('change', async (e) => {
   await ask({ t: 'setEnabled', on: e.target.checked })
   void refresh()
+})
+
+$('ask-again').addEventListener('click', async () => {
+  await ask({ t: 'askAgain' })
+  setTimeout(refresh, 200)
 })
 
 $('stop-all').addEventListener('click', async () => {

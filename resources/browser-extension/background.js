@@ -4,6 +4,7 @@
 // background), or through page scripts, as this browser's mode says (lib/mode.js).
 // The hub decides which sites a line may use; this side checks the tab's site again before acting.
 
+import { makeGate } from './lib/always.js'
 import { findBlockers } from './lib/blockers.js'
 import { createInput, Interrupted, NOTCH } from './lib/input.js'
 import { MODES, modeOf, debuggerBlocked, directBlocked, scriptNote, shotRefused } from './lib/mode.js'
@@ -17,7 +18,8 @@ const LOAD_MS = 30_000
 /** How long after an agent's action a tab that opens still counts as opened by it. */
 const OPENS_MS = 8_000
 
-const status = { state: 'connecting', error: '', name: '' }
+/** `sites`: Switchboard's word on whether agents ask for each site here (`ask`) or not (`all`). */
+const status = { state: 'connecting', error: '', name: '', sites: 'ask' }
 let ws = null
 let retry = 0
 let retryTimer = null
@@ -129,10 +131,11 @@ function follow(tabId) {
 }
 
 class Refusal extends Error {
-  constructor(code, message, origin) {
+  constructor(code, message, origin, rule) {
     super(message ?? code)
     this.code = code
     this.origin = origin
+    this.rule = rule
   }
 }
 
@@ -176,7 +179,7 @@ async function connect() {
   ws = sock
   sock.onopen = () => {
     retry = 0
-    sock.send(JSON.stringify({ t: 'hello', v: PROTOCOL, id: s.browserId, ext: chrome.runtime.getManifest().version }))
+    sock.send(JSON.stringify({ t: 'hello', v: PROTOCOL, id: s.browserId, ext: chrome.runtime.getManifest().version, can: ['guard'] }))
     clearInterval(heartbeat)
     heartbeat = setInterval(() => send({ t: 'ping' }), 20_000)
   }
@@ -215,6 +218,9 @@ async function onHub(m) {
       return tellMode()
     case 'setMode':
       return void (await setMode(m.mode))
+    case 'sites':
+      status.sites = m.sites === 'all' ? 'all' : 'ask'
+      return
     case 'unpaired': {
       const s = await settings()
       if (s.browserId) await chrome.storage.local.remove(['browserId', 'token'])
@@ -242,7 +248,7 @@ async function onHub(m) {
 // ── Tool calls ──────────────────────────────────────────────────────────────
 
 const ok = (data) => ({ ok: true, data })
-const err = (code, message, origin) => ({ ok: false, error: { code, message, origin } })
+const err = (code, message, origin, rule) => ({ ok: false, error: { code, message, origin, rule } })
 
 async function handleCall(m) {
   const s = await settings()
@@ -250,14 +256,14 @@ async function handleCall(m) {
   await loadSessions()
   const sess = upsertSession(m.session ?? {})
   const a = m.args ?? {}
-  const allow = new Set(Array.isArray(m.allow) ? m.allow : [])
+  const gate = makeGate(m.allow, m.guard)
   try {
-    const r = await run(m.tool, sess, a, allow)
+    const r = await run(m.tool, sess, a, gate)
     // Which site it happened on, for Switchboard's audit log.
     if (!r.data.url && sess.current !== undefined) r.data.url = await chrome.tabs.get(sess.current).then((t) => t.url, () => undefined)
     return r
   } catch (e) {
-    if (e instanceof Refusal) return err(e.code, e.code === e.message ? undefined : e.message, e.origin)
+    if (e instanceof Refusal) return err(e.code, e.code === e.message ? undefined : e.message, e.origin, e.rule)
     return err('failed', String(e?.message ?? e).slice(0, 300))
   } finally {
     await saveSessions()
@@ -315,15 +321,15 @@ async function attempt({ tab, sess, mode, real, script }) {
   return r
 }
 
-async function run(tool, sess, a, allow) {
+async function run(tool, sess, a, gate) {
   switch (tool) {
     case 'tabs':
-      return tabsTool(sess, a, allow)
+      return tabsTool(sess, a, gate)
     case 'navigate':
-      return navigate(sess, a, allow)
+      return navigate(sess, a, gate)
   }
   const tab = await currentTab(sess, a.tab)
-  checkSite(tab, allow)
+  checkSite(tab, gate)
   touch(tab.id, sess)
   await showIndicator(tab.id, sess)
   const { mode } = await settings()
@@ -573,13 +579,12 @@ async function keepInBackground(before) {
   if (before.state === 'minimized' && win && win.state !== 'minimized') await chrome.windows.update(before.windowId, { state: 'minimized' }).catch(() => {})
 }
 
-async function tabsTool(sess, a, allow) {
+async function tabsTool(sess, a, gate) {
   if (a.action === 'new') {
     if (a.url) {
       const why = blockedReason(a.url)
       if (why) throw new Refusal('site_blocked', why)
-      const site = originOf(a.url)
-      if (site && !allow.has(site)) throw new Refusal('site_not_allowed', undefined, site)
+      mayUse(a.url, gate)
     }
     const tab = await newTab(sess, a.url || 'about:blank')
     if (a.url) await waitLoad(tab.id, 'about:blank')
@@ -636,17 +641,17 @@ async function step(tab, dir) {
   return went
 }
 
-async function navigate(sess, a, allow) {
+async function navigate(sess, a, gate) {
   let tab = await currentTab(sess, a.tab)
   let note = ''
   const url = String(a.url ?? '')
   const before = tab.url
   if (url === 'reload') {
-    checkSite(tab, allow)
+    checkSite(tab, gate)
     await chrome.tabs.reload(tab.id)
     await waitLoad(tab.id, null)
   } else if (url === 'back' || url === 'forward') {
-    checkSite(tab, allow)
+    checkSite(tab, gate)
     if (!(await step(tab, url))) {
       // A link that opened its own tab left the page it was on in the tab before: that's "back" here.
       const from = url === 'back' ? await openerOf(sess, tab.id) : null
@@ -658,23 +663,22 @@ async function navigate(sess, a, allow) {
   } else {
     const why = blockedReason(url)
     if (why) throw new Refusal('site_blocked', why)
-    const site = originOf(url)
-    if (site && !allow.has(site)) throw new Refusal('site_not_allowed', undefined, site)
+    mayUse(url, gate)
     await chrome.tabs.update(tab.id, { url })
     await waitLoad(tab.id, before)
   }
   const now = await chrome.tabs.get(follow(tab.id))
   const site = originOf(now.url ?? '')
-  const allowed = !site || allow.has(site)
-  if (allowed && site) {
+  const no = site ? gate.refuses(now.url) : null
+  if (!no && site) {
     touch(now.id, sess)
     await showIndicator(now.id, sess)
   }
   return ok({
     tab: now.id,
     url: now.url,
-    title: allowed ? now.title : '',
-    note: allowed ? note : `It went on to ${site}, which the person hasn’t allowed for you yet; your next action there asks them.`
+    title: no ? '' : now.title,
+    note: no ? `It went on to ${site}, ${no.rule ? 'a page that always asks' : 'which the person hasn’t allowed for you yet'}; your next action there asks them.` : note
   })
 }
 
@@ -769,13 +773,19 @@ async function newTab(sess, url) {
 }
 
 /** The tab must be on a site the hub allowed this line; the address can change between asking and acting. */
-function checkSite(tab, allow) {
+function checkSite(tab, gate) {
   const url = tab.url || tab.pendingUrl || ''
   if (!url || url === 'about:blank') return
   const why = blockedReason(url)
   if (why) throw new Refusal('site_blocked', why)
-  const site = originOf(url)
-  if (!site || !allow.has(site)) throw new Refusal('site_not_allowed', undefined, site ?? url)
+  mayUse(url, gate)
+}
+
+/** Also asked about with all sites allowed: pages on the person's always-ask list (lib/always.js). */
+function mayUse(url, gate) {
+  if (url === 'about:blank') return
+  const no = gate.refuses(url)
+  if (no) throw new Refusal('site_not_allowed', undefined, no.origin, no.rule)
 }
 
 // ── Page scripts (isolated world: the page can't see or change them) ────────
@@ -1022,6 +1032,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         return reply({ ok: true })
       case 'setMode':
         return reply({ ok: await setMode(m.mode) })
+      case 'askAgain':
+        // Only back to asking: allowing every site takes the PIN, in Switchboard.
+        send({ t: 'sites', sites: 'ask' })
+        return reply({ ok: true })
       case 'openDetails':
         // The person pressed it in the popup: show Chrome's page for that extension; what changes there is theirs to do.
         if (!/^[a-p]{32}$/.test(String(m.id))) return reply({ ok: false })

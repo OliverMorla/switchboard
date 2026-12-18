@@ -484,7 +484,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 
 | May it? | What | Messages | Why |
 | --- | --- | --- | --- |
-| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort`, `dropKeyCreate`, `browserPair`, `browserForget`, `browserMode` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. A drop key adds to your Inbox from anywhere on the tailnet without signing in. Pairing a Chrome extension decides who drives your browser, so it also needs the hub's own computer, and an agent's `sb` can never pair one for itself. How a paired browser takes agents' input (`browserMode`) follows the same rule: an agent told that Direct is blocked can't switch itself to page scripts. |
+| **PIN** | Who gets in | `setPairPin`, `resetPairing`, `setRemote`, `pairRemote`, `pairInviteTelegram`, `telegramLink`, `telegramUnlink`, `removePerson`, `tailscaleFix`, `sharePort`, `dropKeyCreate`, `browserPair`, `browserForget`, `browserMode`, `browserSites`, `browserAlwaysAsk` | Pairing, remote access, Telegram (which can send pairing links) and other people's profiles decide who reaches the computer. A drop key adds to your Inbox from anywhere on the tailnet without signing in. Pairing a Chrome extension decides who drives your browser, so it also needs the hub's own computer, and an agent's `sb` can never pair one for itself. How a paired browser takes agents' input (`browserMode`) follows the same rule: an agent told that Direct is blocked can't switch itself to page scripts. Letting agents use every site without asking (`browserSites`) and the list that asks anyway (`browserAlwaysAsk`) are the strongest of these: they need the PIN, the managing profile and the hub's own computer, and switching on or taking something off the list sends a security notice. `approve` stays open to a passkey session, but its "All sites, this line" (`scope: 'line'`) needs the PIN. |
 | **PIN** | What agents and lines run | `saveProfiles`, `remoteAdd`, `addAccount`, `saveTools`, `adoptTool`, `installSkills`, `sendSetup` | They change the commands, models, tools and skills every later line starts with, on this computer or another. |
 | **PIN** | The computer | `setOptions`, `setAutoContinue`, `setPerf`, `setMemory`, `restartComputer`, `shutdown`, `adminShell`, `cpuSensor`, `routeHome`, `homeRoutes` | Settings that apply to everyone, power, services, memory caps, an administrator window, a driver, and how the computer's traffic is routed (an exit node, Tailscale subnets). |
 | Asks for the PIN | The locks themselves | `setPin`, `passkeyStart`, `passkeyAdd`, `passkeyRemove` | Allowed in any session, because each checks the PIN typed now (`passkeyAdd` needs the challenge `passkeyStart` gave for it). |
@@ -606,7 +606,7 @@ Every message the hub handles, for a session a passkey opened (or a ticket it ma
 **Still open:**
 
 - Screenshots show what the page shows, so a card number in a field is visible in pixels even though snapshots hide it.
-- Approvals cover the whole site, reads and writes together, until the line ends. There's no "always allow" list in Settings yet.
+- Approvals cover the whole site, reads and writes together, until the line ends. (Asking less: the third version, below.)
 - No rate limit.
 - No `sb mcp --browser-only` for harnesses Switchboard doesn't start (Cursor, Antigravity).
 - No unlisted Web Store build, so updates mean reloading the unpacked folder.
@@ -659,6 +659,48 @@ Automatic is the default because an update then breaks nothing: pages that worke
 - A site that judges input for itself. Trusted events are what's checked, not any site's opinion.
 - A blocking frame whose address isn't in the page (set through `contentWindow`, or a dynamic extension URL): the reply then says another extension, without a name.
 - High-DPI screens, Edge, Brave and macOS.
+
+### Phase 5c, third version: asking less (2026-12-17, branch `browser-approval`, no hub API change)
+
+**What it does.** Asking for every site is safe and, on a day with many sites, tiring enough that people press Allow without reading. So each paired browser has a choice in Settings → Setup, *Which sites agents may use*:
+
+| Choice | What a line does |
+|---|---|
+| **Ask for each site** (default) | Asks once per site, as before |
+| **Allow all sites** | Uses any site without asking, except pages on the always-ask list |
+
+The prompt has the same thing for one line: **All sites, this line**, until the line ends or someone presses Stop.
+
+**Why per browser, and per line from the prompt.** What's at stake is what a browser is signed in to, so the standing choice belongs to the browser: a work Chrome can keep asking while a test one doesn't. Lines come and go, so a standing choice per line would have to be made over and over; from the prompt it's one press, and it ends by itself.
+
+- **It's a security setting.** PIN, managing profile, the hub's own computer (8.2); an agent's `sb` can't reach it, and Settings asks to confirm, so an arrow key on the radio isn't enough. Switching it on sends the security notice (Telegram, push) and goes in Activity. The popup shows that it's on and can only switch it off. Switching it off also ends what single lines were given.
+- **Whose lines.** The managing profile's. Other profiles' lines keep asking for each site: one person's choice shouldn't let another's agents into their accounts.
+- **Stop wins.** After Stop, or Stop all, that line asks again for each site, even with all sites allowed, until the person gives it all sites from a prompt.
+- **What stays.** The bar with Stop, the tab group, and Activity, which gets every site a line starts using without asking. Browser pages, the extension stores and Google's sign-in stay refused, without a question.
+
+**The always-ask list** (`always-ask.ts`) is for places where one wrong click moves money, opens other accounts or changes who gets in. 36 entries: sign-in and app-access pages on any site, account and security settings, checkout and billing, password managers, and well-known payment services, banks and exchanges. It's short on purpose, names only well-known services, and says to add your own bank. Edit it in Settings, one per line:
+
+- `paypal.com`: the site and everything under it. `bank`: every address with that ending.
+- `github.com/settings`: those pages of that site. `*/login`: that page on any site, also as `login.php` or `#/login`.
+- An address that imitates a listed site asks too, and the prompt says which: the name inside another address (`paypal.com.shop.example`), as a part of it (`paypal-login.example`), or with digits for letters. So does any address with letters from outside a to z.
+
+Edits are kept as changes to the default, so entries added in a later version still arrive. A line that can't be read is named and nothing is saved.
+
+**Where it's checked.** In the hub before a page opens, and in the extension before every action, with the same code (`lib/always.js`): a click or a redirect can lead to a listed page without the hub hearing of it first. An extension from before this version can't check, so the setting isn't offered, and doesn't count, until it's reloaded. A yes to a listed page covers that rule on that site; a yes to a site asked for by name covers all of it.
+
+**What it can't do.** It goes by address. A sign-in or payment form on a page with an ordinary address doesn't ask, and neither does one in a frame from another site. It's a net for the obvious places, not a guarantee, and the confirmation says what agents could do.
+
+**Checked:**
+
+- Unit tests: `test/always-ask.test.ts` (what each rule covers, lookalikes, what people type, the default list, the gate), `test/browser-bridge.test.ts` (both choices, one line, Stop, old extensions, other profiles, saving, the list), `test/browser-extension.test.ts` (no tool does anything on a listed page before a yes; the popup only goes back to asking) and `test/passkeys-signout.int.test.ts` (Face ID can allow one site, not all).
+- End to end on Windows (Chromium 153, throwaway profile and hub, minimized): both choices, a click and a redirect that led to a sign-in page, a lookalike, a bank of one's own, Stop, one line, the popup, and what's saved and in Activity.
+- Settings and the prompt in light and dark, down to a 320-pixel phone: no axe violations. No test window was on the TV.
+
+**Not tried yet:**
+
+- The person's own Chrome, and a day's work with all sites allowed: whether the list asks too often or too seldom.
+- The security notice arriving in a real Telegram.
+- Edge, Brave and macOS.
 
 ## 11. Open questions
 

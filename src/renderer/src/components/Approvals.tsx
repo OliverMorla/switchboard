@@ -52,10 +52,10 @@ export function Approvals() {
 }
 
 function Card({ a, left }: { a: ApprovalInfo; left: number }) {
-  const [sent, setSent] = useState<boolean | null>(null)
-  const answer = (allow: boolean): void => {
-    setSent(allow)
-    hub.approve(a.id, allow)
+  const [sent, setSent] = useState<'no' | 'yes' | 'line' | null>(null)
+  const answer = (to: 'no' | 'yes' | 'line'): void => {
+    setSent(to)
+    hub.approve(a.id, to !== 'no', to === 'line' ? 'line' : undefined)
   }
   return (
     <motion.section
@@ -82,16 +82,23 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
       </pre>
       {a.rule === 'browser' && (
         <p className="text-[13px] leading-relaxed text-fog">
-          Allow lets @{a.line} read and use this site in its own Chrome tab group until the line ends or you press Stop in Chrome.
+          {a.reason && <span className="text-chalk">{a.reason} </span>}
+          Allow lets @{a.line} read and use {a.reason?.includes('/') ? 'these pages' : 'this site'} in its own Chrome tab group until the line ends or you press Stop in Chrome.
+          {a.wide && ' “All sites” does that for every site you’re signed in to, except your always-ask list.'}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-[13px] text-fog">No answer in {clock(left)} means no</span>
-        <button className="btn min-h-10 px-4" disabled={sent !== null} onClick={() => answer(false)}>
-          {sent === false ? 'Denying…' : 'Deny'}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <span className={`text-[13px] text-fog ${a.wide ? 'w-full' : 'mr-auto'}`}>No answer in {clock(left)} means no</span>
+        <button className="btn min-h-10 px-4" disabled={sent !== null} onClick={() => answer('no')}>
+          {sent === 'no' ? 'Denying…' : 'Deny'}
         </button>
-        <button className="btn btn-primary min-h-10 px-4" disabled={sent !== null} onClick={() => answer(true)}>
-          {sent === true ? 'Allowing…' : 'Allow'}
+        {a.wide && (
+          <button className="btn min-h-10 px-4" disabled={sent !== null} onClick={() => answer('line')}>
+            {sent === 'line' ? 'Allowing…' : 'All sites, this line'}
+          </button>
+        )}
+        <button className="btn btn-primary min-h-10 px-4" disabled={sent !== null} onClick={() => answer('yes')}>
+          {sent === 'yes' ? 'Allowing…' : 'Allow'}
         </button>
       </div>
     </motion.section>

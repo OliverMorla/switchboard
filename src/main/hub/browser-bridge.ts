@@ -4,7 +4,9 @@ import path from 'node:path'
 import type http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import type { BrowserBlocked, BrowserInfo, BrowserMode } from '../../shared/protocol'
+import type { BrowserBlocked, BrowserInfo, BrowserMode, BrowserSites } from '../../shared/protocol'
+import { alwaysAsk, pageKey, type AlwaysHit, type Guard } from '../../../resources/browser-extension/lib/always.js'
+import { alwaysAskList, askReason, cleanEdits, editsFrom, type AlwaysAskEdits } from './always-ask'
 
 /**
  * The browser bridge: Switchboard's own Chrome extension dials in here (ws://127.0.0.1:<port>/browser)
@@ -20,6 +22,7 @@ export const BROWSER_TOOLS = ['tabs', 'navigate', 'snapshot', 'click', 'type', '
 export type BrowserTool = (typeof BROWSER_TOOLS)[number]
 
 export const BROWSER_MODES = ['auto', 'direct', 'compatible'] as const satisfies readonly BrowserMode[]
+export const isBrowserSites = (v: unknown): v is BrowserSites => v === 'ask' || v === 'all'
 export const isBrowserMode = (v: unknown): v is BrowserMode => (BROWSER_MODES as readonly unknown[]).includes(v)
 const MODE_NAMES: Record<BrowserMode, string> = { auto: 'Automatic', direct: 'Direct', compatible: 'Compatible' }
 
@@ -105,6 +108,8 @@ interface BrowserRecord {
   /** chrome-extension://<id>: a pairing only works for the extension that made it. */
   origin: string
   at: number
+  /** `all`: lines may use any site here without asking, but for the always-ask list. Left out: ask for each. */
+  sites?: 'all'
 }
 
 interface Conn {
@@ -117,12 +122,16 @@ interface Conn {
   /** What the extension says it's set to; it keeps the setting, this is for Settings to show. */
   mode?: BrowserMode
   blocked?: BrowserBlocked
+  /** This extension checks the always-ask list on each action. Without that (an older one), every site asks. */
+  guard?: boolean
 }
 
 export interface BrowserError {
   code: string
   message?: string
   origin?: string
+  /** With `site_not_allowed`: the always-ask rule the page matched. */
+  rule?: string
 }
 
 type Reply = { ok: true; data: Record<string, unknown> } | { ok: false; error: BrowserError }
@@ -130,11 +139,22 @@ type Reply = { ok: true; data: Record<string, unknown> } | { ok: false; error: B
 /** What a tool call gives the agent: text, and for a screenshot the image too. */
 export type BrowserResult = { ok: boolean; text: string; image?: { data: string; width: number; height: number } }
 
+export interface AskOptions {
+  /** Why it asks although all sites are allowed. */
+  reason?: string
+  /** The prompt may offer all sites for this line. */
+  wide: boolean
+}
+/** `wide`: yes to every site, for this line. */
+export type SiteAnswer = { allow: boolean; why: string; wide?: boolean }
+
 export interface BridgeHost {
   /** The person's switch in Settings: "Let agents use Chrome". */
   enabled(): boolean
   /** Ask the person whether this line may use this site (Switchboard's approvals); resolves with their answer. */
-  ask(line: BrowserLine, origin: string): Promise<{ allow: boolean; why: string }>
+  ask(line: BrowserLine, site: string, o: AskOptions): Promise<SiteAnswer>
+  /** Allow all sites is the managing profile's choice, for its own lines; another profile's lines still ask. */
+  trusts(line: BrowserLine): boolean
   /** Audit log: who did what where. No page content. */
   log(line: BrowserLine | null, kind: string, text: string): void
   /** Something Settings shows changed (connected, paired, pairing code). */
@@ -279,8 +299,17 @@ export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<str
 
 interface LineState {
   line?: BrowserLine
+  /** Sites the person said yes to, for this line. */
   allowed: Set<string>
-  asking: Map<string, Promise<{ allow: boolean; why: string }>>
+  /** Listed pages they said yes to (pageKey). */
+  pages: Set<string>
+  /** Sites it went to without asking, while all sites were allowed. */
+  open: Set<string>
+  /** The person allowed this line every site, from a prompt. */
+  wide?: boolean
+  /** Stopped: all sites no longer covers this line. It asks, until the person allows it every site again. */
+  held?: boolean
+  asking: Map<string, Promise<SiteAnswer>>
   /** The person pressed Stop: the agent hears it once, then has to be allowed again. */
   stopped?: boolean
 }
@@ -288,6 +317,7 @@ interface LineState {
 export class BrowserBridge {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 40 * 1024 * 1024 })
   private browsers: BrowserRecord[] = []
+  private edits: AlwaysAskEdits = { added: [], removed: [] }
   private conns = new Set<Conn>()
   private active?: Conn
   private pairing?: { code: string; until: number; tries: number }
@@ -303,7 +333,8 @@ export class BrowserBridge {
   ) {
     try {
       const j = JSON.parse(fs.readFileSync(file, 'utf8'))
-      if (Array.isArray(j?.browsers)) this.browsers = j.browsers.filter((b: BrowserRecord) => typeof b?.id === 'string' && typeof b.token === 'string' && typeof b.origin === 'string')
+      if (Array.isArray(j?.browsers)) this.browsers = j.browsers.filter((b: BrowserRecord) => typeof b?.id === 'string' && typeof b.token === 'string' && typeof b.origin === 'string').map(({ sites, ...b }: BrowserRecord) => (sites === 'all' ? { ...b, sites } : b))
+      this.edits = cleanEdits(j?.alwaysAsk)
     } catch {
       /* nothing paired yet */
     }
@@ -312,7 +343,7 @@ export class BrowserBridge {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ browsers: this.browsers }), { mode: 0o600 })
+      fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ browsers: this.browsers, alwaysAsk: this.edits }), { mode: 0o600 })
       fs.renameSync(`${this.file}.tmp`, this.file)
     } catch {
       /* a pairing that isn't saved just asks again after a restart */
@@ -326,7 +357,9 @@ export class BrowserBridge {
     const p = this.pairing && this.pairing.until > this.now() ? this.pairing : undefined
     return {
       connected: !!this.active,
-      browsers: this.browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, connected: live.has(b.id), mode: live.get(b.id)?.mode, blocked: live.get(b.id)?.blocked })),
+      browsers: this.browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, connected: live.has(b.id), mode: live.get(b.id)?.mode, blocked: live.get(b.id)?.blocked, sites: b.sites ?? 'ask', canAllowAll: live.get(b.id)?.guard === true })),
+      alwaysAsk: alwaysAskList(this.edits),
+      alwaysAskEdited: this.edits.added.length + this.edits.removed.length > 0,
       pairing: p ? { code: p.code, until: p.until } : undefined
     }
   }
@@ -362,6 +395,49 @@ export class BrowserBridge {
     if (!c) return false
     this.sendTo(c, { t: 'setMode', mode })
     return true
+  }
+
+  /**
+   * Whether lines ask for each site in this browser, or may use all of them but for the always-ask
+   * list. Returns why not, or what to tell the managing profile when all sites were just allowed.
+   */
+  setSites(id: string, sites: BrowserSites): { error?: string; notify?: string } {
+    const b = this.browsers.find((x) => x.id === id)
+    if (!b) return { error: 'That browser isn’t paired any more.' }
+    if ((b.sites ?? 'ask') === sites) return {}
+    const c = [...this.conns].find((x) => x.authed && x.record?.id === id)
+    if (sites === 'all' && !c?.guard) return { error: c ? 'Press Reload on the Switchboard extension in chrome://extensions first: this version of it can’t check the always-ask list.' : 'That browser isn’t connected. Open Chrome, then choose again.' }
+    if (sites === 'all') b.sites = 'all'
+    else {
+      delete b.sites
+      // Asking again means every line: one that was given all sites from its prompt too.
+      for (const st of this.lines.values()) {
+        st.open.clear()
+        st.wide = false
+      }
+    }
+    this.save()
+    this.host.log(null, 'browser.sites', sites === 'all' ? `Allowed agents every site in “${b.name}” without asking, except the always-ask list` : `Agents ask for each site in “${b.name}” again`)
+    if (c) this.sendTo(c, { t: 'sites', sites })
+    this.host.changed()
+    return sites === 'all' ? { notify: `🌐 Agents can now use every site in “${b.name}” without asking, except your always-ask list.` } : {}
+  }
+
+  /** The always-ask list as the person typed it; null puts the default back. */
+  setAlwaysAsk(lines: readonly unknown[] | null): { bad: string[]; notify?: string } {
+    const before = new Set(alwaysAskList(this.edits))
+    const { edits, bad } = lines ? editsFrom(lines) : { edits: cleanEdits(undefined), bad: [] }
+    if (bad.length) return { bad }
+    this.edits = edits
+    const now = alwaysAskList(edits)
+    const off = [...before].filter((r) => !now.includes(r))
+    const on = now.filter((r) => !before.has(r))
+    if (!off.length && !on.length) return { bad }
+    this.save()
+    const what = [on.length ? `added ${on.slice(0, 8).join(', ')}${on.length > 8 ? '…' : ''}` : '', off.length ? `took off ${off.slice(0, 8).join(', ')}${off.length > 8 ? '…' : ''}` : ''].filter(Boolean).join('; ')
+    this.host.log(null, 'browser.sites', `Changed the always-ask list: ${what}`)
+    this.host.changed()
+    return { bad, notify: off.length ? `🌐 The always-ask list for Chrome changed: ${what}.` : undefined }
   }
 
   // ── Connections ───────────────────────────────────────────────────────────
@@ -411,6 +487,7 @@ export class BrowserBridge {
     clearTimeout(c.timer)
     this.active = c
     this.sendTo(c, { t: 'ready', name: c.record?.name })
+    this.sendTo(c, { t: 'sites', sites: c.record?.sites ?? 'ask' })
     this.host.changed()
   }
 
@@ -423,6 +500,7 @@ export class BrowserBridge {
           this.sendTo(c, { t: 'error', message: 'Switchboard and the extension are different versions. Update both.' })
           return c.ws.close(4426, 'Version')
         }
+        c.guard = Array.isArray(m.can) && m.can.includes('guard')
         const rec = typeof m.id === 'string' ? this.browsers.find((b) => b.id === m.id && b.origin === c.origin) : undefined
         if (!rec) return this.sendTo(c, { t: 'unpaired', pairing: !!this.pairing && this.pairing.until > this.now() })
         c.record = rec
@@ -468,19 +546,23 @@ export class BrowserBridge {
         c.blocked = cleanBlocked(m.blocked)
         return this.host.changed()
       }
+      case 'sites':
+        // From the popup: back to asking only. Allowing every site takes the PIN, in Switchboard.
+        if (c.authed && c.record && m.sites === 'ask') this.setSites(c.record.id, 'ask')
+        return
       case 'result': {
         if (!c.authed || typeof m.id !== 'number') return
         const w = this.waiters.get(m.id)
         if (!w) return
         this.waiters.delete(m.id)
         const e = m.error as BrowserError | undefined
-        return w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 1200), origin: str(e?.origin, 300) } })
+        return w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 1200), origin: str(e?.origin, 300), rule: str(e?.rule, 300) } })
       }
       case 'stopped': {
         if (!c.authed || typeof m.session !== 'string') return
         const st = this.lines.get(m.session)
         if (!st) return
-        st.allowed.clear()
+        this.revoke(st)
         st.stopped = true
         this.host.log(st.line ?? null, 'browser.stop', `Stopped ${st.line ? `@${st.line.name}` : 'an agent'} in Chrome${m.by === 'infobar' ? ' (closed the debugging bar)' : m.by === 'all' ? ' (stop all)' : ''}`)
         return
@@ -492,29 +574,79 @@ export class BrowserBridge {
 
   private state(id: string): LineState {
     let st = this.lines.get(id)
-    if (!st) this.lines.set(id, (st = { allowed: new Set(), asking: new Map() }))
+    if (!st) this.lines.set(id, (st = { allowed: new Set(), pages: new Set(), open: new Set(), asking: new Map() }))
     return st
   }
 
-  /** Ask once per line and site, however many calls are waiting on it. */
-  private async approve(line: BrowserLine, origin: string): Promise<{ allow: boolean; why: string }> {
+  /** Stop: everything this line was allowed is gone, and all sites no longer covers it. */
+  private revoke(st: LineState): void {
+    st.allowed.clear()
+    st.pages.clear()
+    st.open.clear()
+    st.wide = false
+    st.held = true
+  }
+
+  /** May this line use sites without asking, but for the always-ask list? */
+  private free(line: BrowserLine, st: LineState): boolean {
+    const c = this.active
+    return !!c?.guard && (!!st.wide || (c.record?.sites === 'all' && !st.held && this.host.trusts(line)))
+  }
+
+  /**
+   * Whether this line may use this page, asking the person when it must: once per line and site (or
+   * listed page), however many calls wait on it. `rule`: the extension's word that the page it's on
+   * matched the always-ask list; the hub gets the site, not the full address. Null when it may.
+   */
+  private async permit(line: BrowserLine, url: string, rule?: string): Promise<BrowserResult | null> {
     const st = this.state(line.id)
-    if (st.allowed.has(origin)) return { allow: true, why: '' }
-    let p = st.asking.get(origin)
-    if (!p) {
-      p = this.host.ask(line, origin).finally(() => st.asking.delete(origin))
-      st.asking.set(origin, p)
+    const site = originOf(url)
+    if (!site) return { ok: false, text: 'That isn’t a web page.' }
+    if (st.allowed.has(site)) return null
+    const free = this.free(line, st)
+    const rules = alwaysAskList(this.edits)
+    const hit: AlwaysHit | null = !free ? null : (alwaysAsk(url, rules) ?? (rule && rules.includes(rule) ? { rule, why: 'listed', path: true } : null))
+    const key = hit?.path ? pageKey(site, hit.rule) : site
+    if (free && (!hit || st.pages.has(key))) {
+      if (!st.open.has(site)) {
+        st.open.add(site)
+        this.host.log(line, 'browser', `@${line.name} in Chrome: went to ${site} without asking (${st.wide ? 'all sites allowed for this line' : 'all sites allowed'})`)
+      }
+      return null
     }
-    const r = await p
-    if (r.allow) st.allowed.add(origin)
-    return r
+    let p = st.asking.get(key)
+    if (!p) {
+      const what = !hit?.path ? site : hit.rule.startsWith('*/') ? site + hit.rule.slice(1) : `https://${hit.rule}`
+      const ask = { reason: hit ? askReason(hit) : undefined, wide: !free && !!this.active?.guard && this.host.trusts(line) }
+      p = this.host.ask(line, what, ask).finally(() => st.asking.delete(key))
+      st.asking.set(key, p)
+    }
+    const a = await p
+    if (!a.allow) {
+      this.host.log(line, 'browser', `@${line.name} in Chrome: wasn’t allowed ${site}`)
+      return { ok: false, text: `The person didn’t allow ${site}. ${a.why}`.trim() }
+    }
+    if (a.wide && !free) {
+      if (!st.wide) this.host.log(line, 'browser.sites', `Allowed @${line.name} every site in Chrome, except the always-ask list, until the line ends`)
+      st.wide = true
+      // Every site but the list: was this page on it, that's a question of its own.
+      return this.permit(line, url, rule)
+    }
+    if (hit?.path) {
+      st.pages.add(key)
+      st.open.add(site)
+    } else st.allowed.add(site)
+    return null
   }
 
   private send(line: BrowserLine, tool: BrowserTool, args: Record<string, unknown>): Promise<Reply> {
     const c = this.active
     if (!c) return Promise.resolve({ ok: false, error: { code: 'no_browser', message: 'No browser is connected. The person needs Chrome open with the Switchboard extension paired (Settings → Setup → Chrome).' } })
     const id = ++this.rid
-    const allow = [...this.state(line.id).allowed]
+    const st = this.state(line.id)
+    const free = this.free(line, st)
+    const allow = free ? [...new Set([...st.allowed, ...st.open])] : [...st.allowed]
+    const guard: Guard | undefined = free ? { rules: alwaysAskList(this.edits), sites: [...st.allowed], pages: [...st.pages] } : undefined
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id)
@@ -524,7 +656,7 @@ export class BrowserBridge {
         clearTimeout(timer)
         resolve(r)
       })
-      this.sendTo(c, { t: 'call', id, tool, args, allow, session: { id: line.id, name: line.name, color: line.color } })
+      this.sendTo(c, { t: 'call', id, tool, args, allow, guard, session: { id: line.id, name: line.name, color: line.color } })
     })
   }
 
@@ -548,11 +680,8 @@ export class BrowserBridge {
       args.url = url
       const site = originOf(url)
       if (site) {
-        const a = await this.approve(line, site)
-        if (!a.allow) {
-          this.host.log(line, 'browser', `@${line.name} in Chrome: wasn’t allowed ${site}`)
-          return { ok: false, text: `The person didn’t allow ${site}. ${a.why}`.trim() }
-        }
+        const no = await this.permit(line, url)
+        if (no) return no
       }
     } else if (t === 'navigate' && !args.url) return { ok: false, text: 'Give a url, or back, forward or reload.' }
     let r: Reply = { ok: false, error: { code: 'failed' } }
@@ -562,15 +691,20 @@ export class BrowserBridge {
       if (r.ok || r.error.code !== 'site_not_allowed' || !r.error.origin || round === 2) break
       const why = blockedReason(r.error.origin)
       if (why) break
-      const a = await this.approve(line, r.error.origin)
-      if (!a.allow) {
-        this.host.log(line, 'browser', `@${line.name} in Chrome: wasn’t allowed ${r.error.origin}`)
-        return { ok: false, text: `The person didn’t allow ${r.error.origin}. ${a.why}`.trim() }
-      }
+      const no = await this.permit(line, r.error.origin, r.error.rule)
+      if (no) return no
     }
     if (!r.ok && r.error.code === 'stopped_by_user') {
-      st.allowed.clear()
+      this.revoke(st)
       st.stopped = false
+    }
+    // A redirect went somewhere new. With all sites allowed the next call simply goes on there.
+    if (r.ok && t === 'navigate' && this.free(line, st)) {
+      const at = String(r.data.url ?? '')
+      if (originOf(at) && !blockedReason(at) && !alwaysAsk(at, alwaysAskList(this.edits)) && !st.allowed.has(originOf(at)!) && !st.open.has(originOf(at)!)) {
+        await this.permit(line, at)
+        r.data.note = ''
+      }
     }
     const site = r.ok ? originOf(String(r.data.url ?? '')) ?? undefined : r.error.origin
     this.host.log(line, 'browser', auditText(line, t, args, site, r))
@@ -585,7 +719,7 @@ export class BrowserBridge {
 
   /** Switchboard's kill switch: every agent stops driving Chrome, and every site must be allowed again. */
   stopAll(): void {
-    for (const st of this.lines.values()) st.allowed.clear()
+    for (const st of this.lines.values()) this.revoke(st)
     if (this.active) this.sendTo(this.active, { t: 'stopAll' })
   }
 

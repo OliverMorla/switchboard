@@ -17,7 +17,8 @@ const ev = () => {
 
 interface Rig {
   sock: { sent: Msg[]; receive(m: Msg): void }
-  call(tool: string, args?: Msg): Promise<Msg>
+  /** `gate`: the sites and the always-ask guard the hub sends along; else only https://shop.example. */
+  call(tool: string, args?: Msg, gate?: Msg): Promise<Msg>
   page: Record<string, ReturnType<typeof vi.fn>>
   cdp: string[]
   /** The same commands, with what was sent. */
@@ -177,9 +178,9 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
   for (let i = 0; i < 100 && !ws?.sent.length; i++) await new Promise((r) => setTimeout(r, 5))
   const sock = { sent: ws!.sent as Msg[], receive: (m: Msg) => ws!.onmessage({ data: JSON.stringify(m) }) }
   let id = 0
-  const call = async (tool: string, args: Msg = {}): Promise<Msg> => {
+  const call = async (tool: string, args: Msg = {}, gate: Msg = {}): Promise<Msg> => {
     const n = ++id
-    sock.receive({ t: 'call', id: n, tool, args, allow: ['https://shop.example'], session: { id: 'L1', name: 'codex', color: '#3b82f6' } })
+    sock.receive({ t: 'call', id: n, tool, args, allow: ['https://shop.example'], session: { id: 'L1', name: 'codex', color: '#3b82f6' }, ...gate })
     for (let i = 0; i < 400; i++) {
       const r = sock.sent.find((m) => m.t === 'result' && m.id === n)
       if (r) return r
@@ -561,5 +562,33 @@ describe('Direct, Compatible and Automatic', () => {
     const dir = new URL('../resources/browser-extension/', import.meta.url)
     const code = ['background.js', 'popup.js', 'lib/blockers.js', 'lib/mode.js', 'lib/input.js'].map((f) => fs.readFileSync(new URL(f, dir), 'utf8')).join('\n')
     expect([...code.matchAll(/management\.(\w+)/g)].map((m) => m[1])).toEqual(['get'])
+  })
+})
+
+describe('the always-ask list on this side', () => {
+  const gate = { allow: ['https://shop.example'], guard: { rules: ['*/login'], sites: [], pages: [] } }
+  it('does nothing on a listed page until the person said yes to it, and names the rule', async () => {
+    const r = await load()
+    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard'] })
+    expect((await r.call('navigate', { url: 'https://shop.example/' }, gate)).ok).toBe(true)
+    const [tab] = [...r.tabs.values()].filter((t) => t.url === 'https://shop.example/')
+    tab!.url = 'https://shop.example/login'
+    r.cdp.length = 0
+    for (const [tool, args] of [['snapshot', {}], ['text', {}], ['click', { ref: 'ref_1' }], ['type', { ref: 'ref_1', text: 'x' }], ['screenshot', {}], ['navigate', { url: 'https://shop.example/login' }], ['tabs', { action: 'new', url: 'https://shop.example/login' }]] as const) {
+      expect((await r.call(tool, args, gate)).error, tool).toMatchObject({ code: 'site_not_allowed', origin: 'https://shop.example', rule: '*/login' })
+    }
+    expect(r.cdp).toEqual([])
+    expect((await r.call('press_key', { key: 'Tab' }, { ...gate, guard: { ...gate.guard, pages: ['https://shop.example */login'] } })).ok).toBe(true)
+  })
+  it('lets the popup go back to asking, never the other way, and a web page neither', async () => {
+    const r = await load()
+    r.sock.receive({ t: 'sites', sites: 'all' })
+    await new Promise((res) => setTimeout(res, 10))
+    expect(await r.popup({ t: 'status' })).toMatchObject({ sites: 'all' })
+    const g = globalThis as Msg
+    g.chrome.runtime.onMessage.fns[0]({ t: 'askAgain' }, { id: 'ext', url: 'https://shop.example/', tab: { id: 100 } }, () => {})
+    expect(r.sock.sent.filter((m) => m.t === 'sites')).toEqual([])
+    await r.popup({ t: 'askAgain' })
+    expect(r.sock.sent.filter((m) => m.t === 'sites')).toEqual([{ t: 'sites', sites: 'ask' }])
   })
 })

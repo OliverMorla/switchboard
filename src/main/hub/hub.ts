@@ -115,7 +115,7 @@ import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, loca
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
-import { BrowserBridge, isBrowserMode, type BrowserLine } from './browser-bridge'
+import { BrowserBridge, isBrowserMode, isBrowserSites, type AskOptions, type BrowserLine, type SiteAnswer } from './browser-bridge'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
 import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
 import { fromStatusLine, lastCodexLimits, newestCodexLog, Spend, tail, worst } from './usage'
@@ -296,7 +296,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Usage of each sign-in (person, agent, account, side), as the agents report it. */
   private usage = new Map<string, UsageInfo & { personId: string }>()
   /** Risky steps waiting for an answer. */
-  private approvals = new Map<string, { info: ApprovalInfo; personId: string; token: string; done: (allow: boolean, why: string) => void }>()
+  private approvals = new Map<string, { info: ApprovalInfo; personId: string; token: string; done: (allow: boolean, why: string, wide?: boolean) => void }>()
   /** Phones and browsers that get notifications while Switchboard is closed. */
   private push: Push
   private spend!: Spend
@@ -439,9 +439,10 @@ export class Hub extends EventEmitter<HubEvents> {
     this.audit = new AuditLog(path.join(opts.dataDir, 'audit', 'audit.jsonl'))
     this.browser = new BrowserBridge(path.join(opts.dataDir, 'browser.json'), {
       enabled: () => this.config.data.options.browserControl,
-      ask: (line, origin) => {
+      trusts: (line) => line.personId === this.config.admin.id,
+      ask: (line, site, o) => {
         const s = this.sessions.get(line.id)
-        return s ? this.askApproval(s, 'browser', origin) : Promise.resolve({ allow: false, why: 'The line is gone.' })
+        return s ? this.askApproval(s, 'browser', site, undefined, o) : Promise.resolve({ allow: false, why: 'The line is gone.' })
       },
       log: (line, kind, text) => this.log(line?.personId ?? 'system', kind, text, line ? { sessionId: line.id } : {}),
       changed: () => this.hubSoon()
@@ -2237,7 +2238,7 @@ export class Hub extends EventEmitter<HubEvents> {
       sessions: me ? this.sessionList(me.id) : []
     })
     if (me) {
-      this.send(c, { t: 'approvals', list: this.approvalList(me.id) })
+      this.send(c, { t: 'approvals', list: this.approvalList(me.id, !!c.passkey) })
       this.send(c, { t: 'usage', list: this.usageList(me.id) })
     }
   }
@@ -2722,11 +2723,31 @@ export class Hub extends EventEmitter<HubEvents> {
         if (typeof m.id === 'string' && isBrowserMode(m.mode) && !this.browser.setMode(m.id, m.mode)) this.send(c, { t: 'notice', message: 'That browser isn’t connected. Open Chrome, then choose again.' })
         return
       }
+      case 'browserSites': {
+        this.requireAdmin(c)
+        this.requireLocal(c)
+        if (typeof m.id !== 'string' || !isBrowserSites(m.sites)) return
+        const r = this.browser.setSites(m.id, m.sites)
+        if (r.error) this.send(c, { t: 'notice', message: r.error })
+        if (r.notify) this.notify('security', r.notify)
+        return
+      }
+      case 'browserAlwaysAsk': {
+        this.requireAdmin(c)
+        this.requireLocal(c)
+        if (m.list !== null && !Array.isArray(m.list)) return
+        const r = this.browser.setAlwaysAsk(m.list)
+        if (r.notify) this.notify('security', r.notify)
+        return this.send(c, { t: 'done', rid: num(m.rid, 0), message: r.bad.length ? `Not a site or a page: ${r.bad.slice(0, 3).join(', ')}. Nothing was saved.` : 'Saved.', id: r.bad.length ? undefined : 'ok' })
+      }
       case 'approve': {
         const a = typeof m.id === 'string' ? this.approvals.get(m.id) : undefined
         if (!a || a.personId !== me.id) return this.send(c, { t: 'notice', message: 'That step was already answered.' })
+        // Every site at once, and only where it was offered; a passkey session gives single sites (design.md 8.2).
+        const wide = m.allow === true && m.scope === 'line'
+        if (wide && (!a.info.wide || c.passkey)) return this.send(c, { t: 'notice', message: 'Sign in with your PIN to allow every site for a line, or allow this one.' })
         this.log(me.id, 'approval', `${m.allow ? 'Allowed' : 'Denied'} @${a.info.line}: ${a.info.command.slice(0, 120)}`, { sessionId: a.info.sessionId, by: c })
-        return a.done(!!m.allow, m.allow ? '' : 'You said no in Switchboard.')
+        return a.done(!!m.allow, m.allow ? '' : 'You said no in Switchboard.', wide)
       }
       case 'historySearch': {
         const ids = this.historyScope(me, !!m.everyone)
@@ -3223,7 +3244,7 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'refresh': {
         const me = this.person(c)
         this.send(c, { t: 'sessions', sessions: this.sessionList(me.id) })
-        this.send(c, { t: 'approvals', list: this.approvalList(me.id) })
+        this.send(c, { t: 'approvals', list: this.approvalList(me.id, !!c.passkey) })
         return this.send(c, { t: 'done', rid: num(m.rid, 0) })
       }
       case 'specs':
@@ -5219,33 +5240,38 @@ export class Hub extends EventEmitter<HubEvents> {
     }
   }
 
-  private approvalList(personId: string): ApprovalInfo[] {
-    return [...this.approvals.values()].filter((a) => a.personId === personId).map((a) => a.info)
+  /** What's waiting for this person; `passkey`: for a session a passkey opened, which can't allow every site. */
+  private approvalList(personId: string, passkey = false): ApprovalInfo[] {
+    return [...this.approvals.values()].filter((a) => a.personId === personId).map((a) => (passkey ? { ...a.info, wide: undefined } : a.info))
+  }
+
+  private sendApprovals(personId: string): void {
+    for (const c of this.clients) if (c.personId === personId) this.send(c, { t: 'approvals', list: this.approvalList(personId, !!c.passkey) })
   }
 
   /** Hold a risky step until you answer on any device (or Telegram); no answer in time means no. */
-  private askApproval(s: Session, rule: ApprovalKind, command: string, waitSeconds?: number): Promise<{ allow: boolean; why: string }> {
+  private askApproval(s: Session, rule: ApprovalKind, command: string, waitSeconds?: number, o?: AskOptions): Promise<SiteAnswer> {
     const ms = Math.min(this.config.data.options.approvals.minutes * 60, waitSeconds ?? Infinity) * 1000
     const span = ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
     const id = newId()
     const now = Date.now()
-    const info: ApprovalInfo = { id, sessionId: s.id, line: s.name, project: s.project?.name, rule, command: command.slice(0, 4000), at: now, until: now + ms }
+    const info: ApprovalInfo = { id, sessionId: s.id, line: s.name, project: s.project?.name, rule, command: command.slice(0, 4000), reason: o?.reason, wide: o?.wide || undefined, at: now, until: now + ms }
     const label = rule === 'browser' ? 'Chrome' : APPROVAL_RULES[rule].label
     const asks = rule === 'browser' ? `wants to use ${command.slice(0, 300)} in Chrome` : `wants to run (${label})`
     this.log(s.personId, 'approval', rule === 'browser' ? `@${s.name} asked to use ${command.slice(0, 160)} in Chrome` : `@${s.name} asked to run (${label}): ${command.slice(0, 160)}`, { sessionId: s.id })
     return new Promise((resolve) => {
       const timer = setTimeout(() => done(false, `No answer within ${span}, so Switchboard said no.`), ms)
-      const done = (allow: boolean, why: string): void => {
+      const done = (allow: boolean, why: string, wide = false): void => {
         if (!this.approvals.delete(id)) return
         clearTimeout(timer)
         s.setAgentStep('')
-        this.toPerson(s.personId, { t: 'approvals', list: this.approvalList(s.personId) })
-        resolve({ allow, why })
+        this.sendApprovals(s.personId)
+        resolve({ allow, why, wide })
       }
       this.approvals.set(id, { info, personId: s.personId, token: newToken(), done })
       s.setAgentStep(rule === 'browser' ? `Waiting for your OK to use ${command.slice(0, 60)}` : `Waiting for your OK: ${label.toLowerCase()}`)
-      this.toPerson(s.personId, { t: 'approvals', list: this.approvalList(s.personId) })
-      this.notify('attention', `✋ @${s.name} ${asks}${s.project ? ` (${s.project.name})` : ''}:\n${command.slice(0, 600)}`, s, [
+      this.sendApprovals(s.personId)
+      this.notify('attention', `✋ @${s.name} ${asks}${s.project ? ` (${s.project.name})` : ''}:\n${command.slice(0, 600)}${o?.reason ? `\n${o.reason}` : ''}`, s, [
         [
           { text: 'Allow', data: `appr:${id}:y` },
           { text: 'Deny', data: `appr:${id}:n` }

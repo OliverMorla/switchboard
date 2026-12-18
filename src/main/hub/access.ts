@@ -30,6 +30,9 @@ export const PIN_SESSION_ONLY = new Set<ClientMsg['t']>([
   'browserPair',
   'browserForget',
   'browserMode',
+  // Every site without asking, and what still asks.
+  'browserSites',
+  'browserAlwaysAsk',
   // Agents and what lines run
   'saveProfiles',
   'remoteAdd',

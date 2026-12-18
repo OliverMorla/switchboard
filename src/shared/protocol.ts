@@ -340,6 +340,10 @@ export interface ApprovalInfo {
   rule: ApprovalKind
   /** What the agent wants to run (for `browser`, the site: https://shop.example). */
   command: string
+  /** For `browser`: why it asks although all sites are allowed. */
+  reason?: string
+  /** For `browser`: this device may also allow every site, for this line. */
+  wide?: boolean
   at: number
   /** When it's denied by itself. */
   until: number
@@ -1170,6 +1174,9 @@ export interface RemoteStatus {
  */
 export type BrowserMode = 'auto' | 'direct' | 'compatible'
 
+/** `ask`: a line asks for each site. `all`: it may use any site without asking, except the always-ask list. */
+export type BrowserSites = 'ask' | 'all'
+
 /** The last page where Chrome refused real input, and whose extensions were in the way. */
 export interface BrowserBlocked {
   site: string
@@ -1188,7 +1195,14 @@ export interface BrowserInfo {
     /** Known while it's connected: the extension keeps it. Missing from an extension older than modes. */
     mode?: BrowserMode
     blocked?: BrowserBlocked
+    sites: BrowserSites
+    /** Connected, with an extension new enough to check the always-ask list. */
+    canAllowAll: boolean
   }[]
+  /** What still asks when all sites are allowed (resources/browser-extension/lib/always.js has the rules' forms). */
+  alwaysAsk: string[]
+  /** It differs from the default. */
+  alwaysAskEdited: boolean
   /** The code to type into the extension's popup, while pairing is open. */
   pairing?: { code: string; until: number }
   /** Where the extension's folder is on this computer, for Load unpacked. */
@@ -1605,12 +1619,16 @@ export type ClientMsg =
       }
     }
   /** Your answer to a risky step (from any of your devices). */
-  | { t: 'approve'; id: string; allow: boolean }
+  /** `scope: 'line'` (a site in Chrome, where `wide` was offered): every site, until the line ends. */
+  | { t: 'approve'; id: string; allow: boolean; scope?: 'line' }
   /** Chrome extension: show a pairing code, take it back, or forget a paired browser (managing profile, this computer). */
   | { t: 'browserPair'; action: 'start' | 'cancel' }
   | { t: 'browserForget'; id: string }
   /** How a connected browser takes agents' input (managing profile, this computer). */
   | { t: 'browserMode'; id: string; mode: BrowserMode }
+  /** Whether lines ask for each site there, and the list that always asks (`null`: the default). Managing profile, this computer, PIN. */
+  | { t: 'browserSites'; id: string; sites: BrowserSites }
+  | { t: 'browserAlwaysAsk'; rid: number; list: string[] | null }
   /** Notifications on this device while Switchboard is closed (Web Push). */
   | { t: 'pushSubscribe'; rid: number; sub: { endpoint: string; keys: { p256dh: string; auth: string } }; device: string }
   | { t: 'pushDevices'; rid: number }

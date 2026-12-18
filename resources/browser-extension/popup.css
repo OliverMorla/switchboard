@@ -226,6 +226,7 @@ button.danger {
   flex-wrap: wrap;
 }
 .blocked button {
+  align-self: flex-start;
   height: auto;
   min-height: 36px;
   padding: 8px 14px;

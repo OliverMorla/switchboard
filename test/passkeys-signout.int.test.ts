@@ -306,4 +306,31 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     expect(hub.config.data.screenForgetAll).toBeUndefined()
     // Two resets, each a few seconds of the hub refreshing its remote links.
   }, 30000)
+
+  it('lets Face ID allow one site in Chrome, but every site for a line only with the PIN', async () => {
+    const h = hub as unknown as { askApproval(s: object, rule: string, what: string, wait: undefined, o: object): Promise<{ allow: boolean; wide?: boolean }>; browser: { setAlwaysAsk(l: string[] | null): { notify?: string } } }
+    const line = { id: 'eeeeeeeeee', name: 'codex', personId: ada, setAgentStep: () => {} }
+    const byPin = await signedIn()
+    const a = await addKey(byPin)
+    const face = await faceId(a)
+    const first = h.askApproval(line, 'browser', 'https://shop.example', undefined, { wide: true })
+    const seen = await until(() => face.msgs.findLast((m) => m.t === 'approvals' && m.list.length === 1) as Extract<HubMsg, { t: 'approvals' }> | undefined)
+    expect(seen.list[0]!.wide).toBeUndefined()
+    const offered = await until(() => byPin.msgs.findLast((m) => m.t === 'approvals' && m.list.length === 1) as Extract<HubMsg, { t: 'approvals' }> | undefined)
+    expect(offered.list[0]!.wide).toBe(true)
+    const id = seen.list[0]!.id
+    expect((await face.ask('notice', { t: 'approve', id, allow: true, scope: 'line' })).message).toMatch(/Sign in with your PIN/)
+    face.send({ t: 'approve', id, allow: true })
+    expect(await first).toMatchObject({ allow: true, wide: false })
+    // With the PIN, and only where it was offered.
+    const second = h.askApproval(line, 'browser', 'https://news.example', undefined, { wide: true })
+    const id2 = (await until(() => byPin.msgs.findLast((m) => m.t === 'approvals' && m.list[0]?.command === 'https://news.example') as Extract<HubMsg, { t: 'approvals' }> | undefined)).list[0]!.id
+    byPin.send({ t: 'approve', id: id2, allow: true, scope: 'line' })
+    expect(await second).toMatchObject({ allow: true, wide: true })
+    // The standing setting and its list: not for Face ID, nor for any device but the computer itself.
+    expect((await face.ask('error', { t: 'browserSites', id: 'b1', sites: 'all' })).message).toMatch(/Sign in with your PIN/)
+    expect((await byPin.ask('error', { t: 'browserAlwaysAsk', rid: 900, list: [] })).message).toMatch(/hub machine/)
+    await remove(byPin, a)
+  })
+
 })

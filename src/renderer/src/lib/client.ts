@@ -2,6 +2,7 @@ import {
   CLOSE_UNAUTHORIZED,
   type ActivityEntry,
   type BrowserMode,
+  type BrowserSites,
   type ClientMsg,
   type GitRefs,
   type HistoryHit,
@@ -730,11 +731,14 @@ class HubClient {
   dismissLimit = (id: string): void => this.send({ t: 'dismissLimit', id })
   switchModel = (id: string): void => this.send({ t: 'switchModel', id })
   /** Your answer to a risky step. */
-  approve = (id: string, allow: boolean): void => this.send({ t: 'approve', id, allow })
+  approve = (id: string, allow: boolean, scope?: 'line'): void => this.send({ t: 'approve', id, allow, scope })
   /** Switchboard's Chrome extension: show or take back the pairing code, or forget a paired browser. */
   browserPair = (action: 'start' | 'cancel'): void => this.send({ t: 'browserPair', action })
   browserForget = (id: string): void => this.send({ t: 'browserForget', id })
   browserMode = (id: string, mode: BrowserMode): void => this.send({ t: 'browserMode', id, mode })
+  browserSites = (id: string, sites: BrowserSites): void => this.send({ t: 'browserSites', id, sites })
+  /** `id: 'ok'` in the answer: saved; else the message says what's wrong. */
+  browserAlwaysAsk = (list: string[] | null): Promise<{ message?: string; id?: string } | null> => this.request((rid) => ({ t: 'browserAlwaysAsk', rid, list }))
   removeShot = (id: string, shotId: string): void => this.send({ t: 'removeShot', id, shotId })
 
   /** A line's live conversation arrives here (lib/feed.ts). */

@@ -5,6 +5,7 @@ import { hub } from '@/lib/client'
 import { openOutside } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
 import { BrowserModes } from './BrowserModes'
+import { AlwaysAsk, BrowserSites } from './BrowserSites'
 import { PauseIdleRow } from './SettingsMore'
 import { Row, Section, Switch } from './ui'
 import { FindProjects } from './FindProjects'
@@ -409,7 +410,7 @@ function ChromeExtension({ admin }: { admin: boolean }) {
     <div className="flex flex-col gap-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <Row
         label="Let agents use Chrome"
-        hint="With the Switchboard extension, agents read and use pages in their own tab group of the Chrome you’re signed in to, also while it’s minimized. You allow each site once per line, a bar on the page says who is driving and has a Stop button, and every action is in Activity."
+        hint="With the Switchboard extension, agents read and use pages in their own tab group of the Chrome you’re signed in to, also while it’s minimized. You allow each site once per line, or all of them below; a bar on the page says who is driving and has a Stop button, and every action is in Activity."
       >
         <Switch label="Let agents use Chrome" on={!!info?.options.browserControl} disabled={!admin} onChange={(v) => hub.setOptions({ browserControl: v })} />
       </Row>
@@ -446,11 +447,13 @@ function ChromeExtension({ admin }: { admin: boolean }) {
                   <Trash2 size={13} /> Remove
                 </button>
               </div>
+              <BrowserSites browser={x} disabled={!admin} />
               <BrowserModes browser={x} disabled={!admin} />
             </li>
           ))}
         </ul>
       )}
+      {b.browsers.length > 0 && <AlwaysAsk info={b} disabled={!admin} />}
       <div aria-live="polite">
         {pairing ? (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-[10px] bg-raise-2/60 px-4 py-3">

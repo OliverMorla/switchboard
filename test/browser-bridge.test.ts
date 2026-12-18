@@ -2,9 +2,10 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { BrowserBridge, auditText, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
+import * as ext2 from '../resources/browser-extension/lib/always.js'
 import * as ext from '../resources/browser-extension/lib/proto.js'
 
 const EXT = `chrome-extension://${'a'.repeat(32)}`
@@ -18,7 +19,9 @@ interface Rig {
   port: number
   asks: string[]
   logs: string[]
-  set: { answer: boolean; enabled: boolean; now: number }
+  set: { answer: boolean; wide: boolean; trusts: boolean; enabled: boolean; now: number }
+  /** What each prompt said besides the site. */
+  why: { reason?: string; wide: boolean }[]
   file: string
 }
 
@@ -32,15 +35,18 @@ async function rig(): Promise<Rig> {
   const file = path.join(dir, 'browser.json')
   const asks: string[] = []
   const logs: string[] = []
-  const set = { answer: true, enabled: true, now: 1_000_000 }
+  const set = { answer: true, wide: false, trusts: true, enabled: true, now: 1_000_000 }
+  const why: Rig['why'] = []
   const bridge = new BrowserBridge(
     file,
     {
       enabled: () => set.enabled,
-      ask: async (_l, origin) => {
+      ask: async (_l, origin, o) => {
         asks.push(origin)
-        return { allow: set.answer, why: set.answer ? '' : 'You said no.' }
+        why.push(o)
+        return { allow: set.answer, why: set.answer ? '' : 'You said no.', wide: set.wide }
       },
+      trusts: () => set.trusts,
       log: (_l, _k, t) => logs.push(t),
       changed: () => {}
     },
@@ -50,7 +56,7 @@ async function rig(): Promise<Rig> {
   server.on('upgrade', (req, socket, head) => bridge.upgrade(req, socket, head))
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   open.push({ close: () => (bridge.close(), server.close()) })
-  return { bridge, port: (server.address() as { port: number }).port, asks, logs, set, file }
+  return { bridge, port: (server.address() as { port: number }).port, asks, why, logs, set, file }
 }
 
 /** A stand-in for the extension: a socket, what it received, and a way to wait for a message. */
@@ -84,9 +90,9 @@ async function extension(port: number, origin = EXT) {
   return { ws, got, next, send, closedWith, answer }
 }
 
-async function paired(r: Rig) {
+async function paired(r: Rig, can: string[] = ['guard']) {
   const e = await extension(r.port)
-  e.send({ t: 'hello', v: 1 })
+  e.send({ t: 'hello', v: 1, can })
   await e.next('unpaired')
   const { code } = r.bridge.startPairing()
   e.send({ t: 'pair', code, name: 'Chrome on Windows' })
@@ -462,5 +468,192 @@ describe('how a browser takes input', () => {
     expect(formatResult('click', reply('compatible', 'Page script.')).text).toBe('Clicked ref_5. Page script.')
     expect(auditText(line, 'click', { ref: 'ref_5' }, 'https://shop.example', reply('direct'))).toMatch(/real input/)
     expect(auditText(line, 'click', { ref: 'ref_5' }, 'https://shop.example', reply('compatible'))).toMatch(/page script/)
+  })
+})
+
+describe('which sites a line may use', () => {
+  /** An extension that does what background.js does: checks each call's page against the hub's gate. */
+  async function browsing(r: Rig, can?: string[]) {
+    const p = await paired(r, can)
+    const at = { url: 'about:blank' }
+    const calls: Msg[] = []
+    p.e.answer((m) => {
+      calls.push(m)
+      const go = m.tool === 'navigate' ? m.args.url : at.url
+      const no = ext2.makeGate(m.allow, m.guard).refuses(go)
+      if (no) return { ok: false, error: { code: 'site_not_allowed', ...no } }
+      at.url = go
+      return { ok: true, data: { url: go, title: 'T', tree: '', done: 'Clicked.' } }
+    })
+    const go = (url: string, l = line) => r.bridge.call(l, 'navigate', { url })
+    const click = (l = line) => r.bridge.call(l, 'click', { ref: 'ref_1' })
+    return { ...p, at, calls, go, click }
+  }
+
+  it('asks for each site until the person allows all; then only the always-ask list asks, and Activity has every site', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    expect(r.bridge.info().browsers[0]).toMatchObject({ sites: 'ask', canAllowAll: true })
+    await b.go('https://shop.example/')
+    expect(r.asks).toEqual(['https://shop.example'])
+    expect(r.why[0]).toEqual({ reason: undefined, wide: true })
+
+    expect(r.bridge.setSites(b.id, 'all').notify).toMatch(/every site.*without asking, except your always-ask list/)
+    await vi.waitFor(() => expect(b.e.got.findLast((m) => m.t === 'sites')).toEqual({ t: 'sites', sites: 'all' }))
+    // Asked for twice: no second notice.
+    expect(r.bridge.setSites(b.id, 'all')).toEqual({})
+    for (const u of ['https://news.example/', 'https://docs.example/a', 'https://docs.example/b']) expect((await b.go(u)).ok, u).toBe(true)
+    expect(r.asks).toHaveLength(1)
+    expect(r.logs.filter((l) => /without asking \(all sites allowed\)/.test(l))).toHaveLength(2)
+
+    expect((await b.go('https://www.paypal.com/send')).ok).toBe(true)
+    expect(r.asks.at(-1)).toBe('https://www.paypal.com')
+    expect(r.why.at(-1)).toEqual({ reason: 'paypal.com is on your always-ask list.', wide: false })
+    await b.go('https://www.paypal.com/other')
+    expect(r.asks).toHaveLength(2)
+    // Browser pages, stores and Google sign-in stay out, allowed or not.
+    for (const u of ['chrome://settings', 'https://accounts.google.com/', 'https://chromewebstore.google.com/']) expect((await b.go(u)).ok, u).toBe(false)
+    expect(r.asks).toHaveLength(2)
+  })
+
+  it('asks when a click, not an address, led to a listed page, and a yes covers those pages only', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    r.bridge.setSites(b.id, 'all')
+    await b.go('https://github.com/acme/app')
+    b.at.url = 'https://github.com/settings/keys'
+    r.set.answer = false
+    expect(await b.click()).toMatchObject({ ok: false, text: expect.stringMatching(/didn’t allow https:\/\/github.com/) })
+    expect(r.asks).toEqual(['https://github.com/settings'])
+    r.set.answer = true
+    expect((await b.click()).ok).toBe(true)
+    expect((await b.click()).ok).toBe(true)
+    expect(r.asks).toHaveLength(2)
+    b.at.url = 'https://github.com/login'
+    expect((await b.click()).ok).toBe(true)
+    expect(r.asks.at(-1)).toBe('https://github.com/login')
+    // Nothing was done on the page before the yes: the extension refused the first try.
+    expect(b.calls.filter((m) => m.tool === 'click').every((m) => m.guard)).toBe(true)
+  })
+
+  it('keeps asking with an extension too old to check the list, whatever was chosen', async () => {
+    const r = await rig()
+    const b = await browsing(r, [])
+    expect(r.bridge.setSites(b.id, 'all').error).toMatch(/Press Reload/)
+    expect(r.bridge.info().browsers[0]).toMatchObject({ sites: 'ask', canAllowAll: false })
+    // Chosen with a newer one, then an older one connects.
+    const j = JSON.parse(fs.readFileSync(r.file, 'utf8'))
+    j.browsers[0].sites = 'all'
+    fs.writeFileSync(r.file, JSON.stringify(j))
+    const host = { enabled: () => true, trusts: () => true, log: () => {}, changed: () => {}, ask: async (_l: BrowserLine, s: string) => (asked.push(s), { allow: false, why: '' }) }
+    const asked: string[] = []
+    const again = new BrowserBridge(r.file, host)
+    expect(again.info().browsers[0]!.sites).toBe('all')
+    await again.call(line, 'navigate', { url: 'https://shop.example/' })
+    expect(asked).toEqual(['https://shop.example'])
+    again.close()
+  })
+
+  it('allows every site for one line from its prompt, until it ends', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    r.set.wide = true
+    await b.go('https://shop.example/')
+    r.set.wide = false
+    await b.go('https://news.example/')
+    expect(r.asks).toEqual(['https://shop.example'])
+    expect(r.logs.join('\n')).toMatch(/Allowed @codex every site/)
+    await b.go('https://shop.example/login')
+    expect(r.asks).toEqual(['https://shop.example', 'https://shop.example/login'])
+    // Another line, and the same one after it ended, ask for themselves.
+    await b.go('https://news.example/', { ...line, id: 'L2', name: 'claude' })
+    expect(r.asks).toHaveLength(3)
+    r.bridge.endLine(line.id)
+    await b.go('https://news.example/')
+    expect(r.asks).toHaveLength(4)
+  })
+
+  it('“All sites, this line” on the way to a listed page still asks about that page', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    r.set.wide = true
+    expect((await b.go('https://shop.example/login')).ok).toBe(true)
+    expect(r.asks).toEqual(['https://shop.example', 'https://shop.example/login'])
+    expect(r.why[1]).toEqual({ reason: '*/login is on your always-ask list.', wide: false })
+  })
+
+  it('Stop outlasts “all sites”: that line asks again, until it’s allowed every site from a prompt', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    r.bridge.setSites(b.id, 'all')
+    await b.go('https://news.example/')
+    b.e.send({ t: 'stopped', session: line.id, by: 'user' })
+    await expect.poll(() => r.logs.some((l) => /Stopped @codex/.test(l))).toBe(true)
+    expect((await b.go('https://news.example/')).text).toMatch(/pressed Stop/)
+    await b.go('https://news.example/')
+    await b.go('https://docs.example/')
+    expect(r.asks).toEqual(['https://news.example', 'https://docs.example'])
+    expect(r.why.at(-1)!.wide).toBe(true)
+    r.bridge.stopAll()
+    r.set.wide = true
+    await b.go('https://docs.example/')
+    expect(r.asks).toHaveLength(3)
+    await b.go('https://other.example/')
+    expect(r.asks).toHaveLength(3)
+  })
+
+  it('covers the managing profile’s lines only, and offers others no “all sites”', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    r.bridge.setSites(b.id, 'all')
+    r.set.trusts = false
+    await b.go('https://news.example/')
+    expect(r.asks).toEqual(['https://news.example'])
+    expect(r.why[0]!.wide).toBe(false)
+  })
+
+  it('goes back to asking from Settings or the popup; the popup can’t allow all', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    b.e.send({ t: 'sites', sites: 'all' })
+    b.e.send({ t: 'ping' })
+    await b.e.next('pong')
+    expect(r.bridge.info().browsers[0]!.sites).toBe('ask')
+    r.bridge.setSites(b.id, 'all')
+    await b.go('https://news.example/')
+    b.e.send({ t: 'sites', sites: 'ask' })
+    await expect.poll(() => r.bridge.info().browsers[0]!.sites).toBe('ask')
+    await b.go('https://news.example/')
+    expect(r.asks).toEqual(['https://news.example'])
+    expect(JSON.parse(fs.readFileSync(r.file, 'utf8')).browsers[0].sites).toBeUndefined()
+    // A line given every site from its prompt asks again too.
+    r.set.wide = true
+    await b.go('https://docs.example/')
+    r.set.wide = false
+    r.bridge.setSites(b.id, 'all')
+    r.bridge.setSites(b.id, 'ask')
+    await b.go('https://other.example/')
+    expect(r.asks).toEqual(['https://news.example', 'https://docs.example', 'https://other.example'])
+  })
+
+  it('edits the list: keeps changes over a restart, says when something came off, saves nothing with a line it can’t read', async () => {
+    const r = await rig()
+    const b = await browsing(r)
+    const list = r.bridge.info().alwaysAsk
+    expect(r.bridge.setAlwaysAsk([...list, 'https://www.MyBank.example/']).notify).toBeUndefined()
+    expect(r.bridge.info()).toMatchObject({ alwaysAskEdited: true, alwaysAsk: expect.arrayContaining(['mybank.example']) })
+    expect(r.bridge.setAlwaysAsk(['paypal.com', 'not a site']).bad).toEqual(['not a site'])
+    expect(r.bridge.info().alwaysAsk).toContain('chase.com')
+    expect(r.bridge.setAlwaysAsk([...list, 'mybank.example'].filter((x) => x !== 'venmo.com')).notify).toMatch(/took off venmo.com/)
+    const again = new BrowserBridge(r.file, { enabled: () => true, trusts: () => true, log: () => {}, changed: () => {}, ask: async () => ({ allow: false, why: '' }) })
+    expect(again.info().alwaysAsk).toContain('mybank.example')
+    expect(again.info().alwaysAsk).not.toContain('venmo.com')
+    again.close()
+    r.bridge.setSites(b.id, 'all')
+    await b.go('https://mybank.example/')
+    await b.go('https://venmo.com/')
+    expect(r.asks).toEqual(['https://mybank.example'])
+    r.bridge.setAlwaysAsk(null)
+    expect(r.bridge.info()).toMatchObject({ alwaysAskEdited: false, alwaysAsk: list })
   })
 })
