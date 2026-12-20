@@ -18,18 +18,90 @@ const LOAD_MS = 30_000
 /** How long after an agent's action a tab that opens still counts as opened by it. */
 const OPENS_MS = 8_000
 
-/** `sites`: Switchboard's word on whether agents ask for each site here (`ask`) or not (`all`). */
-const status = { state: 'connecting', error: '', name: '', sites: 'ask' }
+/**
+ * What the popup shows. `sites`: Switchboard's word on whether agents ask for each site here (`ask`)
+ * or not (`all`). `profile`: which Chrome profile and account Switchboard knows this browser as.
+ */
+const status = { state: 'connecting', error: '', name: '', sites: 'ask', profile: null, machine: '' }
 let ws = null
+/** The connection being set up: every caller waits on the same one, so Chrome's start events open one socket. */
+let opening = null
 let retry = 0
 let retryTimer = null
 let heartbeat = null
+/** When this worker started: windows Chrome opened with it count as opened by Switchboard's launch. */
+const startedAt = Date.now()
+/** Windows opened since, with when: a window a launch opens in a profile that was already running. */
+const opened = new Map()
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * What happened to the connection lately, for the popup's Copy diagnostics: the last 200 events in
+ * memory (gone when Chrome stops the worker). Codes, counts and timings only: never a token, an
+ * email, a page address or what was typed.
+ */
+const trail = []
+function diag(e, more) {
+  trail.push({ at: Date.now(), e, ...more })
+  if (trail.length > 200) trail.shift()
+}
+
 async function settings() {
-  const s = await chrome.storage.local.get(['port', 'enabled', 'browserId', 'token', 'mode'])
-  return { port: Number(s.port) || DEFAULT_PORT, enabled: s.enabled !== false, browserId: s.browserId, token: s.token, mode: modeOf(s.mode) }
+  const s = await chrome.storage.local.get(['port', 'enabled', 'mode'])
+  return { port: Number(s.port) || DEFAULT_PORT, enabled: s.enabled !== false, mode: modeOf(s.mode) }
+}
+
+const MAX_PAIRINGS = 8
+const validPairing = (p) => p && typeof p.id === 'string' && typeof p.token === 'string' && p.id && p.token
+
+/**
+ * This browser's pairings, newest first: one per Switchboard it paired with (yours, a test one), so
+ * another Switchboard on the same port can't make it forget yours. Kept in the extension's own
+ * storage, which web pages can't read. The one pairing of older versions moves in here.
+ */
+async function pairings() {
+  const s = await chrome.storage.local.get(['pairings', 'browserId', 'token'])
+  let list = Array.isArray(s.pairings) ? s.pairings.filter(validPairing).map(({ id, token }) => ({ id, token })) : []
+  if (s.browserId && s.token) {
+    if (!list.some((p) => p.id === s.browserId)) list = [{ id: s.browserId, token: s.token }, ...list]
+    await chrome.storage.local.set({ pairings: list })
+    await chrome.storage.local.remove(['browserId', 'token'])
+  }
+  return list
+}
+
+async function keepPairing(id, token) {
+  const list = (await pairings()).filter((p) => p.id !== id)
+  await chrome.storage.local.set({ pairings: [{ id, token }, ...list].slice(0, MAX_PAIRINGS) })
+}
+
+async function dropPairing(id) {
+  const list = await pairings()
+  if (list.some((p) => p.id === id)) await chrome.storage.local.set({ pairings: list.filter((p) => p.id !== id) })
+}
+
+/** A random id for this profile's copy of the extension: it lets Switchboard know it's the same profile when it pairs again. */
+async function installId() {
+  const { install } = await chrome.storage.local.get(['install'])
+  if (typeof install === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(install)) return install
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  const id = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  await chrome.storage.local.set({ install: id })
+  return id
+}
+
+/**
+ * The profile's primary Google account, as Chrome itself reports it (identity.getProfileUserInfo;
+ * needs `identity.email`). Empty when nobody is signed in to Chrome. Goes only to Switchboard here.
+ */
+async function account() {
+  try {
+    const a = await chrome.identity?.getProfileUserInfo?.({ accountStatus: 'ANY' })
+    return a?.email || a?.id ? { email: String(a.email ?? '').slice(0, 320), id: String(a.id ?? '').slice(0, 64) } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 // ── How input goes in (Automatic, Direct, Compatible) ───────────────────────
@@ -142,7 +214,12 @@ class Refusal extends Error {
 // ── Connection to the hub ───────────────────────────────────────────────────
 
 function send(m) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
+  to(ws, m)
+}
+
+/** Answers go back on the socket the question came on, never a newer one. */
+function to(sock, m) {
+  if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(m))
 }
 
 function setStatus(state, error = '') {
@@ -155,19 +232,30 @@ async function badge() {
   const driving = new Set([...attached.values()].map((a) => a.session)).size
   await chrome.action.setBadgeBackgroundColor({ color: '#c2410c' })
   await chrome.action.setBadgeText({ text: driving ? String(driving) : status.state === 'ready' ? '' : '!' })
-  await chrome.action.setTitle({ title: driving ? `Switchboard: ${driving} agent${driving === 1 ? '' : 's'} driving` : status.state === 'ready' ? 'Switchboard: connected' : 'Switchboard: not connected' })
+  const who = status.profile?.name ? ` (${status.profile.name})` : ''
+  await chrome.action.setTitle({ title: driving ? `Switchboard${who}: ${driving} agent${driving === 1 ? '' : 's'} driving` : status.state === 'ready' ? `Switchboard${who}: connected` : 'Switchboard: not connected' })
 }
 
-function later() {
+function later(ms) {
   clearTimeout(retryTimer)
-  const wait = [1, 2, 5, 10, 20, 30][Math.min(retry++, 5)] * 1000
+  const wait = ms ?? [1, 2, 5, 10, 20, 30][Math.min(retry++, 5)] * 1000
   retryTimer = setTimeout(() => void connect(), wait)
 }
 
-async function connect() {
-  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return
+const live = (sock) => sock && (sock.readyState === WebSocket.CONNECTING || sock.readyState === WebSocket.OPEN)
+
+/** Connect to Switchboard, unless a connection is open or on its way. Safe to call from every event. */
+function connect() {
+  if (live(ws)) return Promise.resolve()
+  opening ??= dial().finally(() => (opening = null))
+  return opening
+}
+
+async function dial() {
   clearTimeout(retryTimer)
-  const s = await settings()
+  const [s, list, install, acct] = await Promise.all([settings(), pairings(), installId(), account()])
+  if (live(ws)) return
+  diag('dial', { port: s.port, pairings: list.length, account: !!acct })
   if (status.state !== 'unpaired') setStatus('connecting', status.error)
   let sock
   try {
@@ -177,71 +265,127 @@ async function connect() {
     return later()
   }
   ws = sock
+  sock.openedAt = Date.now()
   sock.onopen = () => {
+    diag('open', { ms: Date.now() - sock.openedAt })
     retry = 0
-    sock.send(JSON.stringify({ t: 'hello', v: PROTOCOL, id: s.browserId, ext: chrome.runtime.getManifest().version, can: ['guard'] }))
+    // `id`: what Switchboard before profiles reads; `ids`: every pairing, for it to find its own.
+    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles'] })
     clearInterval(heartbeat)
-    heartbeat = setInterval(() => send({ t: 'ping' }), 20_000)
+    heartbeat = setInterval(() => to(sock, { t: 'ping' }), 20_000)
   }
   sock.onmessage = (e) => {
+    // A socket that was replaced has nothing more to say.
+    if (ws !== sock) return
     let m
     try {
       m = JSON.parse(e.data)
     } catch {
       return
     }
-    void onHub(m)
+    void onHub(m, sock)
   }
   sock.onclose = (e) => {
-    if (ws === sock) ws = null
+    if (ws !== sock) return
+    diag('close', { code: e.code, after: Date.now() - sock.openedAt })
+    ws = null
     clearInterval(heartbeat)
     if (e.code === 4401) {
-      // The hub forgot this browser, or the pairing didn't check out: pair again.
-      void chrome.storage.local.remove(['browserId', 'token'])
-      setStatus('unpaired', 'Switchboard doesn’t know this browser any more. Pair it again.')
-    } else if (e.code === 4426) setStatus('offline', 'Switchboard and this extension are different versions. Update both.')
+      // The proof didn't check out. The pairing stays: a Switchboard that doesn't know this browser
+      // (another one on this port) can't make it forget the one that does. Pairing again replaces it.
+      setStatus('unpaired', 'Switchboard didn’t accept this browser’s pairing. If you removed it in Switchboard, pair it again.')
+    } else if (e.code === 4403) setStatus('unpaired', 'Switchboard removed this browser. Pair it again to use it.')
+    else if (e.code === 4426) setStatus('offline', 'Switchboard and this extension are different versions. Update both.')
     else if (status.state !== 'unpaired') setStatus('offline', 'Switchboard isn’t running on this computer, or uses another port.')
     later()
   }
 }
 
-async function onHub(m) {
+async function onHub(m, sock) {
   switch (m.t) {
     case 'challenge': {
-      const s = await settings()
-      if (!s.token) return setStatus('unpaired')
-      return send({ t: 'auth', mac: await macFor(s.token, String(m.nonce)) })
+      // A Switchboard that knows profiles says which pairing it found; an older one asks for the first.
+      const list = await pairings()
+      const p = (typeof m.id === 'string' && list.find((x) => x.id === m.id)) || (m.id === undefined ? list[0] : undefined)
+      diag('challenge', { known: !!p })
+      if (!p) return setStatus('unpaired')
+      sock.pairing = p.id
+      return to(sock, { t: 'auth', mac: await macFor(p.token, String(m.nonce)) })
     }
     case 'ready':
+      diag('ready', { ms: Date.now() - sock.openedAt, profile: !!m.profile?.dir, place: m.place === true })
       status.name = m.name ?? ''
+      status.profile = m.profile && typeof m.profile === 'object' ? { name: String(m.profile.name ?? '').slice(0, 80), email: String(m.profile.email ?? '').slice(0, 320), dir: String(m.profile.dir ?? '').slice(0, 80) } : null
+      status.machine = String(m.machine ?? '').slice(0, 80)
       setStatus('ready')
+      // Switchboard opened this profile just now: its windows go on the main screen.
+      if (m.place === true) void toMainScreen()
       return tellMode()
     case 'setMode':
       return void (await setMode(m.mode))
     case 'sites':
       status.sites = m.sites === 'all' ? 'all' : 'ask'
       return
-    case 'unpaired': {
-      const s = await settings()
-      if (s.browserId) await chrome.storage.local.remove(['browserId', 'token'])
+    case 'unpaired':
+      // This Switchboard doesn't know this browser. Pairings with others stay; the popup offers the code.
+      diag('unpaired', { pairing: m.pairing === true })
       return setStatus('unpaired', status.state === 'unpaired' ? status.error : '')
-    }
     case 'paired':
-      await chrome.storage.local.set({ browserId: m.id, token: m.token })
+      if (typeof m.id === 'string' && typeof m.token === 'string') {
+        sock.pairing = m.id
+        await keepPairing(m.id, m.token)
+        diag('paired')
+      }
+      return
+    case 'revoked':
+      // Only the Switchboard this pairing is with can end it, on the socket it proved itself on.
+      diag('revoked', { this: m.id === sock.pairing })
+      if (typeof m.id === 'string' && m.id === sock.pairing) await dropPairing(m.id)
       return
     case 'pairFailed':
+      diag('pairFailed')
       return setStatus('unpaired', String(m.message ?? 'Pairing didn’t work.'))
     case 'error':
       status.error = String(m.message ?? '')
       return
     case 'call': {
+      const t0 = Date.now()
       const r = await handleCall(m)
-      return send({ t: 'result', id: m.id, ...r })
+      diag('call', { tool: String(m.tool).slice(0, 20), ms: Date.now() - t0, ok: r.ok, ...(r.ok ? { via: r.data?.via } : { code: r.error?.code }) })
+      return to(sock, { t: 'result', id: m.id, ...r })
     }
     case 'end':
       return endSession(String(m.session))
     case 'stopAll':
       return stopAll('hub')
+  }
+}
+
+/**
+ * Move windows Switchboard's launch opened onto the main screen, so a profile opened for an agent
+ * never turns up on a TV or another screen. Only windows from the launch: those Chrome opened with
+ * this worker (the profile wasn't running) or opened in the last half minute. The person's own
+ * windows from before stay where they are.
+ */
+async function toMainScreen() {
+  const displays = await chrome.system?.display?.getInfo?.().catch(() => null)
+  const main = displays?.find((d) => d.isPrimary)
+  if (!main) return
+  const fresh = Date.now() - startedAt < 30_000
+  const wins = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => [])
+  for (const w of wins) {
+    if (!fresh && !(Date.now() - (opened.get(w.id) ?? 0) < 30_000)) continue
+    const cx = (w.left ?? 0) + (w.width ?? 0) / 2
+    const cy = (w.top ?? 0) + (w.height ?? 0) / 2
+    const on = displays.find((d) => cx >= d.bounds.left && cx < d.bounds.left + d.bounds.width && cy >= d.bounds.top && cy < d.bounds.top + d.bounds.height)
+    if (on?.isPrimary) continue
+    const wa = main.workArea
+    const big = w.state === 'maximized' || w.state === 'fullscreen'
+    if (big || w.state === 'minimized') await chrome.windows.update(w.id, { state: 'normal' }).catch(() => {})
+    await chrome.windows
+      .update(w.id, { left: wa.left + 32, top: wa.top + 32, width: Math.min(w.width ?? 1280, wa.width - 64), height: Math.min(w.height ?? 800, wa.height - 64) })
+      .catch(() => {})
+    if (big) await chrome.windows.update(w.id, { state: 'maximized' }).catch(() => {})
   }
 }
 
@@ -967,6 +1111,11 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   await saveSessions()
 })
 
+chrome.windows.onCreated.addListener((w) => {
+  opened.set(w.id, Date.now())
+  for (const [id, at] of opened) if (Date.now() - at > 60_000) opened.delete(id)
+})
+
 chrome.commands.onCommand.addListener((cmd) => {
   if (cmd === 'stop-all') void stopAll('all')
 })
@@ -1008,13 +1157,20 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         const s = await settings()
         await loadSessions()
         const driving = [...sessions.values()].filter((x) => [...attached.values()].some((a) => a.session === x.id)).map((x) => ({ id: x.id, name: x.name, tabs: x.tabs.length }))
-        return reply({ ...status, port: s.port, enabled: s.enabled, paired: !!s.browserId, driving, mode: s.mode, blocked })
+        return reply({ ...status, port: s.port, enabled: s.enabled, paired: (await pairings()).length > 0, connected: status.state === 'ready', driving, mode: s.mode, blocked })
       }
       case 'pair': {
         if (!ws || ws.readyState !== WebSocket.OPEN) return reply({ ok: false, error: 'Switchboard isn’t reachable yet.' })
         const platform = navigator.userAgentData?.platform
         send({ t: 'pair', code: String(m.code ?? '').replace(/\D/g, ''), name: `Chrome${platform ? ` on ${platform}` : ''}` })
         return reply({ ok: true })
+      }
+      case 'unpair': {
+        // The person ends this browser's pairing from here: Switchboard forgets it, and so does this side.
+        const id = ws?.pairing
+        if (status.state === 'ready' && id) send({ t: 'unpair' })
+        if (id) await dropPairing(id)
+        return reply({ ok: !!id })
       }
       case 'setPort': {
         const port = Math.round(Number(m.port))
@@ -1044,6 +1200,20 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'stopAll':
         await stopAll('user')
         return reply({ ok: true })
+      case 'diagnostics': {
+        const s = await settings()
+        return reply({
+          extension: chrome.runtime.getManifest().version,
+          chrome: navigator.userAgentData?.brands?.find((b) => /Chrom/.test(b.brand))?.version ?? '',
+          state: status.state,
+          error: status.error,
+          port: s.port,
+          pairings: (await pairings()).length,
+          profileKnown: !!status.profile?.dir,
+          workerUp: Date.now() - startedAt,
+          events: trail.map((x) => ({ ...x, at: new Date(x.at).toISOString() }))
+        })
+      }
       case 'reconnect':
         retry = 0
         await connect()

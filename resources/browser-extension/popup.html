@@ -11,6 +11,16 @@
       <h1>Switchboard</h1>
       <p id="status" class="status" role="status"><span class="dot" aria-hidden="true"></span><span id="status-text">Connecting…</span></p>
 
+      <section id="who" class="who" aria-labelledby="who-title" hidden>
+        <h2 id="who-title" class="sr-only">This browser</h2>
+        <dl>
+          <div><dt>Profile</dt><dd id="who-profile"></dd></div>
+          <div id="who-account-row"><dt>Account</dt><dd id="who-account"></dd></div>
+          <div id="who-machine-row"><dt>Computer</dt><dd id="who-machine"></dd></div>
+          <div><dt>Pairing</dt><dd id="who-paired"></dd></div>
+        </dl>
+      </section>
+
       <section id="pair" hidden aria-labelledby="pair-title">
         <h2 id="pair-title">Pair with Switchboard</h2>
         <p class="hint">In Switchboard, open Settings, then Setup, and press Pair a browser. Type the code it shows.</p>
@@ -64,13 +74,23 @@
       </div>
 
       <details>
-        <summary>Connection</summary>
+        <summary>Connection and pairing</summary>
         <form id="port-form" class="row">
           <label for="port">Switchboard port</label>
           <input id="port" name="port" inputmode="numeric" size="6" />
           <button type="submit">Save</button>
         </form>
         <p id="port-error" class="error" role="alert"></p>
+        <div class="unpair">
+          <p class="hint">For a bug report: what happened to this connection lately. No addresses, accounts or what was typed.</p>
+          <button id="copy-diag" type="button">Copy diagnostics</button>
+          <p id="diag-note" class="hint" role="status"></p>
+        </div>
+        <div id="unpair-box" class="unpair" hidden>
+          <p class="hint">Pairing is once: it lasts through Chrome and Switchboard restarts and updates. Unpair to stop Switchboard using this profile; pairing again takes a new code.</p>
+          <button id="unpair" type="button" class="danger">Unpair this profile</button>
+          <p id="unpair-note" class="hint" role="status"></p>
+        </div>
       </details>
     </main>
     <script src="popup.js" type="module"></script>

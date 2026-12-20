@@ -17,6 +17,9 @@ const ev = () => {
 
 interface Rig {
   sock: { sent: Msg[]; receive(m: Msg): void }
+  winUpdate: ReturnType<typeof vi.fn>
+  /** Every WebSocket the worker opened, oldest first: `sent`, `onmessage`, `onclose`, `closed`. */
+  sockets: Msg[]
   /** `gate`: the sites and the always-ask guard the hub sends along; else only https://shop.example. */
   call(tool: string, args?: Msg, gate?: Msg): Promise<Msg>
   page: Record<string, ReturnType<typeof vi.fn>>
@@ -37,9 +40,25 @@ interface Rig {
   tabHistoryRefuses: { on: boolean }
 }
 
-async function load(o: { attach?: () => Promise<void>; send?: (method: string, params: Msg) => Promise<unknown>; mode?: string; frames?: string[][]; after?: Rig } = {}): Promise<Rig> {
+async function load(
+  o: {
+    attach?: () => Promise<void>
+    send?: (method: string, params: Msg) => Promise<unknown>
+    mode?: string
+    frames?: string[][]
+    after?: Rig
+    /** Chrome starting the profile: the worker's own start, onStartup and the alarm all at once. */
+    startup?: boolean
+    /** What storage.local holds instead of the usual pairing. */
+    store?: Msg
+    /** The profile's primary account, for identity.getProfileUserInfo. */
+    account?: { email: string; id: string }
+    /** Chrome's windows, for windows.getAll. */
+    windows?: Msg[]
+  } = {}
+): Promise<Rig> {
   vi.resetModules()
-  const store: Msg = { port: 47317, browserId: 'b1', token: 'tok', ...(o.mode ? { mode: o.mode } : {}), ...o.after?.store }
+  const store: Msg = { port: 47317, ...(o.store ?? { browserId: 'b1', token: 'tok' }), ...(o.mode ? { mode: o.mode } : {}), ...o.after?.store }
   const sent: { method: string; params: Msg }[] = []
   const sessionStore: Msg = {}
   // `after`: the extension was reloaded; Chrome, its tabs and the extension's local storage are as they were.
@@ -61,6 +80,7 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
     onDetach: ev()
   }
   const capture = vi.fn(async () => `data:image/png;base64,${PNG}`)
+  const winUpdate = vi.fn(async () => {})
   const tabHistoryRefuses = { on: false }
   /** Each tab's history: the addresses it went through, and where it is in them. */
   const step = (id: number, by: number): Msg => {
@@ -76,13 +96,23 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
   g.chrome = {
     runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p = '') => `chrome-extension://ext/${p}`, onMessage: ev(), onStartup: ev(), onInstalled: ev(), sendMessage: vi.fn() },
     storage: {
-      local: { get: async (keys: string[]) => Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]])), set: async (v: Msg) => Object.assign(store, v), remove: async () => {} },
+      // Chrome answers storage over IPC, a few milliseconds later; other events arrive meanwhile.
+      local: { get: async (keys: string[]) => (o.startup && (await new Promise((r) => setTimeout(r, 5))), Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))), set: async (v: Msg) => Object.assign(store, v), remove: async (keys: string | string[]) => void [keys].flat().forEach((k) => delete store[k]) },
       session: { get: async () => ({ ...sessionStore }), set: async (v: Msg) => Object.assign(sessionStore, v) }
     },
     alarms: { create: () => {}, onAlarm: ev() },
+    identity: { getProfileUserInfo: vi.fn(async () => o.account ?? { email: '', id: '' }) },
+    system: { display: { getInfo: async () => [{ id: 'p', isPrimary: true, bounds: { left: 0, top: 0, width: 1920, height: 1080 }, workArea: { left: 0, top: 0, width: 1920, height: 1040 } }] } },
     action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {} },
     commands: { onCommand: ev() },
-    windows: { get: async (id: number) => ({ id, state: win.state, incognito: false }), getLastFocused: async () => ({ id: 1, incognito: false }), create: async () => ({ id: 1 }), update: async () => {} },
+    windows: {
+      get: async (id: number) => ({ id, state: win.state, incognito: false }),
+      getLastFocused: async () => ({ id: 1, incognito: false }),
+      create: async () => ({ id: 1 }),
+      update: winUpdate,
+      getAll: async () => o.windows ?? [],
+      onCreated: ev()
+    },
     tabs: {
       get: async (id: number) => {
         const t = tabs.get(id)
@@ -154,6 +184,7 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
   g.__sbPage = page
   g.__sbIndicator = { show: vi.fn(), hide: vi.fn(), ghost: vi.fn() }
   let ws: Msg | undefined
+  const sockets: Msg[] = []
   g.WebSocket = class {
     static CONNECTING = 0
     static OPEN = 1
@@ -162,8 +193,10 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
     onopen?: () => void
     onmessage?: (e: { data: string }) => void
     onclose?: (e: { code: number }) => void
+    closed?: number
     constructor() {
       ws = this as unknown as Msg
+      sockets.push(ws)
       setTimeout(() => {
         this.readyState = 1
         this.onopen?.()
@@ -172,9 +205,18 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
     send(s: string): void {
       this.sent.push(JSON.parse(s))
     }
-    close(): void {}
+    close(code = 1000): void {
+      if (this.readyState === 3) return
+      this.readyState = 3
+      this.closed = code
+      setTimeout(() => this.onclose?.({ code }), 0)
+    }
   }
   await import('../resources/browser-extension/background.js')
+  if (o.startup) {
+    for (const f of g.chrome.runtime.onStartup.fns) f()
+    for (const f of g.chrome.alarms.onAlarm.fns) f({ name: 'sb-reconnect' })
+  }
   for (let i = 0; i < 100 && !ws?.sent.length; i++) await new Promise((r) => setTimeout(r, 5))
   const sock = { sent: ws!.sent as Msg[], receive: (m: Msg) => ws!.onmessage({ data: JSON.stringify(m) }) }
   let id = 0
@@ -198,7 +240,7 @@ async function load(o: { attach?: () => Promise<void>; send?: (method: string, p
   }
   const popup = (m: Msg): Promise<Msg> => new Promise((r) => g.chrome.runtime.onMessage.fns[0](m, { id: 'ext', url: 'chrome-extension://ext/popup.html' }, r))
   const detached = (tabId: number, reason: string): void => dbg.onDetach.fns.forEach((f) => f({ tabId }, reason))
-  return { sock, call, page, cdp, sent, store, popup, detached, dbg, win, tabs, capture, replace, tabHistoryRefuses }
+  return { winUpdate, sock, sockets, call, page, cdp, sent, store, popup, detached, dbg, win, tabs, capture, replace, tabHistoryRefuses }
 }
 
 beforeEach(() => vi.useRealTimers())
@@ -569,7 +611,7 @@ describe('the always-ask list on this side', () => {
   const gate = { allow: ['https://shop.example'], guard: { rules: ['*/login'], sites: [], pages: [] } }
   it('does nothing on a listed page until the person said yes to it, and names the rule', async () => {
     const r = await load()
-    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard'] })
+    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles'] })
     expect((await r.call('navigate', { url: 'https://shop.example/' }, gate)).ok).toBe(true)
     const [tab] = [...r.tabs.values()].filter((t) => t.url === 'https://shop.example/')
     tab!.url = 'https://shop.example/login'
@@ -590,5 +632,136 @@ describe('the always-ask list on this side', () => {
     expect(r.sock.sent.filter((m) => m.t === 'sites')).toEqual([])
     await r.popup({ t: 'askAgain' })
     expect(r.sock.sent.filter((m) => m.t === 'sites')).toEqual([{ t: 'sites', sites: 'ask' }])
+  })
+})
+
+describe('pairing once (it lasts across Chrome restarts and other hubs)', () => {
+  const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms))
+  const recv = (s: Msg, m: Msg) => s.onmessage({ data: JSON.stringify(m) })
+
+  it('opens a single connection when Chrome starts the profile, however many start events arrive at once', async () => {
+    const r = await load({ startup: true })
+    await tick()
+    expect(r.sockets.filter((s) => s.readyState !== 3)).toHaveLength(1)
+  })
+
+  it('answers each challenge on the socket it came on, so a second socket never fails the first one’s proof', async () => {
+    const r = await load({ startup: true })
+    await tick()
+    for (const [i, s] of r.sockets.entries()) recv(s, { t: 'challenge', nonce: `n${i}`, id: 'b1' })
+    await tick()
+    for (const [i, s] of r.sockets.entries()) {
+      const auths = s.sent.filter((m: Msg) => m.t === 'auth')
+      if (s.readyState === 3) continue
+      expect(auths).toHaveLength(1)
+      const { macFor } = await import('../resources/browser-extension/lib/proto.js')
+      expect(auths[0].mac).toBe(await macFor('tok', `n${i}`))
+    }
+  })
+
+  it('keeps its pairing when a hub that doesn’t know it answers (a test hub on the port, another Switchboard)', async () => {
+    const r = await load()
+    r.sock.receive({ t: 'unpaired', pairing: false })
+    await tick()
+    r.sockets.at(-1)!.close(4401)
+    await tick()
+    // The pairing of an older version moved into the list, and is still there.
+    expect(r.store.pairings).toEqual([{ id: 'b1', token: 'tok' }])
+    expect(r.store.token).toBeUndefined()
+  })
+
+  it('forgets only the pairing Switchboard revoked, and keeps pairings with other hubs', async () => {
+    const r = await load({ store: { pairings: [{ id: 'b1', token: 'tok' }, { id: 'b2', token: 'tok2' }] } })
+    const s = r.sockets.at(-1)!
+    expect(s.sent[0]).toMatchObject({ t: 'hello', ids: ['b1', 'b2'] })
+    recv(s, { t: 'challenge', nonce: 'n', id: 'b2' })
+    await tick()
+    recv(s, { t: 'revoked', id: 'b2' })
+    await tick()
+    expect(r.store.pairings).toEqual([{ id: 'b1', token: 'tok' }])
+  })
+
+  it('tells Switchboard which profile and account it is, from Chrome, and a stable id of its own', async () => {
+    const r = await load({ account: { email: 'work@example.com', id: '1234' } })
+    const hello = r.sockets.at(-1)!.sent[0]
+    expect(hello).toMatchObject({ t: 'hello', account: { email: 'work@example.com', id: '1234' } })
+    expect(hello.install).toMatch(/^[A-Za-z0-9_-]{16,}$/)
+    expect(r.store.install).toBe(hello.install)
+  })
+
+  it('pairs with the code and keeps the new pairing next to the old ones', async () => {
+    const r = await load({ store: { pairings: [{ id: 'old', token: 't0' }] } })
+    r.sock.receive({ t: 'unpaired', pairing: true })
+    await tick()
+    expect(await r.popup({ t: 'pair', code: '123456' })).toEqual({ ok: true })
+    expect(r.sockets.at(-1)!.sent.at(-1)).toMatchObject({ t: 'pair', code: '123456' })
+    r.sock.receive({ t: 'paired', id: 'new', token: 't1' })
+    await tick()
+    expect(r.store.pairings).toEqual([{ id: 'new', token: 't1' }, { id: 'old', token: 't0' }])
+  })
+
+  it('the popup shows the profile, account and machine Switchboard knows it as, paired and connected', async () => {
+    const r = await load()
+    r.sock.receive({ t: 'ready', name: 'work', profile: { name: 'work', email: 'work@example.com', dir: 'Profile 16' }, machine: 'desktop' })
+    await tick()
+    expect(await r.popup({ t: 'status' })).toMatchObject({ state: 'ready', paired: true, connected: true, profile: { name: 'work', email: 'work@example.com', dir: 'Profile 16' }, machine: 'desktop' })
+  })
+
+  it('unpairs from the popup: Switchboard is told, and this side forgets it', async () => {
+    const r = await load()
+    const s = r.sockets.at(-1)!
+    recv(s, { t: 'challenge', nonce: 'n', id: 'b1' })
+    await tick()
+    r.sock.receive({ t: 'ready', name: 'x' })
+    await tick()
+    expect(await r.popup({ t: 'unpair' })).toEqual({ ok: true })
+    expect(s.sent.at(-1)).toEqual({ t: 'unpair' })
+    expect(r.store.pairings).toEqual([])
+  })
+
+  it('moves windows of a profile Switchboard just opened onto the main screen, and leaves ones already there', async () => {
+    const r = await load({
+      windows: [
+        { id: 1, left: -3800, top: 100, width: 1600, height: 900, state: 'maximized' },
+        { id: 2, left: 100, top: 100, width: 1200, height: 800, state: 'normal' }
+      ]
+    })
+    r.sock.receive({ t: 'ready', name: 'x', place: true })
+    await tick()
+    expect(r.winUpdate).toHaveBeenCalledWith(1, { left: 32, top: 32, width: 1600, height: 900 })
+    expect(r.winUpdate).toHaveBeenLastCalledWith(1, { state: 'maximized' })
+    expect(r.winUpdate.mock.calls.some((c) => c[0] === 2)).toBe(false)
+  })
+
+  it('does not move windows when Switchboard did not open the profile', async () => {
+    const r = await load({ windows: [{ id: 1, left: -3800, top: 100, width: 1600, height: 900, state: 'normal' }] })
+    r.sock.receive({ t: 'ready', name: 'x' })
+    await tick()
+    expect(r.winUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe('diagnostics', () => {
+  it('keeps the last 200 connection events in memory, with codes and timings, never a token or an account', async () => {
+    const r = await load({ account: { email: 'work@example.com', id: '1234' } })
+    r.sock.receive({ t: 'challenge', nonce: 'n', id: 'b1' })
+    await new Promise((res) => setTimeout(res, 30))
+    r.sock.receive({ t: 'ready', name: 'work', profile: { name: 'work', email: 'work@example.com', dir: 'Profile 16' } })
+    for (let i = 0; i < 250; i++) r.sock.receive({ t: 'unpaired', pairing: false })
+    await new Promise((res) => setTimeout(res, 30))
+    const d = await r.popup({ t: 'diagnostics' })
+    expect(d).toMatchObject({ state: 'unpaired', pairings: 1, port: 47317, profileKnown: true })
+    expect(d.events).toHaveLength(200)
+    const text = JSON.stringify(d)
+    expect(text).not.toMatch(/tok|work@example\.com|1234/)
+  })
+
+  it('stays capped at 200 events through a burst of 10 000 messages', async () => {
+    const r = await load()
+    const t0 = performance.now()
+    for (let i = 0; i < 10_000; i++) r.sock.receive({ t: 'unpaired', pairing: false })
+    await new Promise((res) => setTimeout(res, 0))
+    expect(performance.now() - t0).toBeLessThan(2000)
+    expect((await r.popup({ t: 'diagnostics' })).events).toHaveLength(200)
   })
 })

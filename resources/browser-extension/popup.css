@@ -259,6 +259,35 @@ details[open] summary {
 details label {
   color: var(--text-2);
 }
+.who dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--raise);
+}
+.who dl div {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 8px;
+}
+.who dt {
+  color: var(--text-2);
+}
+.who dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.unpair {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.unpair .hint:empty {
+  display: none;
+}
 .sr-only {
   position: absolute;
   width: 1px;

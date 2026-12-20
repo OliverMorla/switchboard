@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { BrowserBridge, auditText, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
+import { BrowserBridge, type ChromeHost, auditText, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
 import * as ext2 from '../resources/browser-extension/lib/always.js'
 import * as ext from '../resources/browser-extension/lib/proto.js'
 
@@ -30,7 +30,7 @@ afterEach(() => {
   for (const o of open.splice(0)) o.close()
 })
 
-async function rig(): Promise<Rig> {
+async function rig(chrome?: ChromeHost): Promise<Rig> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-bridge-'))
   const file = path.join(dir, 'browser.json')
   const asks: string[] = []
@@ -48,7 +48,8 @@ async function rig(): Promise<Rig> {
       },
       trusts: () => set.trusts,
       log: (_l, _k, t) => logs.push(t),
-      changed: () => {}
+      changed: () => {},
+      chrome
     },
     () => set.now
   )
@@ -213,7 +214,9 @@ describe('challenge and response on each connection', () => {
     const r = await rig()
     const { e, id } = await paired(r)
     r.bridge.forget(id)
-    expect(await e.closedWith()).toBe(4401)
+    // Told first, so it drops that pairing (and only that one), then closed with “removed”.
+    expect(await e.next('revoked')).toEqual({ t: 'revoked', id })
+    expect(await e.closedWith()).toBe(4403)
     expect(r.bridge.info()).toMatchObject({ connected: false, browsers: [] })
   })
 })
@@ -313,7 +316,7 @@ describe('tool calls', () => {
 
   it('says what to do when it is off or no browser is connected', async () => {
     const r = await rig()
-    expect((await r.bridge.call(line, 'tabs', {})).text).toMatch(/No browser is connected/)
+    expect((await r.bridge.call(line, 'tabs', {})).text).toMatch(/No browser is paired/)
     r.set.enabled = false
     expect((await r.bridge.call(line, 'tabs', {})).text).toMatch(/Chrome control is off/)
     expect((await r.bridge.call(line, 'eval', {})).text).toMatch(/Unknown browser tool/)
@@ -421,7 +424,8 @@ describe('the extension’s own checks', () => {
   it('asks for only the permissions it needs, and talks only to this computer', () => {
     const m = JSON.parse(fs.readFileSync(path.join(__dirname, '../resources/browser-extension/manifest.json'), 'utf8'))
     expect(m.manifest_version).toBe(3)
-    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'management', 'scripting', 'storage', 'tabGroups', 'tabs'])
+    // identity + identity.email: which Google account the profile is (getProfileUserInfo); system.display: the main screen.
+    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'identity', 'identity.email', 'management', 'scripting', 'storage', 'system.display', 'tabGroups', 'tabs'])
     expect(m.permissions).not.toContain('cookies')
     expect(m.externally_connectable).toBeUndefined()
     expect(m.content_security_policy.extension_pages).toMatch(/connect-src ws:\/\/127\.0\.0\.1:\*/)
@@ -549,9 +553,17 @@ describe('which sites a line may use', () => {
     const asked: string[] = []
     const again = new BrowserBridge(r.file, host)
     expect(again.info().browsers[0]!.sites).toBe('all')
+    const server = http.createServer()
+    server.on('upgrade', (req, socket, head) => again.upgrade(req, socket, head))
+    await new Promise<void>((res) => server.listen(0, '127.0.0.1', res))
+    open.push({ close: () => (again.close(), server.close()) })
+    const old = await extension((server.address() as { port: number }).port)
+    old.send({ t: 'hello', v: 1, id: b.id, can: [] })
+    const { nonce } = await old.next('challenge')
+    old.send({ t: 'auth', mac: browserMac(j.browsers[0].token, nonce) })
+    await old.next('ready')
     await again.call(line, 'navigate', { url: 'https://shop.example/' })
     expect(asked).toEqual(['https://shop.example'])
-    again.close()
   })
 
   it('allows every site for one line from its prompt, until it ends', async () => {
@@ -655,5 +667,247 @@ describe('which sites a line may use', () => {
     expect(r.asks).toEqual(['https://mybank.example'])
     r.bridge.setAlwaysAsk(null)
     expect(r.bridge.info()).toMatchObject({ alwaysAskEdited: false, alwaysAsk: list })
+  })
+})
+
+describe('Chrome profiles: each browser knows who it is, and agents pick one by name', () => {
+  const A = 'a'.repeat(32)
+  /** Two profiles with the extension: “Your Chrome” (Default) and “work” (Profile 16), plus “Sam” without it. */
+  function fakeChrome() {
+    const launches: string[] = []
+    const where = new Map<string, string>()
+    const profiles = [
+      { dir: 'Default', name: 'Your Chrome', email: 'me@example.com', gaiaId: 'g1', ours: [A] },
+      { dir: 'Profile 16', name: 'work', email: 'work@example.com', gaiaId: 'g16', ours: [A] },
+      { dir: 'Profile 1', name: 'Sam', email: 'sam@example.com', gaiaId: 'g2', ours: [] as string[] }
+    ]
+    const host: ChromeHost = {
+      profiles: () => profiles,
+      locate: (o) => profiles.find((p) => p.gaiaId === o.account?.id) ?? profiles.find((p) => p.dir === where.get(o.pairingId)),
+      launch: async (dir) => (launches.push(dir), undefined),
+      machine: () => 'desktop'
+    }
+    return { host, launches, where, profiles }
+  }
+
+  /** An extension in one profile: pairs with a code, or proves a pairing it holds. */
+  async function profile(r: Rig, account: { email: string; id: string }, held?: { id: string; token: string }, install = `inst-${account.id}-000000000000`, who?: string) {
+    const e = await extension(r.port)
+    if (who) answers(e, who)
+    if (held) {
+      e.send({ t: 'hello', v: 1, ids: [held.id], install, account, can: ['guard', 'profiles'] })
+      const ch = await e.next('challenge')
+      expect(ch.id).toBe(held.id)
+      e.send({ t: 'auth', mac: browserMac(held.token, ch.nonce) })
+      const ready = await e.next('ready')
+      return { e, ready, ...held }
+    }
+    e.send({ t: 'hello', v: 1, ids: [], install, account, can: ['guard', 'profiles'] })
+    await e.next('unpaired')
+    const { code } = r.bridge.startPairing()
+    e.send({ t: 'pair', code, name: 'Chrome on Windows' })
+    const p = await e.next('paired')
+    const ready = await e.next('ready')
+    return { e, ready, id: p.id as string, token: p.token as string }
+  }
+
+  const answers = (e: Awaited<ReturnType<typeof extension>>, who: string, calls: Msg[] = []) => (e.answer((m) => (calls.push(m), { ok: true, data: { url: 'https://mail.example.com/', title: who, tabs: [], done: `Done in ${who}.` } })), calls)
+
+  it('learns each profile’s name, account and folder when it connects, and tells the popup', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const j = await profile(r, { email: 'work@example.com', id: 'g16' })
+    expect(j.ready).toMatchObject({ name: 'work', profile: { dir: 'Profile 16', name: 'work', email: 'work@example.com' }, machine: 'desktop', place: false })
+    expect(r.bridge.info().browsers[0]).toMatchObject({ name: 'work', email: 'work@example.com', dir: 'Profile 16', connected: true })
+  })
+
+  it('with two profiles connected it never guesses: it asks, then goes only where the agent said, and stays there', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const me = await profile(r, { email: 'me@example.com', id: 'g1' })
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    const inMe = answers(me.e, 'Your Chrome')
+    const inJo = answers(jo.e, 'work')
+    const first = await r.bridge.call(line, 'tabs', {})
+    expect(first.ok).toBe(false)
+    expect(first.text).toMatch(/Several Chrome profiles are connected: “Your Chrome” \(me@example.com\), “work” \(work@example.com\)/)
+    expect(inMe.length + inJo.length).toBe(0)
+    // A loose spelling of the name, or the account, is enough when it fits only one.
+    const t = await r.bridge.call(line, 'tabs', { profile: 'Work account' })
+    expect(t.text).toMatch(/In Chrome profile “work”/)
+    await r.bridge.call(line, 'navigate', { url: 'https://mail.example.com/' })
+    expect(inJo.map((m) => m.tool)).toEqual(['tabs', 'navigate'])
+    expect(inMe).toHaveLength(0)
+    // The site question names the profile.
+    expect(r.why.at(-1)).toMatchObject({ browser: 'work' })
+    // Another line can use the other one at the same time.
+    const other = { ...line, id: 'L2', name: 'claude' }
+    await r.bridge.call(other, 'tabs', { profile: 'me@example.com' })
+    expect(inMe.map((m) => m.tool)).toEqual(['tabs'])
+  })
+
+  it('a site allowed in one profile is asked again in another (a different account there)', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const me = await profile(r, { email: 'me@example.com', id: 'g1' })
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    answers(me.e, 'Your Chrome')
+    answers(jo.e, 'work')
+    await r.bridge.call(line, 'navigate', { url: 'https://mail.example.com/', profile: 'work' })
+    await r.bridge.call(line, 'navigate', { url: 'https://mail.example.com/', profile: 'Your Chrome' })
+    expect(r.asks).toEqual(['https://mail.example.com', 'https://mail.example.com'])
+  })
+
+  it('an answer from another profile’s extension is never taken for this call', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const me = await profile(r, { email: 'me@example.com', id: 'g1' })
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    // work's extension answers every id it can guess; only Your Chrome's answer counts for a call sent there.
+    jo.e.ws.on('message', () => {})
+    me.e.ws.on('message', (raw) => {
+      const m = JSON.parse(String(raw))
+      if (m.t !== 'call') return
+      jo.e.send({ t: 'result', id: m.id, ok: true, data: { done: 'forged' } })
+      setTimeout(() => me.e.send({ t: 'result', id: m.id, ok: true, data: { done: 'real' } }), 20)
+    })
+    const out = await r.bridge.call(line, 'click', { ref: 'ref_1', profile: 'Your Chrome' })
+    expect(out.text).toMatch(/^real/)
+  })
+
+  it('says plainly when the profile asked for isn’t paired, and how to pair it once', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    await profile(r, { email: 'work@example.com', id: 'g16' })
+    const out = await r.bridge.call(line, 'tabs', { profile: 'Sam' })
+    expect(out.ok).toBe(false)
+    expect(out.text).toMatch(/“Sam” \(sam@example.com\) isn’t paired with Switchboard/)
+    expect(out.text).toMatch(/Load unpacked/)
+    expect((await r.bridge.call(line, 'tabs', { profile: 'Nobody' })).text).toMatch(/No paired Chrome profile is called “Nobody”\. Paired: “work”/)
+  })
+
+  it('remembers a profile while Chrome is closed, opens it when asked for by name, waits for it, then hands it the call', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    jo.e.ws.close()
+    await new Promise((res) => setTimeout(res, 50))
+    expect(r.bridge.profiles()[0]).toMatchObject({ name: 'work', connected: false, canOpen: true, reason: expect.stringMatching(/Chrome is closed/) })
+    const started = Date.now()
+    const call = r.bridge.call(line, 'tabs', { profile: 'work' })
+    await new Promise((res) => setTimeout(res, 30))
+    expect(f.launches).toEqual(['Profile 16'])
+    // Chrome starts the profile; its extension connects with the pairing it kept.
+    const back = await profile(r, { email: 'work@example.com', id: 'g16' }, { id: jo.id, token: jo.token }, undefined, 'work')
+    expect(back.ready.place).toBe(true)
+    expect((await call).ok).toBe(true)
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(r.logs).toContain('Opened Chrome in the profile “work” for an agent')
+    // Only one launch, however many calls wait for it.
+    expect(f.launches).toHaveLength(1)
+  })
+
+  it('says why a closed profile can’t be opened: the extension was taken out of it', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    jo.e.ws.close()
+    await new Promise((res) => setTimeout(res, 50))
+    f.profiles[1]!.ours = []
+    const out = await r.bridge.call(line, 'tabs', { profile: 'work' })
+    expect(out.text).toMatch(/the Switchboard extension isn’t in that profile any more/)
+    expect(f.launches).toEqual([])
+  })
+
+  it('keeps pairings and what it learned across a Switchboard restart', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    await profile(r, { email: 'work@example.com', id: 'g16' })
+    const again = new BrowserBridge(r.file, { enabled: () => true, ask: async () => ({ allow: true, why: '' }), trusts: () => true, log: () => {}, changed: () => {}, chrome: f.host })
+    expect(again.profiles()).toEqual([expect.objectContaining({ name: 'work', dir: 'Profile 16', email: 'work@example.com', connected: false, canOpen: true })])
+    again.close()
+  })
+
+  it('pairing the same profile again replaces its old pairing instead of piling up', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const first = await profile(r, { email: 'work@example.com', id: 'g16' })
+    first.e.ws.close()
+    await profile(r, { email: 'work@example.com', id: 'g16' })
+    expect(r.bridge.info().browsers).toHaveLength(1)
+    expect(r.logs.at(-1)).toMatch(/Paired “work” again/)
+  })
+
+  it('drops an old pairing only on proof: the same extension copy no longer holds it', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const install = 'z'.repeat(20)
+    // Paired, then the extension lost that pairing (the old bug) and was paired again in the same profile.
+    const lost = await profile(r, { email: 'work@example.com', id: 'g16' }, undefined, install)
+    lost.e.ws.close()
+    await new Promise((res) => setTimeout(res, 50))
+    // Its record is put back, as if the hub had kept it from before install ids replaced on pairing.
+    const kept = await profile(r, { email: 'work@example.com', id: 'g16' }, undefined, install)
+    expect(r.bridge.info().browsers.map((b) => b.id)).toEqual([kept.id])
+    // A pairing whose extension copy isn't known (from before profiles) is never removed by itself.
+    const j = JSON.parse(fs.readFileSync(r.file, 'utf8'))
+    j.browsers.push({ id: 'legacy', token: 't', name: 'Chrome on Windows', origin: EXT, at: 1 })
+    fs.writeFileSync(r.file, JSON.stringify(j))
+    const again = new BrowserBridge(r.file, { enabled: () => true, ask: async () => ({ allow: true, why: '' }), trusts: () => true, log: () => {}, changed: () => {}, chrome: f.host })
+    const server = http.createServer()
+    server.on('upgrade', (req, socket, head) => again.upgrade(req, socket, head))
+    await new Promise<void>((res) => server.listen(0, '127.0.0.1', res))
+    open.push({ close: () => (again.close(), server.close()) })
+    const e = await extension((server.address() as { port: number }).port)
+    e.send({ t: 'hello', v: 1, ids: [kept.id], install, account: { email: 'work@example.com', id: 'g16' }, can: ['guard', 'profiles'] })
+    const ch = await e.next('challenge')
+    e.send({ t: 'auth', mac: browserMac(kept.token, ch.nonce) })
+    await e.next('ready')
+    expect(again.info().browsers.map((b) => b.id)).toEqual([kept.id, 'legacy'])
+    expect(again.profiles().find((v) => v.id === 'legacy')?.reason).toMatch(/remove it if you don’t use it/)
+  })
+
+  it('a second profile with the same extension and no account is never taken for the first', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const a = await profile(r, { email: '', id: '' }, undefined, 'a'.repeat(20))
+    const b = await profile(r, { email: '', id: '' }, undefined, 'b'.repeat(20))
+    // Neither is signed in and the fake can't place them: both stay, neither is given the other's folder.
+    expect(r.bridge.info().browsers.map((x) => x.id)).toEqual([a.id, b.id])
+    a.e.ws.close()
+    b.e.ws.close()
+    await new Promise((res) => setTimeout(res, 50))
+    await profile(r, { email: '', id: '' }, { id: a.id, token: a.token }, 'a'.repeat(20))
+    expect(r.bridge.info().browsers.map((x) => x.id)).toEqual([a.id, b.id])
+  })
+
+  it('revokes one profile: only that one disconnects and is forgotten, the other carries on', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const me = await profile(r, { email: 'me@example.com', id: 'g1' })
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    answers(me.e, 'Your Chrome')
+    answers(jo.e, 'work')
+    await r.bridge.call(line, 'tabs', { profile: 'work' })
+    // From work's popup.
+    jo.e.send({ t: 'unpair' })
+    expect(await jo.e.next('revoked')).toEqual({ t: 'revoked', id: jo.id })
+    expect(await jo.e.closedWith()).toBe(4403)
+    expect(r.bridge.info().browsers.map((b) => b.name)).toEqual(['Your Chrome'])
+    // The line was on work: with one profile left it goes there, and no longer to a revoked one.
+    expect((await r.bridge.call(line, 'tabs', {})).ok).toBe(true)
+  })
+
+  it('lists paired profiles with their state and the unpaired ones, for agents', async () => {
+    const f = fakeChrome()
+    const r = await rig(f.host)
+    const jo = await profile(r, { email: 'work@example.com', id: 'g16' })
+    await profile(r, { email: 'me@example.com', id: 'g1' })
+    jo.e.ws.close()
+    await new Promise((res) => setTimeout(res, 50))
+    const out = (await r.bridge.call(line, 'profiles', {})).text
+    expect(out).toMatch(/“work” · work@example.com · Profile 16 · on desktop: not connected \(Chrome is closed/)
+    expect(out).toMatch(/“Your Chrome” · me@example.com · Default · on desktop: connected/)
+    expect(out).toMatch(/“Sam” · sam@example.com · Profile 1: not paired \(no Switchboard extension in it\)/)
   })
 })

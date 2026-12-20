@@ -115,6 +115,7 @@ import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, loca
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
+import { listProfiles, locate as locateProfile, launch as launchProfile, type ChromeProfile } from './chrome-profiles'
 import { BrowserBridge, isBrowserMode, isBrowserSites, type AskOptions, type BrowserLine, type SiteAnswer } from './browser-bridge'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
 import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
@@ -457,7 +458,17 @@ export class Hub extends EventEmitter<HubEvents> {
         return s ? this.askApproval(s, 'browser', site, undefined, o) : Promise.resolve({ allow: false, why: 'The line is gone.' })
       },
       log: (line, kind, text) => this.log(line?.personId ?? 'system', kind, text, line ? { sessionId: line.id } : {}),
-      changed: () => this.hubSoon()
+      changed: () => this.hubSoon(),
+      diag: (text, more) => diag.info('browser', text, more),
+      // SWITCHBOARD_DEBUG=browser (or all), or a file named debug-browser in the data folder: looked at every 30 seconds.
+      debugging: () => this.browserDebugging(),
+      chrome: {
+        // Chrome's Local State and each profile's preferences, read again at most every 15 seconds.
+        profiles: () => this.chromeProfiles(),
+        locate: (o) => locateProfile(this.chromeProfiles(), o),
+        launch: (dir) => launchProfile(dir),
+        machine: () => (this.remote.tailnet?.dnsName ?? this.tailnetName)?.split('.')[0] || os.hostname()
+      }
     })
     this.tools = new Tools(path.join(opts.dataDir, 'tools.yaml'))
     this.spend = new Spend(path.join(opts.dataDir, 'spend.json'))
@@ -471,6 +482,21 @@ export class Hub extends EventEmitter<HubEvents> {
         this.saveSoon()
       }
     )
+  }
+
+  private debugLook?: { at: number; on: boolean }
+  private browserDebugging(): boolean {
+    if (this.debugLook && Date.now() - this.debugLook.at < 30_000) return this.debugLook.on
+    const env = (process.env.SWITCHBOARD_DEBUG ?? '').split(/[\s,]+/)
+    const on = env.includes('browser') || env.includes('all') || fs.existsSync(path.join(this.opts.dataDir, 'debug-browser'))
+    this.debugLook = { at: Date.now(), on }
+    return on
+  }
+
+  private chromeCache?: { at: number; list: ChromeProfile[] }
+  private chromeProfiles(): ChromeProfile[] {
+    if (!this.chromeCache || Date.now() - this.chromeCache.at > 15_000) this.chromeCache = { at: Date.now(), list: listProfiles() }
+    return this.chromeCache.list
   }
 
   /** Record something in the audit log and show it on that person's activity timeline. */
@@ -2559,11 +2585,20 @@ export class Hub extends EventEmitter<HubEvents> {
         }
         let at = cwd
         // Claude in Chrome: Windows Claude Code with --chrome, since Chrome's extension can't reach agents inside WSL.
+        // With a Chrome profile named: Switchboard's own extension in that profile does it, through the
+        // switchboard_browser_* tools, so it never lands in another profile. Checked before the line opens.
+        const want = typeof m.browserProfile === 'string' ? m.browserProfile.trim().slice(0, 200) : ''
+        let browserIn: { name: string; email?: string } | undefined
+        if (m.chrome === true && want) {
+          const f = this.browser.find(want)
+          if ('error' in f) return this.send(c, { t: 'error', rid, message: f.error })
+          browserIn = { name: f.record.profile?.name || f.record.name, email: f.record.profile?.email ?? f.record.account?.email }
+        }
         if (m.chrome === true) {
           if (process.platform !== 'win32') return this.send(c, { t: 'error', rid, message: 'Claude in Chrome lines need Switchboard running on Windows.' })
           const claude = this.config.space(me.id).profiles.find((x) => x.enabled && x.kind === 'claude' && !x.account && !isWslProfile(x))
           if (!claude) return this.send(c, { t: 'error', rid, message: 'Add a Windows Claude Code line first (Settings → Lines).' })
-          p = { ...claude, args: withArgs(claude, ['--chrome']) }
+          p = browserIn ? claude : { ...claude, args: withArgs(claude, ['--chrome']) }
         }
         // A WSL project on Windows itself: a Windows line of the same agent, in the project's \\wsl.localhost folder.
         if ((m.side === 'local' || m.chrome === true) && project?.where === 'wsl') {
@@ -2574,8 +2609,13 @@ export class Hub extends EventEmitter<HubEvents> {
           project = undefined
         }
         const sess = this.spawnLine(me, p, { cwd: at, project, cols: num(m.cols, 100), rows: num(m.rows, 30), parent: this.openedBy(me, m.parent) })
+        if (browserIn) this.browser.bind(sess.id, want)
         // A first prompt (Research): typed once the agent is ready for it.
-        const prompt = typeof m.prompt === 'string' ? m.prompt.trim().slice(0, 20_000) : ''
+        const asked = typeof m.prompt === 'string' ? m.prompt.trim().slice(0, 20_000) : ''
+        const prompt =
+          browserIn && asked
+            ? `Do this in the user’s Chrome profile “${browserIn.name}”${browserIn.email ? ` (${browserIn.email})` : ''} with the switchboard_browser_* tools: Switchboard’s extension in that profile is set for your line (a closed profile opens by itself). Don’t use any other browser or profile for it.\n\n${asked}`
+            : asked
         if (prompt) sess.whenSettled(() => sess.typeWhenReady(prompt))
         return this.send(c, { t: 'created', rid, id: sess.id })
       }
@@ -5513,10 +5553,13 @@ export class Hub extends EventEmitter<HubEvents> {
     const span = ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`
     const id = newId()
     const now = Date.now()
-    const info: ApprovalInfo = { id, sessionId: s.id, line: s.name, project: s.project?.name, rule, command: command.slice(0, 4000), reason: o?.reason, wide: o?.wide || undefined, at: now, until: now + ms }
+    // Which Chrome profile, when there's more than one: the same site is another account in each.
+    const chrome = rule === 'browser' && o?.browser ? `Chrome (${o.browser.slice(0, 80)})` : 'Chrome'
+    const reason = [o?.reason, rule === 'browser' && o?.browser ? `In the Chrome profile “${o.browser.slice(0, 80)}”.` : ''].filter(Boolean).join(' ') || undefined
+    const info: ApprovalInfo = { id, sessionId: s.id, line: s.name, project: s.project?.name, rule, command: command.slice(0, 4000), reason, wide: o?.wide || undefined, at: now, until: now + ms }
     const label = rule === 'browser' ? 'Chrome' : rule === 'forget' ? 'Delete' : APPROVAL_RULES[rule].label
-    const asks = rule === 'browser' ? `wants to use ${command.slice(0, 300)} in Chrome` : rule === 'forget' ? 'wants to delete something for good' : `wants to run (${label})`
-    this.log(s.personId, 'approval', rule === 'browser' ? `@${s.name} asked to use ${command.slice(0, 160)} in Chrome` : rule === 'forget' ? `@${s.name} asked to ${o?.quiet ?? 'delete something for good'}` : `@${s.name} asked to run (${label}): ${command.slice(0, 160)}`, { sessionId: s.id })
+    const asks = rule === 'browser' ? `wants to use ${command.slice(0, 300)} in ${chrome}` : rule === 'forget' ? 'wants to delete something for good' : `wants to run (${label})`
+    this.log(s.personId, 'approval', rule === 'browser' ? `@${s.name} asked to use ${command.slice(0, 160)} in ${chrome}` : rule === 'forget' ? `@${s.name} asked to ${o?.quiet ?? 'delete something for good'}` : `@${s.name} asked to run (${label}): ${command.slice(0, 160)}`, { sessionId: s.id })
     return new Promise((resolve) => {
       const timer = setTimeout(() => done(false, `No answer within ${span}, so Switchboard said no.`), ms)
       const done = (allow: boolean, why: string, wide = false): void => {
@@ -6018,6 +6061,8 @@ export class Hub extends EventEmitter<HubEvents> {
         case 'app':
           return await this.appCommand(s, r.args[0])
         case 'browser':
+        // The same, from an sb that names a Chrome profile: an older hub doesn't know it, and says so instead of using another profile.
+        case 'browser-profile':
           return await this.browserCommand(s, r.args[0] ?? '', r.args[1])
         case 'peers':
           return { ok: true, message: this.peersOf(s, Math.min(120, Math.max(0, Number(r.args[0] ?? 20) || 0))) }
@@ -7053,7 +7098,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 19,
+      api: 20,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".

@@ -1270,6 +1270,14 @@ export interface BrowserInfo {
     sites: BrowserSites
     /** Connected, with an extension new enough to check the always-ask list. */
     canAllowAll: boolean
+    /** The Google account signed in to Chrome in that profile, as Chrome reports it. */
+    email?: string
+    /** The Chrome profile's folder (`Profile 16`), once Switchboard knows it. */
+    dir?: string
+    /** Last connected. */
+    seen?: number
+    /** Not connected: why, and what happens next. */
+    reason?: string
   }[]
   /** What still asks when all sites are allowed (resources/browser-extension/lib/always.js has the rules' forms). */
   alwaysAsk: string[]
@@ -1282,7 +1290,7 @@ export interface BrowserInfo {
 }
 
 export interface HubInfo {
-  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode, 12 where a paused line's conversation left off (chatGlance), 13 pinned lines, 14 the Chrome extension (browser bridge). */
+  /** What the hub understands, for the `sb` command: 2 adds read and type, 3 resources, 4 pause and memory per line, 5 modes, specs and temperatures, 6 terminals over SSH, 7 putting removed lines back, 8 resync on request, 9 resuming several lines in turn (resumeMany), 10 focus mode and a memory budget Windows lines and WSL share, 11 night mode, 12 where a paused line's conversation left off (chatGlance), 13 pinned lines, 14 the Chrome extension (browser bridge), 20 Chrome profiles (browser tools take `profile`, switchboard_chrome a profile). */
   api?: number
   /** Work, gaming or focus mode, when one is on; `modeSetUp` once someone has looked at what they do. */
   mode?: PerfMode
@@ -1487,7 +1495,9 @@ export type ClientMsg =
       /** `local`: a WSL project's line on Windows itself, in the same folder (hub API 13). */
       side?: 'local'
       /** Windows Claude Code with Claude in Chrome on, in the project's folder as Windows sees it (hub API 13). */
-      chrome?: boolean }
+      chrome?: boolean
+      /** With `chrome`: the Chrome profile (name or account) to work in, through Switchboard's own extension there. Hub API 20. */
+      browserProfile?: string }
   /** Another line like this one: same agent, same folder; `fork` starts it with a copy of this line's conversation. */
   | { t: 'duplicate'; rid: number; id: string; fork?: boolean; parent?: LineProof }
   | { t: 'attach'; id: string; cols: number; rows: number }

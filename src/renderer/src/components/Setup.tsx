@@ -416,7 +416,11 @@ function ChromeExtension({ admin }: { admin: boolean }) {
       </Row>
       <p className="flex items-center gap-2 text-[13px] text-fog" role="status">
         <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${b.connected ? 'bg-success' : 'bg-rail-2'}`} />
-        {b.connected ? `Connected to ${b.browsers.find((x) => x.connected)?.name ?? 'Chrome'}` : b.browsers.length ? 'Paired, but Chrome isn’t connected. Open Chrome to connect.' : 'No browser paired yet.'}
+        {b.connected
+          ? `Connected: ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(b.browsers.filter((x) => x.connected).map((x) => x.name))}`
+          : b.browsers.length
+            ? 'Paired, but no Chrome profile is connected now. An agent that asks for one opens it.'
+            : 'No browser paired yet.'}
       </p>
       {!b.browsers.length && (
         <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px] leading-relaxed text-fog">
@@ -438,10 +442,15 @@ function ChromeExtension({ admin }: { admin: boolean }) {
               <div className="flex items-center gap-3">
                 <Globe size={14} className="flex-none text-fog" aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] text-chalk">{x.name}</div>
+                  <div className="truncate text-[13px] text-chalk">
+                    {x.name}
+                    {x.email ? <span className="text-fog"> · {x.email}</span> : null}
+                  </div>
                   <div className="text-[12px] text-fog">
                     {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                    {x.dir ? ` · ${x.dir}` : ''}
                   </div>
+                  {!x.connected && x.reason ? <div className="text-[12px] text-fog">{x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}.</div> : null}
                 </div>
                 <button className="btn btn-ghost !h-8" disabled={!admin} aria-label={`Remove ${x.name}`} onClick={() => hub.browserForget(x.id)}>
                   <Trash2 size={13} /> Remove

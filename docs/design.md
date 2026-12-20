@@ -734,6 +734,26 @@ Edits are kept as changes to the default, so entries added in a later version st
 - The security notice arriving in a real Telegram.
 - Edge, Brave and macOS.
 
+### Phase 5c, fourth version: Chrome profiles, and pairing once (2026-12-20, branch `chrome-profiles`, hub API 20)
+
+**Why.** A line asked to work in the user's “Work” profile. It saw two browsers with generic names, opened pages to guess which was which, then asked the user; the profile meant wasn't connected and nothing said why. The user also kept having to pair the extension again.
+
+**Why pairing didn't last (found, with evidence).**
+- *Two sockets at every start.* `connect()` read storage before setting `ws`, so the worker's own start, `onStartup` and the alarm each opened a socket, and every answer went out on the newest one. A proof for socket A sent on socket B fails; the hub closed with 4401; the extension then deleted its token. A test with Chrome-like storage delay saw 3 sockets; real Chromium opened 4 for 2 profiles at every start. The Windows hub's audit log has four “failed to prove its pairing” entries, each followed by a new pairing.
+- *Orphan sockets shut a profile out.* The extra socket never proves anything and stays up to 6 minutes; the hub takes 4 unproven sockets at most, so a couple of Chrome restarts left even a paired profile refused (403).
+- *Any hub could wipe it.* “unpaired” from whatever answered on the port (a test hub, another Switchboard) also deleted the token.
+
+**What changed.**
+- *Extension* (0.4.0): one connection at a time (a shared dial), replies on the socket the question came on, several pairings kept (`pairings`, one per Switchboard, newest first; the old `browserId`/`token` move in), nothing deleted unless that pairing's own hub sends `revoked` on the socket it proved itself on. An `install` id per profile copy. The hello carries `ids`, `install` and the profile's primary account from `identity.getProfileUserInfo({ accountStatus: 'ANY' })` (`identity` + `identity.email`; empty when nobody is signed in to Chrome). The popup shows profile, account, computer, paired and connected, with Unpair and Copy diagnostics.
+- *Hub* (`chrome-profiles.ts`, read-only): Chrome's `Local State` gives each profile folder's name, email and gaia id; each profile's (Secure) Preferences say where Switchboard's extension is (an unpacked folder named browser-extension, or any folder whose manifest has its name). Which profile a pairing lives in: Chrome's account id, then email, then the pairing id in that profile's own extension storage. Never “the only profile with the extension”: a new profile isn't in Local State yet (the end-to-end run caught this). Kept with the pairing (`profile`), so a closed profile can be opened: `chrome.exe --profile-directory=<dir>`, then the call waits up to 30 s for it to connect.
+- *Routing*: each connection is its own; a line is bound to one browser; a call names one with `profile`, or goes to the one the line is on, or the only one connected. Two connected and none named: it refuses and lists them. Answers count only from the browser the call went to. Site approvals don't carry from one profile to another, and the site question names the profile.
+- *Pairing again* in the same profile replaces the old record (same `install`), keeping its sites setting. An old pairing is removed by itself only on proof (same install, not held any more); older ones show “not seen since …, remove it if you don't use it”.
+- *Windows from a launch* go on the main screen: the hub tells the extension (`place`), which moves windows opened by that launch off other displays (`system.display`). Windows that were already open stay where they are.
+- *Tools*: `profile` on every `switchboard_browser_*` tool, `switchboard_browser_profiles`, `profile` on `switchboard_chrome` (the helper then uses Switchboard's extension, without `--chrome`). Calls naming a profile use the inbox command `browser-profile`, which an older hub refuses instead of using another profile.
+- *Diagnostics*: the hub's diagnostics log (`hub.log`) always gets connects, disconnects, failed proofs, launches and timeouts, with ids, folders, codes and timings only; each call and routing choice too while `SWITCHBOARD_DEBUG=browser` or a `debug-browser` file in the data folder (checked every 30 s; the line isn't built otherwise). The extension keeps its last 200 connection events in memory for Copy diagnostics.
+
+*Checked: unit tests (extension 39, bridge 54, profiles 5); real Windows Chromium end to end (`~/.agents/validate/switchboard/chrome-profiles/e2e-profiles.mts`), before and after, 10 Chrome and 5 hub restarts. Not yet: the user's own Chrome, the extension's new permissions on a reload there, window placement with a real second screen, and macOS/Linux launching.*
+
 ## 11. Open questions
 
 1. Which agents and plans do you actually have (Claude plan type, Codex, Cursor, Antigravity, GLM/Kimi API access)? This sets the first fallback chains.

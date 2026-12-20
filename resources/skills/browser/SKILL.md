@@ -13,6 +13,7 @@ You're inside a Switchboard line. Switchboard can give every agent two kinds of 
 ## Steps
 
 1. **Pick the tool.** If you have no Chrome tools but do have `switchboard_chrome` (you run inside WSL, where Claude in Chrome can't reach, or your agent has no browser tools), hand the browser part to it: one task that stands alone (goal, site, what you already know, what to report back), wait for the answer, and carry on with it. It opens a Windows Claude Code line with Claude in Chrome under yours. If none of these is available, tell the user to turn them on in Switchboard → Settings → Setup → "Your browser and screen", and stop.
+   **A named profile or account** ("in my work profile", "with my personal account"): use Switchboard's own `switchboard_browser_*` tools with `profile` set to it (`switchboard_browser_profiles` lists every paired profile by name, account and state), or pass `profile` to `switchboard_chrome`. A closed profile opens by itself. Never guess between profiles, and never open pages in one to work out whose it is: if the profile isn't listed or isn't paired, say so and give the user the one-time pairing steps the tool returns.
 2. **Look first.** Take a page snapshot or a screenshot before acting.
 3. **Act in small steps.** After each click or keystroke, look again and check what happened before the next step.
 4. **Ask before anything that matters.** Get the user's explicit OK, quoting what you're about to do, before you:

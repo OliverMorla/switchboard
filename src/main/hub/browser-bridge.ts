@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket, type RawData } from 'ws'
 import type { BrowserBlocked, BrowserInfo, BrowserMode, BrowserSites } from '../../shared/protocol'
 import { alwaysAsk, pageKey, type AlwaysHit, type Guard } from '../../../resources/browser-extension/lib/always.js'
 import { alwaysAskList, askReason, cleanEdits, editsFrom, type AlwaysAskEdits } from './always-ask'
+import type { ChromeProfile } from './chrome-profiles'
 
 /**
  * The browser bridge: Switchboard's own Chrome extension dials in here (ws://127.0.0.1:<port>/browser)
@@ -31,6 +32,10 @@ const PAIR_TRIES = 5
 const CALL_MS = 45_000
 const UNAUTHED_MS = 6 * 60_000
 const MAX_UNAUTHED = 4
+/** How long a profile Switchboard opened has to connect. */
+const OPEN_MS = 30_000
+/** A profile Switchboard opened this recently gets its windows moved to the main screen when it connects. */
+const PLACE_MS = 60_000
 
 /** What the extension proves itself with: HMAC-SHA256(token, label + nonce), hex. Same as proto.js macFor. */
 export function browserMac(token: string, nonce: string): string {
@@ -110,6 +115,39 @@ interface BrowserRecord {
   at: number
   /** `all`: lines may use any site here without asking, but for the always-ask list. Left out: ask for each. */
   sites?: 'all'
+  /** The extension's own random id in that profile: pairing it again replaces this record. */
+  install?: string
+  /** The profile's primary Google account, as Chrome reports it to the extension. */
+  account?: { email?: string; id?: string }
+  /** The Chrome profile it lives in, from Chrome's Local State; kept so Switchboard can open it while Chrome is closed. */
+  profile?: { dir: string; name: string; email?: string }
+  /** Last connected. */
+  seen?: number
+}
+
+/** Where the hub finds and opens Chrome's profiles (chrome-profiles.ts); tests give their own. */
+export interface ChromeHost {
+  profiles(): ChromeProfile[]
+  /** Which profile holds this pairing. */
+  locate(o: { extId: string; pairingId: string; account?: { email?: string; id?: string } }): ChromeProfile | undefined
+  /** Open the profile; resolves with why not, or undefined once Chrome started. */
+  launch(dir: string): Promise<string | undefined>
+  /** This computer's name, as Switchboard shows it. */
+  machine(): string
+}
+
+/** A paired profile as tools and Settings show it. */
+export interface ProfileView {
+  id: string
+  name: string
+  email?: string
+  dir?: string
+  machine: string
+  connected: boolean
+  /** Not connected: why, in a few words, and what happens next. */
+  reason?: string
+  /** Switchboard can open it while it's closed. */
+  canOpen: boolean
 }
 
 interface Conn {
@@ -124,6 +162,12 @@ interface Conn {
   blocked?: BrowserBlocked
   /** This extension checks the always-ask list on each action. Without that (an older one), every site asks. */
   guard?: boolean
+  /** What its hello said about the profile: its own install id, the account, every pairing it holds. */
+  install?: string
+  account?: { email?: string; id?: string }
+  holds?: string[]
+  /** When the socket opened, for how long connecting and staying connected took. */
+  openedAt: number
 }
 
 export interface BrowserError {
@@ -144,6 +188,8 @@ export interface AskOptions {
   reason?: string
   /** The prompt may offer all sites for this line. */
   wide: boolean
+  /** Which Chrome profile, when more than one is paired. */
+  browser?: string
 }
 /** `wide`: yes to every site, for this line. */
 export type SiteAnswer = { allow: boolean; why: string; wide?: boolean }
@@ -159,6 +205,15 @@ export interface BridgeHost {
   log(line: BrowserLine | null, kind: string, text: string): void
   /** Something Settings shows changed (connected, paired, pairing code). */
   changed(): void
+  /** Chrome's profiles on this computer. Without it, profiles are known only by what the extension says. */
+  chrome?: ChromeHost
+  /**
+   * The diagnostics log (diag.ts): ids, folders, codes and timings, never tokens, emails, page
+   * content or addresses. Connections, launches and failures always; each call and routing choice
+   * only while `debugging()` says so, and then the line isn't even put together otherwise.
+   */
+  diag?(text: string, more?: object): void
+  debugging?(): boolean
 }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
@@ -277,7 +332,7 @@ export function formatResult(tool: BrowserTool, r: Reply): BrowserResult {
 }
 
 /** One line for the audit log: tool, site, target, outcome. Never page content or typed text. */
-export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<string, unknown>, site: string | undefined, r: Reply): string {
+export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<string, unknown>, site: string | undefined, r: Reply, profile?: string): string {
   const what =
     tool === 'type'
       ? `typed ${String(args.text ?? '').length} characters${args.ref ? ` into ${args.ref}` : ''}`
@@ -294,7 +349,7 @@ export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<str
                 : `read the page (${tool})`
   const where = site && tool !== 'navigate' ? ` on ${site}` : ''
   const how = r.ok && r.data.via === 'direct' ? ' (real input)' : r.ok && r.data.via === 'compatible' ? ' (page script)' : ''
-  return `@${line.name} in Chrome: ${what}${where}${how}${r.ok ? '' : ` — refused (${r.error.code})`}`
+  return `@${line.name} in Chrome${profile ? ` (${profile})` : ''}: ${what}${where}${how}${r.ok ? '' : ` — refused (${r.error.code})`}`
 }
 
 interface LineState {
@@ -312,19 +367,47 @@ interface LineState {
   asking: Map<string, Promise<SiteAnswer>>
   /** The person pressed Stop: the agent hears it once, then has to be allowed again. */
   stopped?: boolean
+  /** The paired browser (Chrome profile) this line uses. Sites allowed in one profile don't carry to another. */
+  browser?: string
 }
+
+/** Lower case, no accents or punctuation: how a profile name typed by an agent is compared. */
+const fold = (v: string): string =>
+  v
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}@.]+/gu, ' ')
+    .trim()
+
+const MAC_ID = (origin: string): string => origin.replace(/^chrome-extension:\/\//, '')
 
 export class BrowserBridge {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 40 * 1024 * 1024 })
   private browsers: BrowserRecord[] = []
   private edits: AlwaysAskEdits = { added: [], removed: [] }
   private conns = new Set<Conn>()
-  private active?: Conn
   private pairing?: { code: string; until: number; tries: number }
   /** Per line: the sites the person allowed it, until the line ends or they press Stop. */
   private lines = new Map<string, LineState>()
-  private waiters = new Map<number, (r: Reply) => void>()
+  /** Each call waits on the browser it went to; that browser going away answers it. */
+  private waiters = new Map<number, { c: Conn; w: (r: Reply) => void }>()
   private rid = 0
+  /** Profiles Switchboard is opening: record id → the wait for it to connect. */
+  private opening = new Map<string, Promise<string | undefined>>()
+  /** Record id → when Switchboard last opened it, so its windows go on the main screen. */
+  private launched = new Map<string, number>()
+  private arrivals = new Map<string, (() => void)[]>()
+
+  private note(text: string, more?: object): void {
+    this.host.diag?.(text, more)
+  }
+  /** Only while debugging: `f` builds the line, so it costs nothing otherwise. */
+  private trace(f: () => [string, object?]): void {
+    if (!this.host.debugging?.()) return
+    const [text, more] = f()
+    this.host.diag?.(text, more)
+  }
 
   constructor(
     private file: string,
@@ -350,14 +433,43 @@ export class BrowserBridge {
     }
   }
 
+  /** The connection of each paired browser that is connected now. */
+  private live(): Map<string, Conn> {
+    return new Map([...this.conns].filter((c) => c.authed && c.record).map((c) => [c.record!.id, c]))
+  }
+
+  private connOf(id: string | undefined): Conn | undefined {
+    // The newest, should an old socket of the same profile still be closing.
+    return id ? [...this.conns].reverse().find((c) => c.authed && c.record?.id === id) : undefined
+  }
+
+  /** What a browser is called: its Chrome profile's name once known, else the name it paired with. */
+  private label(b: BrowserRecord): string {
+    return b.profile?.name || b.name
+  }
+
   // ── Settings ──────────────────────────────────────────────────────────────
 
   info(): BrowserInfo {
-    const live = new Map([...this.conns].filter((c) => c.authed && c.record).map((c) => [c.record!.id, c]))
+    const live = this.live()
     const p = this.pairing && this.pairing.until > this.now() ? this.pairing : undefined
+    const views = new Map(this.profiles().map((v) => [v.id, v]))
     return {
-      connected: !!this.active,
-      browsers: this.browsers.map((b) => ({ id: b.id, name: b.name, at: b.at, connected: live.has(b.id), mode: live.get(b.id)?.mode, blocked: live.get(b.id)?.blocked, sites: b.sites ?? 'ask', canAllowAll: live.get(b.id)?.guard === true })),
+      connected: live.size > 0,
+      browsers: this.browsers.map((b) => ({
+        id: b.id,
+        name: this.label(b),
+        at: b.at,
+        connected: live.has(b.id),
+        mode: live.get(b.id)?.mode,
+        blocked: live.get(b.id)?.blocked,
+        sites: b.sites ?? 'ask',
+        canAllowAll: live.get(b.id)?.guard === true,
+        email: b.profile?.email ?? b.account?.email,
+        dir: b.profile?.dir,
+        seen: b.seen,
+        reason: views.get(b.id)?.reason
+      })),
       alwaysAsk: alwaysAskList(this.edits),
       alwaysAskEdited: this.edits.added.length + this.edits.removed.length > 0,
       pairing: p ? { code: p.code, until: p.until } : undefined
@@ -378,20 +490,25 @@ export class BrowserBridge {
     this.host.changed()
   }
 
-  /** Forget a browser: its token stops working and it disconnects. */
+  /** Forget a browser: its token stops working, the extension is told, and it disconnects. */
   forget(id: string): void {
     const b = this.browsers.find((x) => x.id === id)
     if (!b) return
     this.browsers = this.browsers.filter((x) => x !== b)
     this.save()
-    for (const c of [...this.conns]) if (c.record?.id === id) c.ws.close(4401, 'Forgotten')
-    this.host.log(null, 'browser.pair', `Removed the paired browser “${b.name}”`)
+    for (const c of [...this.conns])
+      if (c.record?.id === id) {
+        this.sendTo(c, { t: 'revoked', id })
+        c.ws.close(4403, 'Forgotten')
+      }
+    for (const st of this.lines.values()) if (st.browser === id) this.rebind(st, undefined)
+    this.host.log(null, 'browser.pair', `Removed the paired browser “${this.label(b)}”`)
     this.host.changed()
   }
 
   /** Ask a connected browser to take input another way. The extension keeps the setting and answers with it. */
   setMode(id: string, mode: BrowserMode): boolean {
-    const c = [...this.conns].find((x) => x.authed && x.record?.id === id)
+    const c = this.connOf(id)
     if (!c) return false
     this.sendTo(c, { t: 'setMode', mode })
     return true
@@ -405,22 +522,23 @@ export class BrowserBridge {
     const b = this.browsers.find((x) => x.id === id)
     if (!b) return { error: 'That browser isn’t paired any more.' }
     if ((b.sites ?? 'ask') === sites) return {}
-    const c = [...this.conns].find((x) => x.authed && x.record?.id === id)
+    const c = this.connOf(id)
     if (sites === 'all' && !c?.guard) return { error: c ? 'Press Reload on the Switchboard extension in chrome://extensions first: this version of it can’t check the always-ask list.' : 'That browser isn’t connected. Open Chrome, then choose again.' }
     if (sites === 'all') b.sites = 'all'
     else {
       delete b.sites
-      // Asking again means every line: one that was given all sites from its prompt too.
+      // Asking again means every line in this browser: one that was given all sites from its prompt too.
       for (const st of this.lines.values()) {
+        if (st.browser && st.browser !== id) continue
         st.open.clear()
         st.wide = false
       }
     }
     this.save()
-    this.host.log(null, 'browser.sites', sites === 'all' ? `Allowed agents every site in “${b.name}” without asking, except the always-ask list` : `Agents ask for each site in “${b.name}” again`)
+    this.host.log(null, 'browser.sites', sites === 'all' ? `Allowed agents every site in “${this.label(b)}” without asking, except the always-ask list` : `Agents ask for each site in “${this.label(b)}” again`)
     if (c) this.sendTo(c, { t: 'sites', sites })
     this.host.changed()
-    return sites === 'all' ? { notify: `🌐 Agents can now use every site in “${b.name}” without asking, except your always-ask list.` } : {}
+    return sites === 'all' ? { notify: `🌐 Agents can now use every site in “${this.label(b)}” without asking, except your always-ask list.` } : {}
   }
 
   /** The always-ask list as the person typed it; null puts the default back. */
@@ -440,6 +558,180 @@ export class BrowserBridge {
     return { bad, notify: off.length ? `🌐 The always-ask list for Chrome changed: ${what}.` : undefined }
   }
 
+  // ── Profiles ──────────────────────────────────────────────────────────────
+
+  /**
+   * Every paired browser, connected or not, with why not and whether Switchboard can open it.
+   * Chrome's profile list is read again each time (a renamed profile shows its new name).
+   */
+  profiles(): ProfileView[] {
+    const live = this.live()
+    const chrome = this.safeProfiles()
+    const byDir = new Map(chrome.map((p) => [p.dir, p]))
+    const machine = this.host.chrome?.machine() ?? ''
+    return this.browsers.map((b) => {
+      const p = b.profile?.dir ? byDir.get(b.profile.dir) : undefined
+      const name = p?.name ?? this.label(b)
+      const email = p?.email ?? b.profile?.email ?? b.account?.email
+      const base = { id: b.id, name, email, dir: b.profile?.dir, machine, connected: live.has(b.id) }
+      if (base.connected) return { ...base, canOpen: false }
+      if (!b.profile?.dir)
+        return { ...base, canOpen: false, reason: b.seen ? `not seen since ${new Date(b.seen).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, and Switchboard doesn’t know which Chrome profile it is: open Chrome in it once, or remove it if you don’t use it` : 'Switchboard doesn’t know which Chrome profile this is yet: open Chrome in it once while Switchboard runs, or remove it if you don’t use it' }
+      if (this.host.chrome && chrome.length && !p) return { ...base, canOpen: false, reason: 'that Chrome profile is gone' }
+      if (p && !p.ours.includes(MAC_ID(b.origin))) return { ...base, canOpen: false, reason: 'the Switchboard extension isn’t in that profile any more: load it there again (chrome://extensions → Load unpacked)' }
+      return { ...base, canOpen: !!this.host.chrome, reason: this.host.chrome ? 'Chrome is closed in this profile (Switchboard opens it when an agent asks for it)' : 'Chrome is closed in this profile' }
+    })
+  }
+
+  private safeProfiles(): ChromeProfile[] {
+    try {
+      return this.host.chrome?.profiles() ?? []
+    } catch {
+      return []
+    }
+  }
+
+  /** Chrome profiles on this computer that aren't paired, with why, so an agent can say how to pair one. */
+  unpaired(): { name: string; dir: string; email?: string; has: boolean }[] {
+    const paired = new Set(this.browsers.map((b) => b.profile?.dir).filter(Boolean))
+    const ours = new Set(this.browsers.map((b) => MAC_ID(b.origin)))
+    return this.safeProfiles()
+      .filter((p) => !paired.has(p.dir))
+      .map((p) => ({ name: p.name, dir: p.dir, email: p.email, has: p.ours.length > 0 || p.ours.some((x) => ours.has(x)) }))
+  }
+
+  /**
+   * The paired browser a name means: its id, Chrome profile name, account email or folder, spelled
+   * loosely ("Work", "work@…", "Profile 16"). Exact matches first; a part of a name only when
+   * just one browser has it. Never a guess between two.
+   */
+  find(want: string): { record: BrowserRecord } | { error: string } {
+    const w = fold(want)
+    if (!w) return { error: 'Name a Chrome profile.' }
+    const views = new Map(this.profiles().map((v) => [v.id, v]))
+    const keys = (b: BrowserRecord): string[] => {
+      const v = views.get(b.id)
+      return [b.id, v?.name, v?.email, v?.dir, b.name].filter((x): x is string => !!x).map(fold)
+    }
+    const exact = this.browsers.filter((b) => keys(b).includes(w) || fold(views.get(b.id)?.email?.split('@')[0] ?? '') === w)
+    const loose = exact.length ? exact : this.browsers.filter((b) => keys(b).some((k) => k.includes(w) || (w.length >= 3 && w.includes(k) && k.length >= 3)))
+    if (loose.length === 1) return { record: loose[0]! }
+    if (loose.length > 1) return { error: `“${want}” could be ${this.listNames(loose)}. Say which, by its full name or email.` }
+    const extra = this.unpaired().find((p) => fold(p.name) === w || fold(p.email ?? '') === w || fold(p.dir) === w || fold(p.email?.split('@')[0] ?? '') === w)
+    const how = 'To pair it once: open Chrome in that profile, load the Switchboard extension there (chrome://extensions → Developer mode → Load unpacked, the folder in Switchboard → Settings → Setup → Chrome), press Pair a browser in Switchboard and type the code into the extension’s popup.'
+    if (extra) return { error: `The Chrome profile “${extra.name}”${extra.email ? ` (${extra.email})` : ''} isn’t paired with Switchboard${extra.has ? ' (the extension is there, but not paired)' : ''}. ${how}` }
+    return { error: `No paired Chrome profile is called “${want}”.${this.browsers.length ? ` Paired: ${this.listNames(this.browsers)}.` : ''} ${how}` }
+  }
+
+  private listNames(list: BrowserRecord[]): string {
+    const views = new Map(this.profiles().map((v) => [v.id, v]))
+    return list.map((b) => `“${views.get(b.id)?.name ?? this.label(b)}”${views.get(b.id)?.email ? ` (${views.get(b.id)!.email})` : ''}`).join(', ')
+  }
+
+  /**
+   * Make sure this browser is connected: open its Chrome profile when it's closed, and wait for the
+   * extension to connect. Undefined when it is; else why not.
+   */
+  open(id: string): Promise<string | undefined> {
+    if (this.connOf(id)) return Promise.resolve(undefined)
+    const b = this.browsers.find((x) => x.id === id)
+    if (!b) return Promise.resolve('That browser isn’t paired any more.')
+    const going = this.opening.get(id)
+    if (going) return going
+    const view = this.profiles().find((v) => v.id === id)
+    if (!view?.canOpen || !b.profile?.dir || !this.host.chrome) return Promise.resolve(`“${view?.name ?? this.label(b)}” isn’t connected: ${view?.reason ?? 'Chrome is closed in it'}.`)
+    const dir = b.profile.dir
+    const p = (async () => {
+      const arrived = this.arrival(id, OPEN_MS)
+      const t0 = this.now()
+      this.launched.set(id, t0)
+      const why = await this.host.chrome!.launch(dir)
+      if (why) return (this.note('browser: launch failed', { browser: id, dir, why }), why)
+      this.host.log(null, 'browser.open', `Opened Chrome in the profile “${view.name}” for an agent`)
+      const came = await arrived
+      this.note(came ? 'browser: opened profile connected' : 'browser: opened profile did not connect', { browser: id, dir, ms: this.now() - t0 })
+      return came ? undefined : `Chrome opened “${view.name}”, but the Switchboard extension there didn’t connect within ${OPEN_MS / 1000} seconds. Check that it’s turned on in chrome://extensions in that profile.`
+    })().finally(() => this.opening.delete(id))
+    this.opening.set(id, p)
+    return p
+  }
+
+  /** Resolves true when this browser connects, false after `ms`. */
+  private arrival(id: string, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer)
+        resolve(true)
+      }
+      const timer = setTimeout(() => {
+        this.arrivals.set(id, (this.arrivals.get(id) ?? []).filter((f) => f !== done))
+        resolve(false)
+      }, ms)
+      this.arrivals.set(id, [...(this.arrivals.get(id) ?? []), done])
+    })
+  }
+
+  /** Put this line on a browser; what it was allowed in the other one stays there. */
+  private rebind(st: LineState, id: string | undefined): void {
+    if (st.browser === id) return
+    if (st.browser) {
+      st.allowed.clear()
+      st.pages.clear()
+      st.open.clear()
+      st.wide = false
+    }
+    st.browser = id
+  }
+
+  /** Put a line on a Chrome profile before it makes any call (switchboard_chrome with a profile). */
+  bind(lineId: string, want: string): { name: string; email?: string } | { error: string } {
+    const f = this.find(want)
+    if ('error' in f) return f
+    this.rebind(this.state(lineId), f.record.id)
+    const v = this.profiles().find((x) => x.id === f.record.id)
+    return { name: v?.name ?? this.label(f.record), email: v?.email }
+  }
+
+  /**
+   * The browser this call goes to: the profile it names (the line stays on it), the one the line
+   * is on, or the only one connected. With several connected and none named, no guess: it asks.
+   */
+  private async route(st: LineState, want: string | undefined): Promise<{ c: Conn } | { error: string }> {
+    if (want) {
+      const f = this.find(want)
+      if ('error' in f) return f
+      this.rebind(st, f.record.id)
+    }
+    if (st.browser && !this.browsers.some((b) => b.id === st.browser)) this.rebind(st, undefined)
+    if (!st.browser) {
+      const live = [...this.live().values()]
+      if (live.length === 1) this.rebind(st, live[0]!.record!.id)
+      else if (live.length > 1) return { error: `Several Chrome profiles are connected: ${this.listNames(live.map((c) => c.record!))}. Pass profile with the one the user means; your line stays on it.` }
+      else if (this.browsers.length === 1) this.rebind(st, this.browsers[0]!.id)
+      else if (!this.browsers.length) return { error: 'No browser is paired. The person needs Chrome open with the Switchboard extension paired (Settings → Setup → Chrome).' }
+      else return { error: `No Chrome profile is connected. Pass profile to open one: ${this.listNames(this.browsers)}.` }
+    }
+    this.trace(() => ['browser: route', { line: st.line?.id, browser: st.browser, how: want ? 'named' : 'bound', live: this.live().size }])
+    const why = await this.open(st.browser!)
+    if (why) return { error: why }
+    const c = this.connOf(st.browser)
+    return c ? { c } : { error: 'The browser disconnected.' }
+  }
+
+  /** The tool's answer to "which profiles are there": paired ones with their state, then unpaired ones. */
+  profilesText(st: LineState | undefined): string {
+    const views = this.profiles()
+    const rows = views.map((v) => `- “${v.name}”${v.email ? ` · ${v.email}` : ''}${v.dir ? ` · ${v.dir}` : ''}${v.machine ? ` · on ${v.machine}` : ''}: ${v.connected ? 'connected' : `not connected (${v.reason})`}${st?.browser === v.id ? ' ← your line uses this one' : ''}`)
+    const other = this.unpaired().map((p) => `- “${p.name}”${p.email ? ` · ${p.email}` : ''} · ${p.dir}: not paired${p.has ? ' (the extension is there; pair it once with a code from Settings → Setup → Chrome)' : ' (no Switchboard extension in it)'}`)
+    return [
+      views.length ? `Chrome profiles paired with Switchboard (${views.length}):\n${rows.join('\n')}` : 'No Chrome profile is paired with Switchboard yet.',
+      other.length ? `Other Chrome profiles on this computer:\n${other.join('\n')}` : '',
+      views.length ? 'Pass profile (a name or email above) to any switchboard_browser_* tool; a closed one opens, and your line stays on it.' : ''
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  }
+
   // ── Connections ───────────────────────────────────────────────────────────
 
   upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -453,7 +745,7 @@ export class BrowserBridge {
   }
 
   private accept(ws: WebSocket, origin: string): void {
-    const c: Conn = { ws, origin, authed: false }
+    const c: Conn = { ws, origin, authed: false, openedAt: this.now() }
     this.conns.add(c)
     c.timer = setTimeout(() => !c.authed && ws.close(4408, 'Not paired in time'), UNAUTHED_MS)
     ws.on('message', (raw: RawData, binary: boolean) => {
@@ -466,14 +758,17 @@ export class BrowserBridge {
       }
       this.onMessage(c, m)
     })
-    ws.on('close', () => {
+    ws.on('close', (code: number) => {
       clearTimeout(c.timer)
       this.conns.delete(c)
-      if (this.active === c) {
-        this.active = [...this.conns].reverse().find((x) => x.authed)
-        if (!this.active) for (const [id, w] of [...this.waiters]) (this.waiters.delete(id), w({ ok: false, error: { code: 'disconnected', message: 'The browser disconnected.' } }))
-        this.host.changed()
+      if (!c.authed) return this.trace(() => ['browser: unpaired socket closed', { ext: MAC_ID(c.origin), code, ms: this.now() - c.openedAt }])
+      this.note('browser: disconnected', { browser: c.record?.id, dir: c.record?.profile?.dir, code, connectedMs: this.now() - c.openedAt })
+      if (c.record) {
+        c.record.seen = this.now()
+        this.save()
       }
+      for (const [id, x] of [...this.waiters]) if (x.c === c) (this.waiters.delete(id), x.w({ ok: false, error: { code: 'disconnected', message: 'The browser disconnected.' } }))
+      this.host.changed()
     })
     ws.on('error', () => {})
   }
@@ -482,12 +777,45 @@ export class BrowserBridge {
     if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(m))
   }
 
+  /**
+   * It proved its pairing: learn which Chrome profile it is (Local State, by account or by the
+   * pairing in its storage), keep that with the pairing, and drop older pairings of the same
+   * profile that its extension no longer holds.
+   */
   private ready(c: Conn): void {
     c.authed = true
     clearTimeout(c.timer)
-    this.active = c
-    this.sendTo(c, { t: 'ready', name: c.record?.name })
-    this.sendTo(c, { t: 'sites', sites: c.record?.sites ?? 'ask' })
+    const rec = c.record!
+    if (c.install) rec.install = c.install
+    if (c.account) rec.account = c.account
+    let found: ChromeProfile | undefined
+    try {
+      // Known already: a pairing can't move to another profile (its token is in that profile's own
+      // storage), so only look again when that profile no longer fits (gone, extension out, other account).
+      const was = rec.profile?.dir ? this.safeProfiles().find((p) => p.dir === rec.profile!.dir) : undefined
+      const fits = !!was && was.ours.includes(MAC_ID(rec.origin)) && (!c.account?.id || !was.gaiaId || was.gaiaId === c.account.id)
+      found = fits ? was : this.host.chrome?.locate({ extId: MAC_ID(rec.origin), pairingId: rec.id, account: c.account })
+    } catch {
+      /* Chrome's files unreadable just now: keep what was known */
+    }
+    if (found) rec.profile = { dir: found.dir, name: found.name, ...(found.email ? { email: found.email } : {}) }
+    rec.seen = this.now()
+    // Only on proof: the same copy of the extension (its install id, in that profile) no longer holds
+    // the pairing. A pairing from before install ids stays until the person removes it in Settings.
+    const stale = this.browsers.filter((b) => b !== rec && b.origin === rec.origin && !!rec.install && b.install === rec.install && !this.connOf(b.id) && !!c.holds && !c.holds.includes(b.id))
+    if (stale.length) {
+      this.browsers = this.browsers.filter((b) => !stale.includes(b))
+      this.host.log(null, 'browser.pair', `Removed ${stale.length === 1 ? 'an old pairing' : `${stale.length} old pairings`} of “${this.label(rec)}” that its extension no longer holds`)
+    }
+    this.save()
+    this.note('browser: connected', { browser: rec.id, dir: rec.profile?.dir ?? null, located: !!found, ext: MAC_ID(rec.origin), v: c.install ? 2 : 1, ms: this.now() - c.openedAt, live: this.live().size })
+    const placed = this.launched.get(rec.id)
+    this.launched.delete(rec.id)
+    const machine = this.host.chrome?.machine()
+    this.sendTo(c, { t: 'ready', name: this.label(rec), profile: rec.profile ? { ...rec.profile, email: rec.profile.email ?? rec.account?.email } : rec.account?.email ? { name: this.label(rec), email: rec.account.email } : undefined, machine, place: placed !== undefined && this.now() - placed < PLACE_MS })
+    this.sendTo(c, { t: 'sites', sites: rec.sites ?? 'ask' })
+    for (const f of this.arrivals.get(rec.id) ?? []) f()
+    this.arrivals.delete(rec.id)
     this.host.changed()
   }
 
@@ -501,18 +829,28 @@ export class BrowserBridge {
           return c.ws.close(4426, 'Version')
         }
         c.guard = Array.isArray(m.can) && m.can.includes('guard')
-        const rec = typeof m.id === 'string' ? this.browsers.find((b) => b.id === m.id && b.origin === c.origin) : undefined
+        c.install = typeof m.install === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(m.install) ? m.install : undefined
+        const a = m.account as { email?: unknown; id?: unknown } | undefined
+        const email = str(a?.email, 320)
+        const gid = str(a?.id, 64)
+        c.account = email || gid ? { ...(email ? { email } : {}), ...(gid ? { id: gid } : {}) } : undefined
+        // `ids`: every pairing this extension holds (one per Switchboard it paired with); `id`: an older extension's one.
+        const ids = (Array.isArray(m.ids) ? m.ids : [m.id]).filter((x): x is string => typeof x === 'string').slice(0, 8)
+        c.holds = ids
+        const rec = ids.map((id) => this.browsers.find((b) => b.id === id && b.origin === c.origin)).find(Boolean)
+        this.trace(() => ['browser: hello', { ext: MAC_ID(c.origin), holds: ids.length, known: rec?.id ?? null, install: !!c.install, account: !!c.account, can: Array.isArray(m.can) ? m.can.slice(0, 8) : [] }])
         if (!rec) return this.sendTo(c, { t: 'unpaired', pairing: !!this.pairing && this.pairing.until > this.now() })
         c.record = rec
         c.nonce = crypto.randomBytes(32).toString('hex')
-        return this.sendTo(c, { t: 'challenge', nonce: c.nonce })
+        return this.sendTo(c, { t: 'challenge', nonce: c.nonce, id: rec.id })
       }
       case 'auth': {
         if (!c.record || !c.nonce || c.authed) return
         const nonce = c.nonce
         c.nonce = undefined
         if (typeof m.mac === 'string' && eq(m.mac, browserMac(c.record.token, nonce))) return this.ready(c)
-        this.host.log(null, 'browser.pair', `A browser extension failed to prove its pairing (“${c.record.name}”)`)
+        this.host.log(null, 'browser.pair', `A browser extension failed to prove its pairing (“${this.label(c.record)}”)`)
+        this.note('browser: pairing proof failed', { browser: c.record.id, ext: MAC_ID(c.origin) })
         return c.ws.close(4401, 'Pairing did not check out')
       }
       case 'pair': {
@@ -531,17 +869,28 @@ export class BrowserBridge {
         }
         const name = (typeof m.name === 'string' ? m.name.replace(/[^\p{L}\p{N} ._()-]/gu, '').trim().slice(0, 40) : '') || 'Chrome'
         const rec: BrowserRecord = { id: crypto.randomBytes(9).toString('base64url'), token: crypto.randomBytes(32).toString('base64url'), name, origin: c.origin, at: this.now() }
+        // The same profile paired again: the new pairing takes the old one's place, and keeps its sites setting.
+        const before = c.install ? this.browsers.find((b) => b.origin === c.origin && b.install === c.install) : undefined
+        if (before?.sites) rec.sites = before.sites
+        if (before) {
+          this.browsers = this.browsers.filter((b) => b !== before)
+          for (const st of this.lines.values()) if (st.browser === before.id) st.browser = rec.id
+        }
         this.browsers.push(rec)
         this.save()
         this.pairing = undefined
         c.record = rec
         this.sendTo(c, { t: 'paired', id: rec.id, token: rec.token })
-        this.host.log(null, 'browser.pair', `Paired a browser: “${name}”`)
+        this.host.log(null, 'browser.pair', before ? `Paired “${this.label(before)}” again (it replaces its old pairing)` : `Paired a browser: “${name}”`)
         return this.ready(c)
       }
+      case 'unpair':
+        // From the extension's popup: the person ends this browser's pairing there.
+        if (c.authed && c.record) this.forget(c.record.id)
+        return
       case 'mode': {
         if (!c.authed || !isBrowserMode(m.mode)) return
-        if (c.mode && c.mode !== m.mode) this.host.log(null, 'browser.mode', `“${c.record?.name}” takes agents’ input as ${MODE_NAMES[m.mode]} now`)
+        if (c.mode && c.mode !== m.mode) this.host.log(null, 'browser.mode', `“${c.record ? this.label(c.record) : 'Chrome'}” takes agents’ input as ${MODE_NAMES[m.mode]} now`)
         c.mode = m.mode
         c.blocked = cleanBlocked(m.blocked)
         return this.host.changed()
@@ -552,16 +901,17 @@ export class BrowserBridge {
         return
       case 'result': {
         if (!c.authed || typeof m.id !== 'number') return
-        const w = this.waiters.get(m.id)
-        if (!w) return
+        const x = this.waiters.get(m.id)
+        // Only the browser the call went to can answer it.
+        if (!x || x.c !== c) return
         this.waiters.delete(m.id)
         const e = m.error as BrowserError | undefined
-        return w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 1200), origin: str(e?.origin, 300), rule: str(e?.rule, 300) } })
+        return x.w(m.ok === true ? { ok: true, data: (m.data as Record<string, unknown>) ?? {} } : { ok: false, error: { code: String(e?.code ?? 'failed'), message: str(e?.message, 1200), origin: str(e?.origin, 300), rule: str(e?.rule, 300) } })
       }
       case 'stopped': {
         if (!c.authed || typeof m.session !== 'string') return
         const st = this.lines.get(m.session)
-        if (!st) return
+        if (!st || (st.browser && st.browser !== c.record?.id)) return
         this.revoke(st)
         st.stopped = true
         this.host.log(st.line ?? null, 'browser.stop', `Stopped ${st.line ? `@${st.line.name}` : 'an agent'} in Chrome${m.by === 'infobar' ? ' (closed the debugging bar)' : m.by === 'all' ? ' (stop all)' : ''}`)
@@ -587,10 +937,9 @@ export class BrowserBridge {
     st.held = true
   }
 
-  /** May this line use sites without asking, but for the always-ask list? */
-  private free(line: BrowserLine, st: LineState): boolean {
-    const c = this.active
-    return !!c?.guard && (!!st.wide || (c.record?.sites === 'all' && !st.held && this.host.trusts(line)))
+  /** May this line use sites without asking in this browser, but for the always-ask list? */
+  private free(line: BrowserLine, st: LineState, c: Conn): boolean {
+    return !!c.guard && (!!st.wide || (c.record?.sites === 'all' && !st.held && this.host.trusts(line)))
   }
 
   /**
@@ -598,12 +947,12 @@ export class BrowserBridge {
    * listed page), however many calls wait on it. `rule`: the extension's word that the page it's on
    * matched the always-ask list; the hub gets the site, not the full address. Null when it may.
    */
-  private async permit(line: BrowserLine, url: string, rule?: string): Promise<BrowserResult | null> {
+  private async permit(line: BrowserLine, c: Conn, url: string, rule?: string): Promise<BrowserResult | null> {
     const st = this.state(line.id)
     const site = originOf(url)
     if (!site) return { ok: false, text: 'That isn’t a web page.' }
     if (st.allowed.has(site)) return null
-    const free = this.free(line, st)
+    const free = this.free(line, st, c)
     const rules = alwaysAskList(this.edits)
     const hit: AlwaysHit | null = !free ? null : (alwaysAsk(url, rules) ?? (rule && rules.includes(rule) ? { rule, why: 'listed', path: true } : null))
     const key = hit?.path ? pageKey(site, hit.rule) : site
@@ -617,7 +966,7 @@ export class BrowserBridge {
     let p = st.asking.get(key)
     if (!p) {
       const what = !hit?.path ? site : hit.rule.startsWith('*/') ? site + hit.rule.slice(1) : `https://${hit.rule}`
-      const ask = { reason: hit ? askReason(hit) : undefined, wide: !free && !!this.active?.guard && this.host.trusts(line) }
+      const ask: AskOptions = { reason: hit ? askReason(hit) : undefined, wide: !free && !!c.guard && this.host.trusts(line), ...(this.browsers.length > 1 && c.record ? { browser: this.label(c.record) } : {}) }
       p = this.host.ask(line, what, ask).finally(() => st.asking.delete(key))
       st.asking.set(key, p)
     }
@@ -630,7 +979,7 @@ export class BrowserBridge {
       if (!st.wide) this.host.log(line, 'browser.sites', `Allowed @${line.name} every site in Chrome, except the always-ask list, until the line ends`)
       st.wide = true
       // Every site but the list: was this page on it, that's a question of its own.
-      return this.permit(line, url, rule)
+      return this.permit(line, c, url, rule)
     }
     if (hit?.path) {
       st.pages.add(key)
@@ -639,28 +988,32 @@ export class BrowserBridge {
     return null
   }
 
-  private send(line: BrowserLine, tool: BrowserTool, args: Record<string, unknown>): Promise<Reply> {
-    const c = this.active
-    if (!c) return Promise.resolve({ ok: false, error: { code: 'no_browser', message: 'No browser is connected. The person needs Chrome open with the Switchboard extension paired (Settings → Setup → Chrome).' } })
+  private send(c: Conn, line: BrowserLine, tool: BrowserTool, args: Record<string, unknown>): Promise<Reply> {
+    if (c.ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: { code: 'disconnected', message: 'The browser disconnected.' } })
     const id = ++this.rid
     const st = this.state(line.id)
-    const free = this.free(line, st)
+    const free = this.free(line, st, c)
     const allow = free ? [...new Set([...st.allowed, ...st.open])] : [...st.allowed]
     const guard: Guard | undefined = free ? { rules: alwaysAskList(this.edits), sites: [...st.allowed], pages: [...st.pages] } : undefined
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id)
+        this.note('browser: call timed out', { browser: c.record?.id, tool, ms: CALL_MS })
         resolve({ ok: false, error: { code: 'timeout' } })
       }, CALL_MS)
-      this.waiters.set(id, (r) => {
-        clearTimeout(timer)
-        resolve(r)
+      this.waiters.set(id, {
+        c,
+        w: (r) => {
+          clearTimeout(timer)
+          resolve(r)
+        }
       })
       this.sendTo(c, { t: 'call', id, tool, args, allow, guard, session: { id: line.id, name: line.name, color: line.color } })
     })
   }
 
   async call(line: BrowserLine, tool: string, raw: Record<string, unknown>): Promise<BrowserResult> {
+    if (tool === 'profiles') return { ok: true, text: this.profilesText(this.lines.get(line.id)) }
     if (!(BROWSER_TOOLS as readonly string[]).includes(tool)) return { ok: false, text: `Unknown browser tool ${tool}.` }
     const t = tool as BrowserTool
     if (!this.host.enabled()) return { ok: false, text: 'Chrome control is off. The person can turn on “Let agents use Chrome” in Switchboard → Settings → Setup.' }
@@ -670,7 +1023,12 @@ export class BrowserBridge {
       st.stopped = false
       return { ok: false, text: MESSAGES.stopped_by_user! }
     }
+    const want = str(raw.profile, 200)?.trim()
     const args = cleanArgs(t, raw)
+    // Which browser first: the site question names it, and approvals in one profile don't carry to another.
+    const where = await this.route(st, want)
+    if ('error' in where) return { ok: false, text: where.error }
+    const c = where.c
     // Opening a page: check the address and ask about its site before Chrome goes there.
     const opens = (t === 'navigate' || (t === 'tabs' && args.action === 'new')) && typeof args.url === 'string' && !['back', 'forward', 'reload'].includes(args.url as string)
     if (opens) {
@@ -680,18 +1038,19 @@ export class BrowserBridge {
       args.url = url
       const site = originOf(url)
       if (site) {
-        const no = await this.permit(line, url)
+        const no = await this.permit(line, c, url)
         if (no) return no
       }
     } else if (t === 'navigate' && !args.url) return { ok: false, text: 'Give a url, or back, forward or reload.' }
     let r: Reply = { ok: false, error: { code: 'failed' } }
+    const t0 = this.now()
     // The tab may be on a site this line hasn't been allowed yet (it navigated, or redirected): ask, then try again.
     for (let round = 0; round < 3; round++) {
-      r = await this.send(line, t, args)
+      r = await this.send(c, line, t, args)
       if (r.ok || r.error.code !== 'site_not_allowed' || !r.error.origin || round === 2) break
       const why = blockedReason(r.error.origin)
       if (why) break
-      const no = await this.permit(line, r.error.origin, r.error.rule)
+      const no = await this.permit(line, c, r.error.origin, r.error.rule)
       if (no) return no
     }
     if (!r.ok && r.error.code === 'stopped_by_user') {
@@ -699,28 +1058,32 @@ export class BrowserBridge {
       st.stopped = false
     }
     // A redirect went somewhere new. With all sites allowed the next call simply goes on there.
-    if (r.ok && t === 'navigate' && this.free(line, st)) {
+    if (r.ok && t === 'navigate' && this.free(line, st, c)) {
       const at = String(r.data.url ?? '')
       if (originOf(at) && !blockedReason(at) && !alwaysAsk(at, alwaysAskList(this.edits)) && !st.allowed.has(originOf(at)!) && !st.open.has(originOf(at)!)) {
-        await this.permit(line, at)
+        await this.permit(line, c, at)
         r.data.note = ''
       }
     }
+    this.trace(() => ['browser: call', { line: line.id, browser: c.record?.id, tool: t, ok: r.ok, code: r.ok ? undefined : r.error.code, via: r.ok ? r.data.via : undefined, ms: this.now() - t0 }])
     const site = r.ok ? originOf(String(r.data.url ?? '')) ?? undefined : r.error.origin
-    this.host.log(line, 'browser', auditText(line, t, args, site, r))
-    return formatResult(t, r)
+    this.host.log(line, 'browser', auditText(line, t, args, site, r, this.browsers.length > 1 && c.record ? this.label(c.record) : undefined))
+    const out = formatResult(t, r)
+    // With more than one profile, every answer says which one it came from.
+    if (this.browsers.length > 1 && c.record && t === 'tabs') out.text = `In Chrome profile “${this.label(c.record)}”.\n${out.text}`
+    return out
   }
 
   /** The line is gone: forget what it was allowed, and let the extension take down its indicator. */
   endLine(id: string): void {
     if (!this.lines.delete(id)) return
-    if (this.active) this.sendTo(this.active, { t: 'end', session: id })
+    for (const c of this.live().values()) this.sendTo(c, { t: 'end', session: id })
   }
 
-  /** Switchboard's kill switch: every agent stops driving Chrome, and every site must be allowed again. */
+  /** Switchboard's kill switch: every agent stops driving Chrome, in every profile, and every site must be allowed again. */
   stopAll(): void {
     for (const st of this.lines.values()) this.revoke(st)
-    if (this.active) this.sendTo(this.active, { t: 'stopAll' })
+    for (const c of this.live().values()) this.sendTo(c, { t: 'stopAll' })
   }
 
   close(): void {
