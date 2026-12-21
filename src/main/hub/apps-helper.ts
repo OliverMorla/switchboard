@@ -1,3 +1,4 @@
+import { INTEGRITY_CS } from '../../shared/win-integrity'
 import type { WinHelper } from '../winhelper'
 
 /**
@@ -93,13 +94,15 @@ public static class SbApps {
 
   // Top-level windows a person can see: visible, titled, unowned, not cloaked (another virtual
   // desktop, or a suspended Store app). A Store app's frame belongs to ApplicationFrameHost; the app
-  // is the process behind its content window.
+  // is the process behind its content window. The window in front is always listed, even a dialog
+  // that belongs to another window (Windows' passkey dialog belongs to Chrome's), and "protected"
+  // marks one that runs above our level: Windows keeps our input and UI Automation out of it.
   public static string Windows() {
     var o = new StringBuilder("{\"windows\":[");
     string sep = "";
     IntPtr fg = GetForegroundWindow();
     EnumWindows(delegate (IntPtr h, IntPtr p) {
-      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      if (!IsWindowVisible(h) || (GetWindow(h, 4) != IntPtr.Zero && h != fg)) return true;
       int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
       var t = new StringBuilder(512); GetWindowTextW(h, t, 512); if (t.Length == 0) return true;
       uint pid; GetWindowThreadProcessId(h, out pid);
@@ -110,8 +113,10 @@ public static class SbApps {
         if (inner != 0) { pid = inner; proc = ProcName(inner); }
       }
       RECT r; GetWindowRect(h, out r);
+      string ignored; int il = SbIntegrity.Of(pid, out ignored);
+      bool guarded = il < 0 || il > (SbIntegrity.Self() > 0 ? SbIntegrity.Self() : 0x2000);
       o.Append(sep).Append("{\"id\":\"w-").Append(Hwnd(h)).Append("\",\"title\":").Append(Str(t.ToString())).Append(",\"app\":").Append(Str(proc + ".exe")).Append(",\"pid\":").Append(pid)
-        .Append(",\"minimized\":").Append(IsIconic(h) ? "true" : "false").Append(",\"foreground\":").Append(h == fg ? "true" : "false").Append(",\"rect\":").Append(Rect(r)).Append(",\"device\":").Append(Str(DeviceOf(h))).Append('}');
+        .Append(",\"minimized\":").Append(IsIconic(h) ? "true" : "false").Append(",\"foreground\":").Append(h == fg ? "true" : "false").Append(",\"rect\":").Append(Rect(r)).Append(",\"device\":").Append(Str(DeviceOf(h))).Append(guarded ? ",\"protected\":true" : "").Append('}');
       sep = ",";
       return true;
     }, IntPtr.Zero);
@@ -632,9 +637,10 @@ public static class Program {
 const LOOP = `
 Add-Type -TypeDefinition @'
 ${CS}
+${INTEGRITY_CS}
 '@
 [SbApps]::Init()
 while ($null -ne ($line = [Console]::In.ReadLine())) { try { [SbApps]::Say([SbApps]::Handle($line)) } catch { [SbApps]::Say('{}') } }
 `
 
-export const APPS_HELPER: WinHelper = { file: 'Switchboard Apps', title: 'Switchboard background app control', source: CS + MAIN, ps: LOOP }
+export const APPS_HELPER: WinHelper = { file: 'Switchboard Apps', title: 'Switchboard background app control', source: CS + INTEGRITY_CS + MAIN, ps: LOOP }

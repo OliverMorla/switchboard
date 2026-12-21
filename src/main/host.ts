@@ -39,7 +39,7 @@ export function hostPublic(): HostPublic | null {
 }
 
 /** The service's live state, from its loopback-only status page. */
-export function hostLive(port = hostPublic()?.port ?? HOST_PORT): Promise<{ secure: boolean; desktop: string; signedIn: boolean; helper: boolean } | null> {
+export function hostLive(port = hostPublic()?.port ?? HOST_PORT): Promise<{ secure: boolean; desktop: string; signedIn: boolean; helper: boolean; dismiss?: boolean } | null> {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/status', timeout: 800 }, (res) => {
       let body = ''
@@ -54,6 +54,32 @@ export function hostLive(port = hostPublic()?.port ?? HOST_PORT): Promise<{ secu
     })
     req.on('error', () => resolve(null))
     req.on('timeout', () => (req.destroy(), resolve(null)))
+  })
+}
+
+/**
+ * Has the service close Windows' passkey and sign-in dialogs ("Windows Security") on the normal
+ * desktop. Its helper runs as the system, which Windows lets through; Switchboard's own input can't
+ * reach those dialogs. Closing one cancels it. Only from this PC, and only Host 0.5.21 and later
+ * (its status says `dismiss`).
+ */
+export function hostDismiss(port = hostPublic()?.port ?? HOST_PORT): Promise<{ found: number; closed: number; reason?: string } | { error: string }> {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/dismiss-credentials', timeout: 8000, headers: { 'x-switchboard': 'dismiss' } }, (res) => {
+      let body = ''
+      res.on('data', (d) => (body += d))
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(body) as { ok?: boolean; found?: number; closed?: number; reason?: string; error?: string }
+          if (res.statusCode !== 200 || !j.ok) return resolve({ error: j.error === 'helper' ? 'Sign-in screen access isn’t ready on this PC.' : 'Sign-in screen access didn’t answer in time.' })
+          resolve({ found: Number(j.found) || 0, closed: Number(j.closed) || 0, ...(j.reason ? { reason: String(j.reason) } : {}) })
+        } catch {
+          resolve({ error: res.statusCode === 404 ? 'Update Sign-in screen access in Settings → Devices to close Windows’ dialogs from here.' : 'Sign-in screen access didn’t answer.' })
+        }
+      })
+    })
+    req.on('error', () => resolve({ error: 'Sign-in screen access isn’t running on this PC.' }))
+    req.on('timeout', () => (req.destroy(), resolve({ error: 'Sign-in screen access didn’t answer in time.' })))
   })
 }
 

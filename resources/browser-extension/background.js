@@ -182,7 +182,10 @@ async function saveSessions() {
 
 function upsertSession(info) {
   let s = sessions.get(info.id)
-  if (!s) sessions.set(info.id, (s = { id: info.id, tabs: [] }))
+  if (!s) {
+    sessions.set(info.id, (s = { id: info.id, tabs: [] }))
+    void syncWatch()
+  }
   s.name = String(info.name ?? 'agent').slice(0, 40)
   s.color = typeof info.color === 'string' ? info.color : ''
   return s
@@ -270,7 +273,7 @@ async function dial() {
     diag('open', { ms: Date.now() - sock.openedAt })
     retry = 0
     // `id`: what Switchboard before profiles reads; `ids`: every pairing, for it to find its own.
-    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles'] })
+    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles', 'passkeys'] })
     clearInterval(heartbeat)
     heartbeat = setInterval(() => to(sock, { t: 'ping' }), 20_000)
   }
@@ -313,6 +316,9 @@ async function onHub(m, sock) {
       return to(sock, { t: 'auth', mac: await macFor(p.token, String(m.nonce)) })
     }
     case 'ready':
+      // A new connection: watching every tab waits for this Switchboard to ask again (right after this).
+      // Set before anything here waits, so its `watchPasskeys` (handled next) wins.
+      hubWatch = false
       diag('ready', { ms: Date.now() - sock.openedAt, profile: !!m.profile?.dir, place: m.place === true })
       status.name = m.name ?? ''
       status.profile = m.profile && typeof m.profile === 'object' ? { name: String(m.profile.name ?? '').slice(0, 80), email: String(m.profile.email ?? '').slice(0, 320), dir: String(m.profile.dir ?? '').slice(0, 80) } : null
@@ -320,6 +326,7 @@ async function onHub(m, sock) {
       setStatus('ready')
       // Switchboard opened this profile just now: its windows go on the main screen.
       if (m.place === true) void toMainScreen()
+      void syncWatch().then(tellPasskeys)
       return tellMode()
     case 'setMode':
       return void (await setMode(m.mode))
@@ -354,6 +361,11 @@ async function onHub(m, sock) {
       diag('call', { tool: String(m.tool).slice(0, 20), ms: Date.now() - t0, ok: r.ok, ...(r.ok ? { via: r.data?.via } : { code: r.error?.code }) })
       return to(sock, { t: 'result', id: m.id, ...r })
     }
+    case 'watchPasskeys':
+      hubWatch = m.on === true
+      return syncWatch()
+    case 'cancelPasskey':
+      return cancelPasskey(String(m.id ?? ''))
     case 'end':
       return endSession(String(m.session))
     case 'stopAll':
@@ -1048,6 +1060,7 @@ async function endSession(id) {
   for (const tabId of sess?.tabs ?? []) await indicatorCall(tabId, 'hide', [])
   sessions.delete(id)
   await saveSessions()
+  await syncWatch()
 }
 
 chrome.debugger.onDetach.addListener((source, reason) => {
@@ -1061,6 +1074,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   attached.delete(tabId)
+  void dropPrompts(tabId)
   await loadSessions()
   for (const s of sessions.values())
     if (s.tabs.includes(tabId)) {
@@ -1142,6 +1156,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       })()
       return true
     }
+    if (m?.t === 'passkey') return void onPasskey(m, sender)
     if (m?.t !== 'stop') return
     void (async () => {
       await loadSessions()
@@ -1225,6 +1240,108 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   return true
 })
 
+// ── Passkey prompts ─────────────────────────────────────────────────────────
+//
+// On Windows a page's passkey request opens Windows' own dialog ("Windows Security"), which runs above
+// normal apps: remote screen input can't reach it, and neither can an agent's page input. While the
+// screen is shared (Switchboard says so) or a line uses this Chrome, passkey-main.js watches every
+// tab's requests, and Switchboard hears which pages wait on one, so it can say so and cancel them.
+
+const PASSKEY_SCRIPTS = [
+  { id: 'sb-passkey-main', js: ['passkey-main.js'], world: 'MAIN' },
+  { id: 'sb-passkey-relay', js: ['passkey-relay.js'], world: 'ISOLATED' }
+].map((x) => ({ ...x, matches: ['<all_urls>'], allFrames: true, matchOriginAsFallback: true, runAt: 'document_start', persistAcrossSessions: false }))
+/** Chrome caps a passkey request at 10 minutes; one reported open for longer was missed closing. */
+const PROMPT_MS = 10 * 60_000
+
+/** `tab-frame-id` → { id, tab, frame, req, site, kind, at }: the pages waiting on a prompt now (kept across worker restarts). */
+let prompts = null
+async function loadPrompts() {
+  if (!prompts) {
+    const { passkeys } = await chrome.storage.session.get('passkeys')
+    prompts ??= new Map(Object.entries(passkeys ?? {}))
+  }
+  return prompts
+}
+const savePrompts = () => chrome.storage.session.set({ passkeys: Object.fromEntries(prompts ?? []) })
+
+async function tellPasskeys() {
+  await loadPrompts()
+  await loadSessions()
+  const now = Date.now()
+  for (const [k, p] of prompts) if (now - p.at > PROMPT_MS) prompts.delete(k)
+  const owner = (tab) => [...sessions.values()].find((s) => s.tabs.includes(tab))?.id
+  send({ t: 'passkeys', list: [...prompts.values()].map((p) => ({ id: p.id, tab: p.tab, site: p.site, kind: p.kind, at: p.at, ...(owner(p.tab) ? { session: owner(p.tab) } : {}) })) })
+}
+
+async function onPasskey(m, sender) {
+  const tab = sender.tab?.id
+  if (typeof tab !== 'number' || !/^[a-z0-9]{1,24}$/.test(String(m.id))) return
+  await loadPrompts()
+  const frame = sender.frameId ?? 0
+  const id = `${tab}-${frame}-${m.id}`
+  if (m.state === 'open') {
+    const site = originOf(sender.origin || sender.url || sender.tab?.url || '')
+    if (!site) return
+    // A page can't flood Switchboard: a few open at once per tab is all a real one makes.
+    if ([...prompts.values()].filter((p) => p.tab === tab).length >= 4) return
+    prompts.set(id, { id, tab, frame, req: String(m.id), site, kind: m.kind === 'create' ? 'create' : 'get', at: Date.now() })
+  } else if (!prompts.delete(id)) return
+  await savePrompts()
+  await tellPasskeys()
+}
+
+/** The tab closed or went to another page: its requests went with it. */
+async function dropPrompts(tab) {
+  await loadPrompts()
+  let gone = false
+  for (const [k, p] of prompts) if (p.tab === tab) gone = prompts.delete(k) || gone
+  if (!gone) return
+  await savePrompts()
+  await tellPasskeys()
+}
+
+async function cancelPasskey(id) {
+  await loadPrompts()
+  const p = prompts.get(id)
+  if (!p) return
+  diag('passkey cancel')
+  await chrome.tabs.sendMessage(p.tab, { t: 'passkeyCancel', id: p.req }, { frameId: p.frame }).catch(() => {})
+}
+
+/** Switchboard wants every tab watched (the screen is shared); null until known since the worker started. */
+let hubWatch = null
+let watchChain = Promise.resolve()
+
+/** Watch for prompts while the screen is shared or a line has tabs here; otherwise leave pages alone. One at a time. */
+function syncWatch() {
+  watchChain = watchChain.then(watchNow, watchNow)
+  return watchChain
+}
+
+async function watchNow() {
+  const reg = chrome.scripting.getRegisteredContentScripts
+  if (!reg) return
+  if (hubWatch === null) hubWatch = (await chrome.storage.session.get('hubWatch')).hubWatch === true
+  else await chrome.storage.session.set({ hubWatch })
+  await loadSessions()
+  const want = hubWatch || sessions.size > 0
+  const have = (await reg({ ids: PASSKEY_SCRIPTS.map((x) => x.id) }).catch(() => [])).length > 0
+  if (want === have) return
+  diag('passkey watch', { on: want })
+  if (!want) return void (await chrome.scripting.unregisterContentScripts({ ids: PASSKEY_SCRIPTS.map((x) => x.id) }).catch(() => {}))
+  await chrome.scripting.registerContentScripts(PASSKEY_SCRIPTS).catch(() => {})
+  // Pages already open get them now (a request they made before this isn't seen; a reload is).
+  for (const t of await chrome.tabs.query({}).catch(() => []))
+    if (/^https?:/.test(t.url ?? '') && !t.discarded)
+      for (const x of PASSKEY_SCRIPTS) await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: x.js, world: x.world, injectImmediately: true }).catch(() => {})
+}
+
+// The page is loading again (a reload, another page): a request it made is gone with it.
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === 'loading') void dropPrompts(tabId)
+})
+
 // ── Staying connected ───────────────────────────────────────────────────────
 
 // Chrome stops idle workers; WebSocket traffic keeps this one up, and the alarm brings it back.
@@ -1236,3 +1353,4 @@ chrome.runtime.onStartup.addListener(() => void connect())
 chrome.runtime.onInstalled.addListener(() => void connect())
 void connect()
 void badge()
+void syncWatch()

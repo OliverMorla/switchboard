@@ -261,6 +261,8 @@ export interface WindowInfo {
   foreground: boolean
   rect: Rect
   device: string
+  /** Runs above Switchboard's level (an admin app, Windows' passkey or sign-in dialog): Windows keeps input out of it. */
+  protected?: boolean
 }
 
 /** `CalculatorApp`, `calculatorapp.exe` and `CalculatorApp.exe` all name the same app. */
@@ -270,7 +272,7 @@ export function windowRows(wins: WindowInfo[], displays: Display[]): string {
   return wins
     .map((w) => {
       const on = displays.find((d) => d.device === w.device)
-      const flags = [on ? `on ${displayLabel(on)}` : '', w.minimized ? 'minimized: park it to use it' : '', w.foreground ? "the user's foreground window" : ''].filter(Boolean).join(', ')
+      const flags = [on ? `on ${displayLabel(on)}` : '', w.minimized ? 'minimized: park it to use it' : '', w.foreground ? "the user's foreground window" : '', w.protected ? 'protected: Windows keeps Switchboard’s input out of it, so only the person at the computer can answer it' : ''].filter(Boolean).join(', ')
       return `${w.id}  ${w.app}  ${q(w.title, 100)}${flags ? `  (${flags})` : ''}`
     })
     .join('\n')

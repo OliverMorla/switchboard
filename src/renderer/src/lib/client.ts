@@ -574,6 +574,9 @@ class HubClient {
             audio: m.audio,
             pads: m.pads,
             secure: m.secure,
+            guarded: m.guarded,
+            passkeys: m.passkeys,
+            dismiss: m.dismiss,
             clip: m.viewing ? cur?.clip : undefined,
             // Still coming back: the hub's "stopped" for the old connection isn't the end.
             resuming: !m.viewing && !m.error && cur?.resuming ? true : undefined
@@ -581,6 +584,11 @@ class HubClient {
         })
         return
       }
+      case 'screenDismissed':
+        // Closed: the notice goes by itself when the computer says nothing protected is in front.
+        if (m.error) toast(m.error, 'error')
+        else if (!m.closed) toast('Windows’ dialog was already gone, or didn’t close. Try again, or answer it at the computer.')
+        return
       case 'screenClip': {
         const cur = useStore.getState().screen
         if (cur) useStore.setState({ screen: { ...cur, clip: { text: m.text, files: m.files, at: Date.now() } } })
@@ -1014,6 +1022,10 @@ class HubClient {
   }
   screenAck = (): void => this.send({ t: 'screenAck' })
   screenPick = (display: string): void => this.send({ t: 'screenPick', display })
+  /** Cancel a page's passkey request on the computer (Windows' dialog for it closes). */
+  screenPasskeyCancel = (id: string): void => this.send({ t: 'screenPasskeyCancel', id })
+  /** Close Windows' passkey or sign-in dialog on the computer, through Switchboard Host. */
+  screenDismiss = (): void => this.send({ t: 'screenDismiss' })
   screenInput = (e: ScreenInput): void => this.send({ t: 'screenInput', e })
   /** Text from this device's clipboard onto the computer's; `paste` presses Ctrl+V there too. */
   screenClip = (text: string, paste = false): void => this.send({ t: 'screenClip', text, paste })

@@ -14,6 +14,7 @@ import { asksYou, BASE_KINDS, kindMeta, slugName, uaDeviceName } from '../../sha
 import { composeMessage, isImageName } from '../../shared/say'
 import { cleanSnipRequest, snipGate, targetName, type SnipResult } from '../../shared/snip'
 import { cleanSettings, cleanSignal, isScreenInput } from '../../shared/stream'
+import { cleanGuarded } from '../../shared/win-integrity'
 import {
   CLOSE_UNAUTHORIZED,
   type ActivityEntry,
@@ -378,7 +379,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private files = new Files()
   private gitAt = new Map<string, number>()
   /** `on`: the desktop app said sharing started, so whoever sits there has agreed to it. */
-  private screen: { viewer: Client; device: { id: string; name: string }; on?: boolean } | null = null
+  private screen: { viewer: Client; device: { id: string; name: string }; on?: boolean; last?: Extract<HubMsg, { t: 'screen' }> } | null = null
   /** Who asked for the screen from which device id, so Remove and a PIN change can undo an “Always allow”. */
   private screenAskers = new ScreenAskers()
   /** Files copied on this computer during a screen share, offered to the viewer (`/clip/<id>`). */
@@ -459,6 +460,7 @@ export class Hub extends EventEmitter<HubEvents> {
       },
       log: (line, kind, text) => this.log(line?.personId ?? 'system', kind, text, line ? { sessionId: line.id } : {}),
       changed: () => this.hubSoon(),
+      passkeys: () => this.sendScreen(),
       diag: (text, more) => diag.info('browser', text, more),
       // SWITCHBOARD_DEBUG=browser (or all), or a file named debug-browser in the data folder: looked at every 30 seconds.
       debugging: () => this.browserDebugging(),
@@ -3606,6 +3608,14 @@ export class Hub extends EventEmitter<HubEvents> {
       case 'screenPick':
         if (this.drives(c) && typeof m.display === 'string') this.toDesktop({ t: 'screenPick', display: m.display.slice(0, 40) })
         return
+      case 'screenDismiss':
+        // Only the screen's viewer, and only when the computer said Switchboard Host can (Windows' own dialog in front).
+        if (this.drives(c) && this.screen?.last?.dismiss) this.toDesktop({ t: 'screenDismiss' })
+        return
+      case 'screenPasskeyCancel':
+        // Only the screen's viewer: it's answering a prompt on the computer, as if it pressed Cancel there.
+        if (this.drives(c) && typeof m.id === 'string' && !this.browser.cancelPasskey(m.id.slice(0, 120))) this.send(c, { t: 'error', message: 'That passkey prompt is already gone.' })
+        return
       case 'setup':
         return this.send(c, { t: 'setup', rid: num(m.rid, 0), setup: await this.setupState(me) })
       case 'setupRun': {
@@ -6311,6 +6321,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const back = resume && ((this.droppedViewer?.id === dev.id && Date.now() < this.droppedViewer.until) || (this.screen?.viewer === c && this.screen.device.id === dev.id))
     if (this.screen && this.screen.viewer !== c) this.send(this.screen.viewer, { t: 'screen', viewing: false, error: 'Another device took over the screen.', control: false })
     this.screen = { viewer: c, device: dev }
+    this.browser.watchPasskeys(true)
     this.screenAskers.asked(dev.id, c)
     this.droppedViewer = undefined
     this.log('system', 'screen.start', back ? `${dev.name} came back to this computer’s screen` : `${dev.name} asked to see this computer’s screen`, { by: c })
@@ -6344,9 +6355,18 @@ export class Hub extends EventEmitter<HubEvents> {
     const v = this.screen.viewer
     this.droppedViewer = byViewer ? undefined : { id: this.screen.device.id, until: Date.now() + SCREEN_RESUME_MS }
     this.screen = null
+    this.browser.watchPasskeys(false)
     this.clipFiles.clear()
     this.toDesktop({ t: 'screenStop', ...(byViewer ? { byViewer: true } : {}) })
     this.send(v, { t: 'screen', viewing: false, control: false })
+  }
+
+  /** The screen as the desktop app last described it, with the pages waiting on a passkey prompt. */
+  private sendScreen(): void {
+    const last = this.screen?.last
+    if (!this.screen || !last) return
+    const passkeys = this.browser.passkeyPrompts()
+    this.send(this.screen.viewer, { ...last, ...(passkeys.length ? { passkeys } : {}) })
   }
 
   private endScreen(error?: string): void {
@@ -6354,6 +6374,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.log('system', 'screen.stop', `Screen sharing with ${this.screen.device.name} ended${error ? `: ${error}` : ''}`)
     const v = this.screen.viewer
     this.screen = null
+    this.browser.watchPasskeys(false)
     this.clipFiles.clear()
     this.send(v, { t: 'screen', viewing: false, error, control: false })
   }
@@ -6387,7 +6408,8 @@ export class Hub extends EventEmitter<HubEvents> {
           this.screen.on = true
           const displays = Array.isArray(m.displays) ? m.displays.slice(0, 8) : undefined
           const pads = m.pads === 'ok' || m.pads === 'driver' || m.pads === 'unsupported' ? m.pads : undefined
-          return this.send(this.screen.viewer, {
+          const guarded = cleanGuarded(m.guarded)
+          this.screen.last = {
             t: 'screen',
             viewing: true,
             control: process.platform === 'win32',
@@ -6396,10 +6418,17 @@ export class Hub extends EventEmitter<HubEvents> {
             rtc: m.rtc === true,
             audio: m.audio === true,
             pads,
-            secure: m.secure === true
-          })
+            secure: m.secure === true,
+            ...(guarded ? { guarded } : {}),
+            ...(guarded && m.dismiss === true ? { dismiss: true } : {})
+          }
+          return this.sendScreen()
         }
         return this.endScreen(typeof m.error === 'string' ? m.error : 'Screen sharing stopped on the computer.')
+      case 'screenDismissed':
+        if (this.screen)
+          this.send(this.screen.viewer, { t: 'screenDismissed', ...(typeof m.error === 'string' ? { error: m.error.slice(0, 200) } : { closed: Math.max(0, Math.min(20, Math.round(Number(m.closed) || 0))) }) })
+        return
       case 'screenSignal': {
         const sig = this.screen ? cleanSignal(m.s) : null
         if (sig) this.send(this.screen!.viewer, { t: 'screenSignal', s: sig })

@@ -4,7 +4,7 @@ import { isPhone } from './phone'
 import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
-import type { DropItem, SendJob, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, UsageInfo, ResourceInfo } from '@shared/protocol'
+import type { DropItem, SendJob, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, PasskeyPrompt, ProtectedWindow, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
 export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
@@ -107,6 +107,12 @@ interface State {
     pads?: PadSupport
     /** A lock screen, sign-in screen or admin prompt is up: the sign-in page shows it instead. */
     secure?: boolean
+    /** The window in front is out of remote input's reach (Windows' passkey dialog, an admin app). */
+    guarded?: ProtectedWindow
+    /** Pages in paired Chrome profiles waiting on a passkey prompt, newest first: they can be cancelled. */
+    passkeys?: PasskeyPrompt[]
+    /** Switchboard Host can close the window in front (Windows' passkey or sign-in dialog). */
+    dismiss?: boolean
     /** What was last copied on the computer: text, or files to download. */
     clip?: { text?: string; files?: ClipFile[]; at: number }
     /** The connection dropped (the phone slept, say) and the screen is being asked for again. */

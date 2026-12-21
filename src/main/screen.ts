@@ -5,9 +5,10 @@ import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notificatio
 import type { DesktopLink } from './link'
 import type { PadSupport, ScreenDisplay, ScreenInput, ShotMeta, StreamStart } from '../shared/protocol'
 import { cleanSignal, isPadState, isScreenInput } from '../shared/stream'
-import { inputSupported, moveCursorTo, sendInput, warmInput } from './input'
+import { inputSupported, moveCursorTo, onInputBlocked, probeForeground, sendInput, warmInput } from './input'
+import { protectedWindow, type ProtectedWindow } from '../shared/win-integrity'
 import { padSupport, Pads } from './gamepad'
-import { hostLive, hostPublic } from './host'
+import { hostDismiss, hostLive, hostPublic } from './host'
 
 interface Prefs {
   screenDevices?: { id: string; name: string; at: number }[]
@@ -66,12 +67,17 @@ export class ScreenShare {
     // Windows' lock screen is on a secure desktop capture can't see: say so, even without Switchboard Host.
     powerMonitor.on('lock-screen', () => this.setLocked(true))
     powerMonitor.on('unlock-screen', () => this.setLocked(false))
+    // Windows refused to move the pointer: find out what's in front now, not at the next look.
+    onInputBlocked(() => {
+      if (this.win && !this.guarded) void this.lookAtFront()
+    })
     this.pads.onRumble = (i, large, small) => this.win?.webContents.send('cap:rumble', { i, large, small })
     this.pads.onMissing = () => {
       this.padState = 'driver'
       this.announce()
     }
     link.on('screenPick', (id) => void this.pick(id))
+    link.on('screenDismiss', () => void this.dismiss())
     link.on('screenClipIn', (text, paste) => this.clipIn(text, paste))
     link.on('screenFile', (f) => this.received(f))
     ipcMain.on('cap:frame', (e, buf: ArrayBuffer) => {
@@ -99,6 +105,33 @@ export class ScreenShare {
   private secure = false
   /** The computer is locked (from the system, which says so with or without Switchboard Host). */
   private locked = false
+  /**
+   * The window in front runs above our integrity level (Windows' passkey dialog, an admin app), so
+   * Windows drops the viewer's mouse and keys without a word. The viewer says so instead of freezing.
+   */
+  private guarded: ProtectedWindow | null = null
+  private looking = false
+  /** Switchboard Host is running and can close Windows' passkey and sign-in dialogs (Host 0.5.21 and later). */
+  private canDismiss = false
+
+  /** Is the window in front out of our input's reach? Tell the viewer when that changes. */
+  private async lookAtFront(): Promise<void> {
+    if (!inputSupported || this.looking) return
+    this.looking = true
+    try {
+      const fg = await probeForeground()
+      // No answer (the helper is starting): keep what we knew.
+      if (fg === null || !this.win) return
+      const now = protectedWindow(fg)
+      if (JSON.stringify(now) === JSON.stringify(this.guarded)) return
+      // A drag or a key held into it would stay down on the computer: let go of everything.
+      if (now && !this.guarded) this.release()
+      this.guarded = now
+      this.announce()
+    } finally {
+      this.looking = false
+    }
+  }
   /**
    * Mouse buttons and keys the viewer pressed and hasn't let go of yet. A connection that drops
    * mid-drag or mid-key would leave them down on this computer; `release` (and every stop and start)
@@ -129,13 +162,26 @@ export class ScreenShare {
   /** Tell the viewer what it's watching and what works here. */
   private announce(): void {
     if (this.win)
-      this.link.send({ t: 'screenState', viewing: true, displays: displayList(), display: this.display, rtc: this.rtc, audio: this.audio, pads: this.padState, secure: this.secure || this.locked })
+      this.link.send({
+        t: 'screenState',
+        viewing: true,
+        displays: displayList(),
+        display: this.display,
+        rtc: this.rtc,
+        audio: this.audio,
+        pads: this.padState,
+        secure: this.secure || this.locked,
+        ...(this.guarded ? { guarded: this.guarded } : {}),
+        ...(this.guarded && this.canDismiss && (this.guarded.kind === 'passkey' || this.guarded.kind === 'credentials') ? { dismiss: true } : {})
+      })
   }
 
   /** While shared: notice secure screens (through Switchboard Host) and clipboard changes. */
   private watch(): void {
     clearInterval(this.watchTimer)
     this.secure = false
+    this.guarded = null
+    void this.lookAtFront()
     void clipboard
       .readText()
       .then((t) => (this.clipText = t))
@@ -149,11 +195,14 @@ export class ScreenShare {
       if (!this.win || busy) return
       busy = true
       try {
+        await this.lookAtFront()
         if (host) {
           const live = await hostLive(host.port)
           const secure = !!live?.secure
-          if (secure !== this.secure) {
+          const canDismiss = live?.dismiss === true && live.helper === true
+          if (secure !== this.secure || canDismiss !== this.canDismiss) {
             this.secure = secure
+            this.canDismiss = canDismiss
             this.announce()
           }
         }
@@ -173,6 +222,14 @@ export class ScreenShare {
         busy = false
       }
     }, 700)
+  }
+
+  /** The viewer asked to close Windows' passkey or sign-in dialog in front: Switchboard Host does it. */
+  private async dismiss(): Promise<void> {
+    if (!this.win) return
+    const r = await hostDismiss(hostPublic()?.port)
+    this.link.send({ t: 'screenDismissed', ...('error' in r ? { error: r.error } : { closed: r.closed }) })
+    await this.lookAtFront()
   }
 
   /** Text from the viewer: onto this clipboard, and pasted where the cursor is when asked. */
@@ -366,6 +423,7 @@ export class ScreenShare {
     }
     clearInterval(this.cursorTimer)
     clearInterval(this.watchTimer)
+    this.guarded = null
     this.pads.reset()
     const w = this.win
     this.win = null

@@ -32,6 +32,7 @@ export function DeskInput({
   surface,
   onRelease,
   onPaste,
+  quiet,
   children
 }: {
   send: (e: ScreenInput) => void
@@ -39,6 +40,8 @@ export function DeskInput({
   gaming: boolean
   surface: React.RefObject<HTMLElement | null>
   onRelease: () => void
+  /** No "click to use…" hint: something else says why input can't reach the computer now. */
+  quiet?: boolean
   /** Ctrl+V (⌘V on a Mac) outside Gaming mode: paste this device's clipboard on the other computer. */
   onPaste?: () => void
   children: React.ReactNode
@@ -222,12 +225,13 @@ export function DeskInput({
     }
   }, [control, gaming, surface])
 
-  const hint = !control ? null : gaming ? (locked ? 'Esc frees the mouse' : 'Click to capture the mouse') : focused ? null : 'Click to use the mouse and keyboard'
+  const hint = !control || quiet ? null : gaming ? (locked ? 'Esc frees the mouse' : 'Click to capture the mouse') : focused ? null : 'Click to use the mouse and keyboard'
 
   return (
     <div
       ref={pad}
       tabIndex={0}
+      data-remote-surface
       role="application"
       aria-label="Remote screen. Keys and mouse go to the other computer; press Ctrl+Alt+Shift to stop."
       className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden outline-none ${locked ? 'cursor-none' : ''}`}

@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { BrowserBridge, type ChromeHost, auditText, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
+import { BrowserBridge, type ChromeHost, auditText, cleanPrompts, passkeyNotice, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
 import * as ext2 from '../resources/browser-extension/lib/always.js'
 import * as ext from '../resources/browser-extension/lib/proto.js'
 
@@ -23,6 +23,8 @@ interface Rig {
   /** What each prompt said besides the site. */
   why: { reason?: string; wide: boolean }[]
   file: string
+  /** How many times the bridge said the pages waiting on a passkey prompt changed. */
+  passkeyChanges: { n: number }
 }
 
 const open: { close(): void }[] = []
@@ -37,6 +39,7 @@ async function rig(chrome?: ChromeHost): Promise<Rig> {
   const logs: string[] = []
   const set = { answer: true, wide: false, trusts: true, enabled: true, now: 1_000_000 }
   const why: Rig['why'] = []
+  const passkeyChanges = { n: 0 }
   const bridge = new BrowserBridge(
     file,
     {
@@ -49,6 +52,7 @@ async function rig(chrome?: ChromeHost): Promise<Rig> {
       trusts: () => set.trusts,
       log: (_l, _k, t) => logs.push(t),
       changed: () => {},
+      passkeys: () => void passkeyChanges.n++,
       chrome
     },
     () => set.now
@@ -57,7 +61,7 @@ async function rig(chrome?: ChromeHost): Promise<Rig> {
   server.on('upgrade', (req, socket, head) => bridge.upgrade(req, socket, head))
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   open.push({ close: () => (bridge.close(), server.close()) })
-  return { bridge, port: (server.address() as { port: number }).port, asks, why, logs, set, file }
+  return { bridge, port: (server.address() as { port: number }).port, asks, why, logs, set, file, passkeyChanges }
 }
 
 /** A stand-in for the extension: a socket, what it received, and a way to wait for a message. */
@@ -909,5 +913,103 @@ describe('Chrome profiles: each browser knows who it is, and agents pick one by 
     expect(out).toMatch(/“work” · work@example.com · Profile 16 · on desktop: not connected \(Chrome is closed/)
     expect(out).toMatch(/“Your Chrome” · me@example.com · Default · on desktop: connected/)
     expect(out).toMatch(/“Sam” · sam@example.com · Profile 1: not paired \(no Switchboard extension in it\)/)
+  })
+})
+
+describe('passkey prompts', () => {
+  const until = async (f: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5))
+  }
+
+  it('keeps only well-formed reports, a few at most', () => {
+    const now = 5000
+    expect(cleanPrompts('junk', now)).toEqual([])
+    expect(
+      cleanPrompts(
+        [
+          { id: '12-0-a1', tab: 12, site: 'https://portal.example/path?x=1', kind: 'get', session: 'L1', at: 4000 },
+          { id: 'bad id!', tab: 1, site: 'https://x.example' },
+          { id: 'ok', tab: 1.5, site: 'https://x.example' },
+          { id: 'ok', tab: 1, site: 'chrome://settings' },
+          { id: 'later', tab: 2, site: 'https://x.example', kind: 'create', at: 99_999 }
+        ],
+        now
+      )
+    ).toEqual([
+      { id: '12-0-a1', tab: 12, site: 'https://portal.example', kind: 'get', session: 'L1', at: 4000 },
+      { id: 'later', tab: 2, site: 'https://x.example', kind: 'create', at: now }
+    ])
+    expect(cleanPrompts(Array.from({ length: 40 }, (_, i) => ({ id: `p${i}`, tab: i, site: 'https://x.example' })), now)).toHaveLength(16)
+  })
+
+  it('asks extensions that can to watch every tab while the screen is shared, and again after they reconnect', async () => {
+    const r = await rig()
+    const { e, id, token } = await paired(r, ['guard', 'passkeys'])
+    r.bridge.watchPasskeys(true)
+    expect(await e.next('watchPasskeys')).toEqual({ t: 'watchPasskeys', on: true })
+    // A reconnecting extension hears it right after ready.
+    e.ws.close()
+    const again = await extension(r.port)
+    again.send({ t: 'hello', v: 1, id, can: ['guard', 'passkeys'] })
+    const ch = await again.next('challenge')
+    again.send({ t: 'auth', mac: await ext.macFor(token, ch.nonce) })
+    await again.next('ready')
+    expect(await again.next('watchPasskeys')).toEqual({ t: 'watchPasskeys', on: true })
+    r.bridge.watchPasskeys(false)
+    expect(await again.next('watchPasskeys')).toEqual({ t: 'watchPasskeys', on: false })
+  })
+
+  it('never asks an older extension, which has no such message', async () => {
+    const r = await rig()
+    const { e } = await paired(r, ['guard'])
+    r.bridge.watchPasskeys(true)
+    await new Promise((res) => setTimeout(res, 50))
+    expect(e.got.some((m) => m.t === 'watchPasskeys')).toBe(false)
+  })
+
+  it('lists what is open for the screen, cancels it in the right browser, and forgets it when the browser goes', async () => {
+    const r = await rig()
+    const { e, id } = await paired(r, ['guard', 'passkeys'])
+    e.send({ t: 'passkeys', list: [{ id: '12-0-a1', tab: 12, site: 'https://portal.example', kind: 'get', at: 999_000 }] })
+    await until(() => r.passkeyChanges.n === 1)
+    expect(r.bridge.passkeyPrompts()).toEqual([{ id: `${id}:12-0-a1`, site: 'https://portal.example', kind: 'get', at: 999_000 }])
+    // The same list again is no news.
+    e.send({ t: 'passkeys', list: [{ id: '12-0-a1', tab: 12, site: 'https://portal.example', kind: 'get', at: 999_000 }] })
+    await new Promise((res) => setTimeout(res, 30))
+    expect(r.passkeyChanges.n).toBe(1)
+
+    expect(r.bridge.cancelPasskey('nope:12-0-a1')).toBe(false)
+    expect(r.bridge.cancelPasskey(`${id}:other`)).toBe(false)
+    expect(r.bridge.cancelPasskey(`${id}:12-0-a1`)).toBe(true)
+    expect(await e.next('cancelPasskey')).toEqual({ t: 'cancelPasskey', id: '12-0-a1' })
+    expect(r.logs.at(-1)).toMatch(/Cancelled a passkey prompt for https:\/\/portal\.example/)
+
+    e.ws.close()
+    await until(() => r.passkeyChanges.n === 2)
+    expect(r.bridge.passkeyPrompts()).toEqual([])
+  })
+
+  it('takes no list from a browser that has not proved its pairing', async () => {
+    const r = await rig()
+    const e = await extension(r.port)
+    e.send({ t: 'hello', v: 1, can: ['guard', 'passkeys'] })
+    await e.next('unpaired')
+    e.send({ t: 'passkeys', list: [{ id: 'x', tab: 1, site: 'https://evil.example' }] })
+    await new Promise((res) => setTimeout(res, 30))
+    expect(r.bridge.passkeyPrompts()).toEqual([])
+    expect(r.passkeyChanges.n).toBe(0)
+  })
+
+  it('tells the agent whose tab waits on one, in its next answer, and no other line', async () => {
+    const r = await rig()
+    const { e } = await paired(r, ['guard', 'passkeys'])
+    e.answer(() => ({ ok: true, data: { tabs: [{ id: 12, title: 'Portal', url: 'https://portal.example/', current: true }] } }))
+    e.send({ t: 'passkeys', list: [{ id: '12-0-a1', tab: 12, site: 'https://portal.example', kind: 'get', session: 'L1', at: 999_000 }] })
+    await until(() => r.passkeyChanges.n === 1)
+    const mine = await r.bridge.call(line, 'tabs', {})
+    expect(mine.text).toContain(passkeyNotice('https://portal.example', 'get'))
+    expect(mine.text).toMatch(/Ask the person/)
+    const other = await r.bridge.call({ ...line, id: 'L2', name: 'claude' }, 'tabs', {})
+    expect(other.text).not.toMatch(/passkey/)
   })
 })

@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ScreenInput } from '../shared/protocol'
+import { INTEGRITY_CS, parseForeground, type ForegroundInfo } from '../shared/win-integrity'
 import { spawnWinHelper, type WinHelper } from './winhelper'
 
 /**
@@ -50,6 +51,7 @@ public static class SbInput {
 const LOOP = `
 Add-Type -TypeDefinition @'
 ${CS}
+${INTEGRITY_CS}
 '@
 [void][SbInput]::SetProcessDPIAware()
 while ($null -ne ($line = [Console]::In.ReadLine())) {
@@ -57,7 +59,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     switch ($p[0]) {
       'mouse' { [SbInput]::Mouse([int]$p[1], [int]$p[2], [uint32]$p[3], [int]$p[4]) }
-      'pos' { [void][SbInput]::SetCursorPos([int]$p[1], [int]$p[2]) }
+      'pos' { if (-not [SbInput]::SetCursorPos([int]$p[1], [int]$p[2])) { [Console]::Out.WriteLine('blocked') } }
+      'probe' { [Console]::Out.WriteLine('fg ' + $p[1] + ' ' + [SbIntegrity]::Foreground()) }
       'key' { [SbInput]::Key([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
       'voice' { [SbInput]::Voice() }
       'sc' { [SbInput]::Scan([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
@@ -142,13 +145,17 @@ public static class Program {
   public static void Main() {
     var inv = System.Globalization.CultureInfo.InvariantCulture;
     SbInput.SetProcessDPIAware();
+    // A program without a console has no usable Console.Out until it's given one (as the apps helper does).
+    var o = new System.IO.StreamWriter(System.Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)); o.AutoFlush = true; System.Console.SetOut(o);
     string line;
     while ((line = System.Console.In.ReadLine()) != null) {
       var p = line.Split(' ');
       try {
         switch (p[0]) {
           case "mouse": SbInput.Mouse(int.Parse(p[1], inv), int.Parse(p[2], inv), uint.Parse(p[3], inv), int.Parse(p[4], inv)); break;
-          case "pos": SbInput.SetCursorPos(int.Parse(p[1], inv), int.Parse(p[2], inv)); break;
+          // Windows refuses it when the window in front runs above our level (UIPI): say so.
+          case "pos": if (!SbInput.SetCursorPos(int.Parse(p[1], inv), int.Parse(p[2], inv))) System.Console.Out.WriteLine("blocked"); break;
+          case "probe": System.Console.Out.WriteLine("fg " + p[1] + " " + SbIntegrity.Foreground()); break;
           case "key": SbInput.Key(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
           case "voice": SbInput.Voice(); break;
           case "sc": SbInput.Scan(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
@@ -160,17 +167,78 @@ public static class Program {
 }
 `
 
-export const INPUT_HELPER: WinHelper = { file: 'Switchboard Input', title: 'Switchboard remote input', source: CS + MAIN, ps: LOOP }
+export const INPUT_HELPER: WinHelper = { file: 'Switchboard Input', title: 'Switchboard remote input', source: CS + INTEGRITY_CS + MAIN, ps: LOOP }
 
 let proc: ChildProcessWithoutNullStreams | null = null
+/** Probes waiting for the helper's answer, by number. */
+const probes = new Map<number, (f: ForegroundInfo | null) => void>()
+let probeId = 0
+const blockedListeners = new Set<() => void>()
+
+/** One line the helper wrote: `blocked` (Windows refused a pointer move) or `fg <n> <json>` (a probe's answer). */
+export function helperLine(line: string): void {
+  if (line === 'blocked') return void blockedListeners.forEach((f) => f())
+  const m = /^fg (\d+) (.*)$/.exec(line)
+  if (!m) return
+  const w = probes.get(Number(m[1]))
+  probes.delete(Number(m[1]))
+  w?.(parseForeground(m[2]!))
+}
 
 function helper(): ChildProcessWithoutNullStreams | null {
   if (process.platform !== 'win32') return null
   if (proc && proc.exitCode === null) return proc
-  proc = spawnWinHelper(INPUT_HELPER)
-  proc.on('error', () => (proc = null))
-  proc.on('exit', () => (proc = null))
-  return proc
+  const p = spawnWinHelper(INPUT_HELPER)
+  proc = p
+  let buf = ''
+  p.stdout.setEncoding('utf8')
+  p.stdout.on('data', (d: string) => {
+    buf += d
+    let i: number
+    while ((i = buf.indexOf('\n')) >= 0) {
+      helperLine(buf.slice(0, i).replace(/\r$/, ''))
+      buf = buf.slice(i + 1)
+    }
+    if (buf.length > 65_536) buf = ''
+  })
+  // Anything else it says (PowerShell's errors) isn't read; drain it so the pipe never fills.
+  p.stderr.resume()
+  const gone = (): void => {
+    if (proc === p) proc = null
+    for (const w of probes.values()) w(null)
+    probes.clear()
+  }
+  p.on('error', gone)
+  p.on('exit', gone)
+  return p
+}
+
+/**
+ * The window in front and its integrity level, from the input helper (so the answer is about the
+ * same program that sends the input). Null off Windows, or when the helper doesn't answer in time
+ * (PowerShell's first start compiles the C#, which takes a few seconds).
+ */
+export function probeForeground(ms = 1500): Promise<ForegroundInfo | null> {
+  const p = helper()
+  if (!p) return Promise.resolve(null)
+  const id = ++probeId
+  return new Promise((resolve) => {
+    const t = setTimeout(() => {
+      probes.delete(id)
+      resolve(null)
+    }, ms)
+    probes.set(id, (f) => {
+      clearTimeout(t)
+      resolve(f)
+    })
+    p.stdin.write(`probe ${id}\n`)
+  })
+}
+
+/** Called each time Windows refuses to move the pointer (the window in front is above our level). */
+export function onInputBlocked(f: () => void): () => void {
+  blockedListeners.add(f)
+  return () => blockedListeners.delete(f)
 }
 
 export const inputSupported = process.platform === 'win32'

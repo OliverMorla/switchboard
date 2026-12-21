@@ -38,6 +38,13 @@ interface Rig {
   replace(id: number): Promise<number>
   /** Chrome's tabs.goBack and goForward refuse even though the page has history. */
   tabHistoryRefuses: { on: boolean }
+  /** Content scripts registered now, by id, and what was injected into open tabs. */
+  scripts: { registered: Map<string, Msg>; injected: Msg[] }
+  /** Messages the worker sent into tabs. */
+  tabMessages: ReturnType<typeof vi.fn>
+  /** Says something to the worker as a content script in a web page does. */
+  fromPage(m: Msg, sender: Msg): void
+  removeTab(id: number): Promise<void>
 }
 
 async function load(
@@ -92,6 +99,9 @@ async function load(
     return t
   }
   const onReplaced = ev()
+  const scripts = { registered: new Map<string, Msg>(), injected: [] as Msg[] }
+  const tabMessages = vi.fn(async () => {})
+  const onRemoved = ev()
   const g = globalThis as Msg
   g.chrome = {
     runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p = '') => `chrome-extension://ext/${p}`, onMessage: ev(), onStartup: ev(), onInstalled: ev(), sendMessage: vi.fn() },
@@ -149,13 +159,19 @@ async function load(
       },
       remove: async (id: number) => tabs.delete(id),
       captureVisibleTab: capture,
+      sendMessage: tabMessages,
       onUpdated: ev(),
-      onRemoved: ev(),
+      onRemoved,
       onCreated: ev(),
       onReplaced
     },
     tabGroups: { get: async (id: number) => (id === 7 ? { id: 7, windowId: 1, title: '@codex' } : Promise.reject(new Error('No group'))), update: async () => {} },
-    scripting: { executeScript: async (p: Msg) => (p.files ? [{}] : p.target.allFrames ? (o.frames ?? [[]]).map((result) => ({ result })) : [{ result: await p.func(...(p.args ?? [])) }]) },
+    scripting: {
+      registerContentScripts: async (list: Msg[]) => void list.forEach((x) => scripts.registered.set(x.id, x)),
+      unregisterContentScripts: async ({ ids }: { ids: string[] }) => void ids.forEach((i) => scripts.registered.delete(i)),
+      getRegisteredContentScripts: async ({ ids }: { ids: string[] }) => ids.filter((i) => scripts.registered.has(i)).map((i) => scripts.registered.get(i)),
+      executeScript: async (p: Msg) => (p.files ? (scripts.injected.push(p), [{}]) : p.target.allFrames ? (o.frames ?? [[]]).map((result) => ({ result })) : [{ result: await p.func(...(p.args ?? [])) }])
+    },
     management: { get: async (id: string) => (id === HELPER ? { id, name: 'Coupon Helper' } : Promise.reject(new Error('No such extension'))) },
     debugger: dbg
   }
@@ -240,7 +256,12 @@ async function load(
   }
   const popup = (m: Msg): Promise<Msg> => new Promise((r) => g.chrome.runtime.onMessage.fns[0](m, { id: 'ext', url: 'chrome-extension://ext/popup.html' }, r))
   const detached = (tabId: number, reason: string): void => dbg.onDetach.fns.forEach((f) => f({ tabId }, reason))
-  return { winUpdate, sock, sockets, call, page, cdp, sent, store, popup, detached, dbg, win, tabs, capture, replace, tabHistoryRefuses }
+  const fromPage = (m: Msg, sender: Msg): void => void g.chrome.runtime.onMessage.fns[0](m, { id: 'ext', ...sender }, () => {})
+  const removeTab = async (id: number): Promise<void> => {
+    tabs.delete(id)
+    await Promise.all(onRemoved.fns.map((f) => f(id)))
+  }
+  return { winUpdate, sock, sockets, call, page, cdp, sent, store, popup, detached, dbg, win, tabs, capture, replace, tabHistoryRefuses, scripts, tabMessages, fromPage, removeTab }
 }
 
 beforeEach(() => vi.useRealTimers())
@@ -611,7 +632,7 @@ describe('the always-ask list on this side', () => {
   const gate = { allow: ['https://shop.example'], guard: { rules: ['*/login'], sites: [], pages: [] } }
   it('does nothing on a listed page until the person said yes to it, and names the rule', async () => {
     const r = await load()
-    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles'] })
+    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles', 'passkeys'] })
     expect((await r.call('navigate', { url: 'https://shop.example/' }, gate)).ok).toBe(true)
     const [tab] = [...r.tabs.values()].filter((t) => t.url === 'https://shop.example/')
     tab!.url = 'https://shop.example/login'
@@ -763,5 +784,83 @@ describe('diagnostics', () => {
     await new Promise((res) => setTimeout(res, 0))
     expect(performance.now() - t0).toBeLessThan(2000)
     expect((await r.popup({ t: 'diagnostics' })).events).toHaveLength(200)
+  })
+})
+
+describe('passkey prompts', () => {
+  const until = async (f: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5))
+  }
+  const lists = (r: Rig): Msg[][] => r.sock.sent.filter((m) => m.t === 'passkeys').map((m) => m.list)
+  const PAGE = { tab: { id: 12, url: 'https://portal.example/login' }, frameId: 0, origin: 'https://portal.example', url: 'https://portal.example/login' }
+
+  it('tells Switchboard it can watch for them', async () => {
+    const r = await load()
+    expect(r.sock.sent[0].can).toContain('passkeys')
+  })
+
+  it('watches every tab only while Switchboard asks (the screen is shared), including pages already open', async () => {
+    const r = await load()
+    r.tabs.set(12, { id: 12, url: 'https://portal.example/', windowId: 1, groupId: -1, hist: [], at: 0 })
+    r.tabs.set(13, { id: 13, url: 'chrome://settings', windowId: 1, groupId: -1, hist: [], at: 0 })
+    r.sock.receive({ t: 'ready', name: 'Chrome' })
+    await new Promise((res) => setTimeout(res, 30))
+    expect(r.scripts.registered.size).toBe(0)
+    r.sock.receive({ t: 'watchPasskeys', on: true })
+    await until(() => r.scripts.registered.size === 2)
+    const [main, relay] = [r.scripts.registered.get('sb-passkey-main')!, r.scripts.registered.get('sb-passkey-relay')!]
+    expect(main).toMatchObject({ js: ['passkey-main.js'], world: 'MAIN', allFrames: true, runAt: 'document_start', persistAcrossSessions: false })
+    expect(relay).toMatchObject({ js: ['passkey-relay.js'], world: 'ISOLATED' })
+    await until(() => r.scripts.injected.length === 2)
+    expect(r.scripts.injected.map((x) => [x.target.tabId, x.files[0], x.world])).toEqual([
+      [12, 'passkey-main.js', 'MAIN'],
+      [12, 'passkey-relay.js', 'ISOLATED']
+    ])
+    r.sock.receive({ t: 'watchPasskeys', on: false })
+    await until(() => r.scripts.registered.size === 0)
+    expect(r.scripts.registered.size).toBe(0)
+  })
+
+  it('a new connection doesn’t keep watching unless Switchboard asks again', async () => {
+    const r = await load()
+    r.sock.receive({ t: 'watchPasskeys', on: true })
+    await until(() => r.scripts.registered.size === 2)
+    r.sock.receive({ t: 'ready', name: 'Chrome' })
+    await until(() => r.scripts.registered.size === 0)
+    expect(r.scripts.registered.size).toBe(0)
+  })
+
+  it('reports the pages waiting on one, with their site from Chrome, and cancels in the right frame', async () => {
+    const r = await load()
+    r.fromPage({ t: 'passkey', state: 'open', id: 'a1', kind: 'get' }, { ...PAGE, frameId: 3, origin: 'https://login.example' })
+    await until(() => lists(r).length === 1)
+    expect(lists(r)[0]).toEqual([{ id: '12-3-a1', tab: 12, site: 'https://login.example', kind: 'get', at: expect.any(Number) }])
+    r.sock.receive({ t: 'cancelPasskey', id: '12-3-a1' })
+    await until(() => r.tabMessages.mock.calls.length === 1)
+    expect(r.tabMessages).toHaveBeenCalledWith(12, { t: 'passkeyCancel', id: 'a1' }, { frameId: 3 })
+    r.fromPage({ t: 'passkey', state: 'closed', id: 'a1' }, { ...PAGE, frameId: 3 })
+    await until(() => lists(r).length === 2)
+    expect(lists(r)[1]).toEqual([])
+  })
+
+  it('names the line whose tab it is, and forgets a tab that closed', async () => {
+    const r = await load()
+    const nav = await r.call('navigate', { url: 'https://shop.example/' })
+    const tab = nav.data.tabId ?? [...r.tabs.keys()].at(-1)
+    r.fromPage({ t: 'passkey', state: 'open', id: 'b2', kind: 'create' }, { tab: { id: tab, url: 'https://shop.example/' }, frameId: 0, origin: 'https://shop.example' })
+    await until(() => lists(r).length === 1)
+    expect(lists(r)[0]![0]).toMatchObject({ tab, kind: 'create', session: 'L1' })
+    await r.removeTab(tab)
+    await until(() => lists(r).length === 2)
+    expect(lists(r)[1]).toEqual([])
+  })
+
+  it('takes nothing from a page that isn’t a web page, or floods', async () => {
+    const r = await load()
+    r.fromPage({ t: 'passkey', state: 'open', id: 'x' }, { ...PAGE, origin: 'chrome-extension://other', url: 'chrome-extension://other/x.html', tab: { id: 12, url: 'chrome://x' } })
+    r.fromPage({ t: 'passkey', state: 'open', id: 'BAD ID' }, PAGE)
+    for (let i = 0; i < 9; i++) r.fromPage({ t: 'passkey', state: 'open', id: `f${i}` }, PAGE)
+    await new Promise((res) => setTimeout(res, 80))
+    expect(lists(r).at(-1)).toHaveLength(4)
   })
 })

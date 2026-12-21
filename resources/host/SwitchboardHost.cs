@@ -12,6 +12,11 @@
 //   --helper        Started by the service in the console session, as SYSTEM, on the Winlogon desktop.
 //                   Follows the input desktop (Winlogon for sign-in, lock and UAC; Default otherwise),
 //                   captures it and types on it. Talks to the service over loopback with a secret.
+//
+// It also closes Windows' own passkey and sign-in dialogs ("Windows Security") for the Switchboard app
+// on this PC (/dismiss-credentials). Those dialogs run above normal apps, so the app's remote input
+// can't reach them, and they stay open even after the page that asked gives up. Closing one only
+// cancels it; nothing is ever approved.
 //   --console       The service's work in the foreground, for testing. With --fake-screen it draws a
 //                   test pattern instead of capturing, and --dry-input logs input instead of sending it.
 
@@ -253,6 +258,18 @@ namespace Switchboard.Host
           c.Close();
           return;
         }
+        if (path == "/dismiss-credentials")
+        {
+          // Only the Switchboard app on this PC. A web page can't send this header without asking first
+          // (and isn't answered), its Origin gives it away, and a page that rebinds its own name to this
+          // PC still says that name in Host.
+          string hostName = (H(h, "host") ?? "").ToLowerInvariant();
+          bool ours = local && H(h, "origin") == null && H(h, "x-switchboard") == "dismiss" && (hostName.StartsWith("127.0.0.1:") || hostName.StartsWith("localhost:"));
+          if (!ours) { Respond(s, 403, "text/plain", Encoding.UTF8.GetBytes("Forbidden")); c.Close(); return; }
+          Respond(s, 200, "application/json", Encoding.UTF8.GetBytes(Json.Serialize(DismissCredentials())));
+          c.Close();
+          return;
+        }
         if (path == "/ws" && (H(h, "upgrade") ?? "").ToLowerInvariant() == "websocket")
         {
           string refusal = Refusal(peer, login, local);
@@ -370,7 +387,7 @@ namespace Switchboard.Host
     public Dictionary<string, object> Status()
     {
       return new Dictionary<string, object> {
-        { "secure", Secure }, { "desktop", Desktop }, { "signedIn", SignedIn }, { "helper", helper != null }, { "version", Str("version", "") }
+        { "secure", Secure }, { "desktop", Desktop }, { "signedIn", SignedIn }, { "helper", helper != null }, { "version", Str("version", "") }, { "dismiss", true }
       };
     }
 
@@ -503,6 +520,28 @@ namespace Switchboard.Host
       if (h != null) h.Send('I', Encoding.UTF8.GetBytes(json));
     }
 
+    readonly object dismissLock = new object();
+    readonly AutoResetEvent dismissDone = new AutoResetEvent(false);
+    string dismissReply;
+
+    /** Has the helper close Windows' passkey and sign-in dialogs on the normal desktop; what it found and closed. */
+    public Dictionary<string, object> DismissCredentials()
+    {
+      Link h = helper;
+      if (h == null) return new Dictionary<string, object> { { "ok", false }, { "error", "helper" } };
+      lock (dismissLock)
+      {
+        dismissDone.Reset();
+        dismissReply = null;
+        if (!h.Send('D', Encoding.UTF8.GetBytes("{}"))) return new Dictionary<string, object> { { "ok", false }, { "error", "helper" } };
+        if (!dismissDone.WaitOne(5000) || dismissReply == null) return new Dictionary<string, object> { { "ok", false }, { "error", "timeout" } };
+        var r = (Dictionary<string, object>)Json.DeserializeObject(dismissReply);
+        r["ok"] = true;
+        Log("credential dialogs: found " + r["found"] + ", closed " + r["closed"] + (r.ContainsKey("reason") ? " (" + r["reason"] + ")" : ""));
+        return r;
+      }
+    }
+
     /** Ctrl+Alt+Del. Only a service may ask Windows for it, and only when policy allows (install.ps1 sets it). */
     public void SecureAttention()
     {
@@ -559,6 +598,7 @@ namespace Switchboard.Host
             Changed();
           }
           else if (type == (byte)'L') Log("helper: " + Encoding.UTF8.GetString(body));
+          else if (type == (byte)'R') { dismissReply = Encoding.UTF8.GetString(body); dismissDone.Set(); }
         }
       }
       catch (Exception e) { Log("helper link: " + e.Message); }
@@ -967,6 +1007,7 @@ namespace Switchboard.Host
           var m = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(body));
           if (type == (byte)'C') link.Send('F', Capture((int)m["w"], (int)m["q"]));
           else if (type == (byte)'I') Input(m);
+          else if (type == (byte)'D') link.Send('R', Encoding.UTF8.GetBytes(DismissCredentials()));
         }
         catch (Exception e) { link.Send('L', Encoding.UTF8.GetBytes(e.GetType().Name + ": " + e.Message)); }
       }
@@ -1088,6 +1129,51 @@ namespace Switchboard.Host
     }
 
     static double Num(object o) { return Convert.ToDouble(o); }
+
+    /**
+     * Windows' passkey and sign-in dialogs (CredentialUIBroker.exe, "Windows Security") on the normal
+     * desktop, cancelled: asked to close, then Esc for one that stays and is in front. Nothing else is
+     * touched, and nothing on the sign-in, lock or UAC desktop.
+     */
+    static string DismissCredentials()
+    {
+      Follow();
+      if (deskName != "Default") return Json.Serialize(new Dictionary<string, object> { { "found", 0 }, { "closed", 0 }, { "reason", "secure" } });
+      var found = Program.FakeScreen ? new List<IntPtr>() : Native.CredentialDialogs();
+      var r = new Dictionary<string, object> { { "found", found.Count }, { "closed", 0 } };
+      if (found.Count == 0) return Json.Serialize(r);
+      if (Program.DryInput) { link.Send('L', Encoding.UTF8.GetBytes("dismiss: would close " + found.Count)); r["reason"] = "dry"; return Json.Serialize(r); }
+      foreach (IntPtr w in found) Native.PostMessage(w, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+      if (!WaitGone(found, 1500))
+        // Still there: Esc is Cancel, sent only while one of them has the keyboard.
+        for (int i = 0; i < found.Count && Open(found) > 0; i++)
+        {
+          IntPtr front = Native.GetForegroundWindow();
+          if (!found.Contains(front) || !Native.IsWindowVisible(front)) break;
+          Native.Scan(0x01, false, false);
+          Native.Scan(0x01, true, false);
+          WaitGone(new List<IntPtr> { front }, 1000);
+        }
+      r["closed"] = found.Count - Open(found);
+      return Json.Serialize(r);
+    }
+
+    static int Open(List<IntPtr> ws)
+    {
+      int n = 0;
+      foreach (IntPtr w in ws) if (Native.IsWindow(w) && Native.IsWindowVisible(w)) n++;
+      return n;
+    }
+
+    static bool WaitGone(List<IntPtr> ws, int ms)
+    {
+      for (int t = 0; t < ms; t += 50)
+      {
+        if (Open(ws) == 0) return true;
+        Thread.Sleep(50);
+      }
+      return Open(ws) == 0;
+    }
   }
 
   // ── Windows ─────────────────────────────────────────────────────────────────
@@ -1120,6 +1206,32 @@ namespace Switchboard.Host
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr w, IntPtr dc);
     [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
     [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+    /** Visible "Windows Security" dialogs of CredentialUIBroker.exe on this thread's desktop. */
+    public static List<IntPtr> CredentialDialogs()
+    {
+      var o = new List<IntPtr>();
+      EnumWindows(delegate (IntPtr h, IntPtr l)
+      {
+        if (!IsWindowVisible(h)) return true;
+        var c = new StringBuilder(64);
+        GetClassNameW(h, c, 64);
+        if (c.ToString() != "Credential Dialog Xaml Host") return true;
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        try { if (Process.GetProcessById((int)pid).ProcessName.Equals("CredentialUIBroker", StringComparison.OrdinalIgnoreCase)) o.Add(h); } catch { }
+        return true;
+      }, IntPtr.Zero);
+      return o;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct STARTUPINFO

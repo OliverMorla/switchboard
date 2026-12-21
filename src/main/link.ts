@@ -18,6 +18,7 @@ export interface LinkEvents {
   screenInput: [ScreenInput]
   screenAck: []
   screenPick: [string]
+  screenDismiss: []
   screenClipIn: [string, boolean]
   screenFile: [{ name: string; path: string; from: string }]
   down: []
@@ -100,6 +101,8 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
         return void this.emit('screenAck')
       case 'screenPick':
         return void this.emit('screenPick', m.display)
+      case 'screenDismiss':
+        return void this.emit('screenDismiss')
       case 'screenClipIn':
         return void this.emit('screenClipIn', m.text, m.paste === true)
       case 'screenFile':

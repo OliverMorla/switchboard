@@ -30,7 +30,7 @@ import { toast, useStore } from '@/lib/store'
 import { loadSettings, saveSettings, screenFit, viewerCaps, ViewerStream, type StreamStats } from '@/lib/stream'
 import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInput'
 import { StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
-import { ClipTray, DropHint, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
+import { ClipTray, DropHint, GuardedNotice, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
 import { QuickKeys, TypeIn, useRealKeyboard } from './RemoteKeys'
 import { cover, MAX_ZOOM, nextZoom, nudge, zoomText } from '@/lib/zoom'
 import { loadTouchPad, saveTouchPad, TOUCH_SLOT, TouchPad } from './TouchPad'
@@ -61,6 +61,13 @@ function Viewer() {
   const st = useStore((s) => s.screen)!
   const host = useStore((s) => s.hub?.hostname ?? 'the computer')
   const signin = useStore((s) => s.hub?.signin)
+  /** Sign-in screen access's page, opened by hand to answer a window remote input can't reach. */
+  const [hostPage, setHostPage] = useState(false)
+  const guarded = st.viewing ? st.guarded : undefined
+  // Answered or gone: back to the stream by itself.
+  useEffect(() => {
+    if (!guarded) setHostPage(false)
+  }, [guarded])
   const files = useFileSend(host)
   const filePick = useRef<HTMLInputElement>(null)
   const img = useRef<HTMLImageElement>(null)
@@ -433,7 +440,7 @@ function Viewer() {
       {...(live ? files.dropProps : {})}
     >
       {fine ? (
-        <DeskInput send={send} control={live} gaming={gaming && rtc} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()}>
+        <DeskInput send={send} control={live} gaming={gaming && rtc} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()} quiet={!!guarded}>
           {picture}
         </DeskInput>
       ) : (
@@ -596,7 +603,9 @@ function Viewer() {
       </p>
       {padOn && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
       <AnimatePresence>{keysOn && <QuickKeys key="keys" send={send} />}</AnimatePresence>
-      <AnimatePresence>{st.viewing && st.secure && <SecureOverlay key="secure" url={signin} host={host} />}</AnimatePresence>
+      <AnimatePresence>
+        {st.viewing && (st.secure || (hostPage && !!signin)) && <SecureOverlay key="secure" url={signin} host={host} onClose={st.secure ? undefined : () => setHostPage(false)} />}
+      </AnimatePresence>
       <AnimatePresence>{files.dragging && <DropHint key="drop" host={host} />}</AnimatePresence>
       <input
         ref={filePick}
@@ -609,6 +618,7 @@ function Viewer() {
         }}
       />
       <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 ${keysOn && portrait ? 'bottom-[calc(env(safe-area-inset-bottom)+152px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+16px)]'}`}>
+        <AnimatePresence>{guarded && !hostPage && <GuardedNotice key="guarded" guarded={guarded} passkeys={st.passkeys} host={host} hostPage={!!signin} onHostPage={() => setHostPage(true)} dismiss={st.dismiss} />}</AnimatePresence>
         <ClipTray clip={st.clip} host={host} />
         <TransferTray transfers={files.transfers} dismiss={files.dismiss} />
       </div>

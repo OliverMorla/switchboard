@@ -4,7 +4,7 @@ import path from 'node:path'
 import type http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
-import type { BrowserBlocked, BrowserInfo, BrowserMode, BrowserSites } from '../../shared/protocol'
+import type { BrowserBlocked, BrowserInfo, BrowserMode, BrowserSites, PasskeyPrompt } from '../../shared/protocol'
 import { alwaysAsk, pageKey, type AlwaysHit, type Guard } from '../../../resources/browser-extension/lib/always.js'
 import { alwaysAskList, askReason, cleanEdits, editsFrom, type AlwaysAskEdits } from './always-ask'
 import type { ChromeProfile } from './chrome-profiles'
@@ -168,6 +168,40 @@ interface Conn {
   holds?: string[]
   /** When the socket opened, for how long connecting and staying connected took. */
   openedAt: number
+  /** This extension reports pages waiting on a passkey prompt, and can cancel them. */
+  passkeys?: boolean
+  /** Those pages now, by the extension's own id for each. */
+  prompts?: RawPrompt[]
+}
+
+/** A page waiting on a passkey prompt, as the extension reports it. */
+interface RawPrompt {
+  id: string
+  tab: number
+  site: string
+  kind: 'get' | 'create'
+  /** The line whose tab it is. */
+  session?: string
+  at: number
+}
+
+/** The extension's list of pages waiting on a passkey prompt, with sizes and types checked. */
+export function cleanPrompts(v: unknown, now: number): RawPrompt[] {
+  if (!Array.isArray(v)) return []
+  return v.slice(0, 16).flatMap((x: Record<string, unknown> | null) => {
+    const id = typeof x?.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x.id) ? x.id : undefined
+    const tab = typeof x?.tab === 'number' && Number.isInteger(x.tab) ? x.tab : undefined
+    const site = typeof x?.site === 'string' ? originOf(x.site) : null
+    if (!id || tab === undefined || !site) return []
+    const session = typeof x?.session === 'string' && x.session.length <= 64 ? x.session : undefined
+    const at = typeof x?.at === 'number' && Number.isFinite(x.at) && x.at <= now ? x.at : now
+    return [{ id, tab, site, kind: x?.kind === 'create' ? 'create' : 'get', ...(session ? { session } : {}), at }]
+  })
+}
+
+/** What an agent is told when a page it's using waits on a passkey prompt. */
+export function passkeyNotice(site: string, kind: 'get' | 'create'): string {
+  return `A passkey prompt for ${site} is open in this tab: the page asked to ${kind === 'create' ? 'make' : 'use'} a passkey, and Windows shows that in its own dialog, outside the page. Page input can't answer it, and neither can remote screen input. Ask the person to answer or cancel it at the computer (or through Sign-in screen access on the remote screen), then carry on.`
 }
 
 export interface BrowserError {
@@ -214,6 +248,8 @@ export interface BridgeHost {
    */
   diag?(text: string, more?: object): void
   debugging?(): boolean
+  /** The pages waiting on a passkey prompt changed (see `passkeyPrompts`). */
+  passkeys?(): void
 }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
@@ -398,6 +434,8 @@ export class BrowserBridge {
   /** Record id → when Switchboard last opened it, so its windows go on the main screen. */
   private launched = new Map<string, number>()
   private arrivals = new Map<string, (() => void)[]>()
+  /** Extensions watch for passkey prompts while someone watches the screen (their lines' tabs always). */
+  private watching = false
 
   private note(text: string, more?: object): void {
     this.host.diag?.(text, more)
@@ -768,6 +806,7 @@ export class BrowserBridge {
         this.save()
       }
       for (const [id, x] of [...this.waiters]) if (x.c === c) (this.waiters.delete(id), x.w({ ok: false, error: { code: 'disconnected', message: 'The browser disconnected.' } }))
+      if (c.prompts?.length) this.host.passkeys?.()
       this.host.changed()
     })
     ws.on('error', () => {})
@@ -814,6 +853,7 @@ export class BrowserBridge {
     const machine = this.host.chrome?.machine()
     this.sendTo(c, { t: 'ready', name: this.label(rec), profile: rec.profile ? { ...rec.profile, email: rec.profile.email ?? rec.account?.email } : rec.account?.email ? { name: this.label(rec), email: rec.account.email } : undefined, machine, place: placed !== undefined && this.now() - placed < PLACE_MS })
     this.sendTo(c, { t: 'sites', sites: rec.sites ?? 'ask' })
+    if (c.passkeys && this.watching) this.sendTo(c, { t: 'watchPasskeys', on: true })
     for (const f of this.arrivals.get(rec.id) ?? []) f()
     this.arrivals.delete(rec.id)
     this.host.changed()
@@ -829,6 +869,7 @@ export class BrowserBridge {
           return c.ws.close(4426, 'Version')
         }
         c.guard = Array.isArray(m.can) && m.can.includes('guard')
+        c.passkeys = Array.isArray(m.can) && m.can.includes('passkeys')
         c.install = typeof m.install === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(m.install) ? m.install : undefined
         const a = m.account as { email?: unknown; id?: unknown } | undefined
         const email = str(a?.email, 320)
@@ -894,6 +935,14 @@ export class BrowserBridge {
         c.mode = m.mode
         c.blocked = cleanBlocked(m.blocked)
         return this.host.changed()
+      }
+      case 'passkeys': {
+        if (!c.authed || !c.record) return
+        const was = JSON.stringify(c.prompts ?? [])
+        c.prompts = cleanPrompts(m.list, this.now())
+        if (JSON.stringify(c.prompts) === was) return
+        this.trace(() => ['browser: passkey prompts', { browser: c.record?.id, open: c.prompts?.length ?? 0 }])
+        return this.host.passkeys?.()
       }
       case 'sites':
         // From the popup: back to asking only. Allowing every site takes the PIN, in Switchboard.
@@ -1069,9 +1118,44 @@ export class BrowserBridge {
     const site = r.ok ? originOf(String(r.data.url ?? '')) ?? undefined : r.error.origin
     this.host.log(line, 'browser', auditText(line, t, args, site, r, this.browsers.length > 1 && c.record ? this.label(c.record) : undefined))
     const out = formatResult(t, r)
+    // The page (or another of this line's tabs) waits on a passkey prompt no tool can answer: say so.
+    for (const p of c.prompts ?? []) if (p.session === line.id) out.text += `\n\n${passkeyNotice(p.site, p.kind)}`
     // With more than one profile, every answer says which one it came from.
     if (this.browsers.length > 1 && c.record && t === 'tabs') out.text = `In Chrome profile “${this.label(c.record)}”.\n${out.text}`
     return out
+  }
+
+  // ── Passkey prompts ───────────────────────────────────────────────────────
+
+  /** Pages in paired browsers waiting on a passkey prompt, newest first. */
+  passkeyPrompts(): PasskeyPrompt[] {
+    const many = this.browsers.length > 1
+    return [...this.live().values()]
+      .flatMap((c) =>
+        (c.prompts ?? []).map((p) => {
+          const line = p.session ? this.lines.get(p.session)?.line?.name : undefined
+          return { id: `${c.record!.id}:${p.id}`, site: p.site, kind: p.kind, at: p.at, ...(many ? { browser: this.label(c.record!) } : {}), ...(line ? { line } : {}) }
+        })
+      )
+      .sort((a, b) => b.at - a.at)
+  }
+
+  /** Cancel a page's passkey request: the page sees the person pressed Cancel, and Windows' dialog closes. */
+  cancelPasskey(id: string): boolean {
+    const i = id.indexOf(':')
+    const c = i > 0 ? this.connOf(id.slice(0, i)) : undefined
+    const own = id.slice(i + 1)
+    if (!c || !c.prompts?.some((p) => p.id === own)) return false
+    this.sendTo(c, { t: 'cancelPasskey', id: own })
+    this.host.log(null, 'browser.passkey', `Cancelled a passkey prompt for ${c.prompts.find((p) => p.id === own)!.site} in Chrome, from the remote screen`)
+    return true
+  }
+
+  /** Have every paired browser watch all its tabs for passkey prompts (while the screen is shared), or only its lines' tabs. */
+  watchPasskeys(on: boolean): void {
+    if (this.watching === on) return
+    this.watching = on
+    for (const c of this.live().values()) if (c.passkeys) this.sendTo(c, { t: 'watchPasskeys', on })
   }
 
   /** The line is gone: forget what it was allowed, and let the extension take down its indicator. */

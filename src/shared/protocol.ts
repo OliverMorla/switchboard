@@ -2,6 +2,8 @@ import type { Openable } from './openables'
 import type { Encoding, Eol, FileEntry, FileRead, FileSaved } from './files'
 import type { RepoPage } from './repo'
 import type { SnipRequest, SnipResult } from './snip'
+import type { ProtectedWindow } from './win-integrity'
+export type { ProtectedWindow, ProtectedKind } from './win-integrity'
 // Wire protocol between the hub (a background process) and every client
 // (the desktop window, a phone browser, another machine's app).
 // JSON over one WebSocket per client; remote-screen frames travel as binary.
@@ -1400,6 +1402,25 @@ export interface ShotMeta {
   sy: number
 }
 
+/**
+ * A page in a paired Chrome waiting on a passkey (WebAuthn) prompt. Windows shows that prompt in a
+ * dialog remote input can't reach; the page's request can still be cancelled from Switchboard.
+ */
+export interface PasskeyPrompt {
+  /** Switchboard's id for it, for `screenPasskeyCancel`. */
+  id: string
+  /** The site asking, e.g. `https://example.com`. */
+  site: string
+  /** `get`: signing in with a passkey; `create`: making one. */
+  kind: 'get' | 'create'
+  /** The Chrome profile, when more than one is paired. */
+  browser?: string
+  /** The line whose tab it is, when an agent's. */
+  line?: string
+  /** When the page asked. */
+  at: number
+}
+
 /** A monitor on the hub computer. */
 export interface ScreenDisplay {
   id: string
@@ -1684,6 +1705,10 @@ export type ClientMsg =
   | { t: 'screenClip'; text: string; paste?: boolean }
   /** Pick which monitor the remote screen shows. */
   | { t: 'screenPick'; display: string }
+  /** Cancel a page's passkey request (a `PasskeyPrompt` the screen message listed). Windows may leave its dialog open. */
+  | { t: 'screenPasskeyCancel'; id: string }
+  /** Close Windows' passkey or sign-in dialog in front, through Switchboard Host (when the screen message says `dismiss`). */
+  | { t: 'screenDismiss' }
   | { t: 'setup'; rid: number }
   /** Open a line that installs an agent (`install`) or signs in to it (`login`). */
   | { t: 'setupRun'; rid: number; action: 'install' | 'login' | 'basic' | 'update'; id: string; where?: 'local' | 'wsl'; profileId?: string; cols: number; rows: number; ids?: string[] }
@@ -1766,7 +1791,9 @@ export type ClientMsg =
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; data?: string; error?: string; meta?: ShotMeta }
-  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean }
+  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean; guarded?: ProtectedWindow; dismiss?: boolean }
+  /** What closing Windows' dialog through Switchboard Host did. */
+  | { t: 'screenDismissed'; closed?: number; error?: string }
   /** The computer's clipboard changed while shared: its text, or the files copied in Explorer (full paths). */
   | { t: 'screenClipOut'; text?: string; files?: string[] }
   /** Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one). */
@@ -1863,7 +1890,26 @@ export type HubMsg =
   | { t: 'signInFailed'; message: string; wait?: number; passkey?: boolean }
   | { t: 'passkeyChallenge'; personId: string; options?: PasskeyOptions; error?: string }
   | { t: 'passkeyCreate'; rid: number; options?: PasskeyOptions; error?: string }
-  | { t: 'screen'; viewing: boolean; error?: string; control: boolean; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean }
+  | {
+      t: 'screen'
+      viewing: boolean
+      error?: string
+      control: boolean
+      displays?: ScreenDisplay[]
+      display?: string
+      rtc?: boolean
+      audio?: boolean
+      pads?: PadSupport
+      secure?: boolean
+      /** The window in front is out of remote input's reach (Windows drops it): what it is. */
+      guarded?: ProtectedWindow
+      /** Pages in paired Chrome profiles waiting on a passkey prompt, which can be cancelled from here. */
+      passkeys?: PasskeyPrompt[]
+      /** Switchboard Host can close the window in front (Windows' passkey or sign-in dialog). */
+      dismiss?: boolean
+    }
+  /** What closing Windows' dialog did: how many closed, or why it couldn't. */
+  | { t: 'screenDismissed'; closed?: number; error?: string }
   /** The shared computer's clipboard: text, or files to download. */
   | { t: 'screenClip'; text?: string; files?: ClipFile[] }
   | { t: 'screenSignal'; s: StreamSignal }
@@ -1887,6 +1933,8 @@ export type HubMsg =
   /** Pairing was reset: always allow no device. */
   | { t: 'screenForgetAll' }
   | { t: 'screenPick'; display: string }
+  /** The viewer asked to close Windows' passkey or sign-in dialog in front (through Switchboard Host). */
+  | { t: 'screenDismiss' }
   | { t: 'screenInput'; e: ScreenInput }
   | { t: 'screenAck' }
   /** Clipboard text from the viewer: set it here (and press Ctrl+V when `paste`). */
