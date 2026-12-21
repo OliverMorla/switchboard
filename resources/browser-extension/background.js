@@ -8,7 +8,7 @@ import { makeGate } from './lib/always.js'
 import { findBlockers } from './lib/blockers.js'
 import { createInput, Interrupted, NOTCH } from './lib/input.js'
 import { MODES, modeOf, debuggerBlocked, directBlocked, scriptNote, shotRefused } from './lib/mode.js'
-import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor, splitKey } from './lib/proto.js'
+import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor, splitKey, newerVersion } from './lib/proto.js'
 
 const DEFAULT_PORT = 47317
 /** The debugger (and Chrome's "is debugging this browser" bar) goes away after this long without a call. */
@@ -281,7 +281,7 @@ async function dial() {
     diag('open', { ms: Date.now() - sock.openedAt })
     retry = 0
     // `id`: what Switchboard before profiles reads; `ids`: every pairing, for it to find its own.
-    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles', 'passkeys', 'forms'] })
+    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles', 'passkeys', 'forms', 'update'] })
     clearInterval(heartbeat)
     heartbeat = setInterval(() => to(sock, { t: 'ping' }), 20_000)
   }
@@ -335,6 +335,7 @@ async function onHub(m, sock) {
       // Switchboard opened this profile just now: its windows go on the main screen.
       if (m.place === true) void toMainScreen()
       void syncWatch().then(tellPasskeys)
+      void updateTo(m.latest)
       return tellMode()
     case 'setMode':
       return void (await setMode(m.mode))
@@ -407,6 +408,37 @@ async function toMainScreen() {
       .catch(() => {})
     if (big) await chrome.windows.update(w.id, { state: 'maximized' }).catch(() => {})
   }
+}
+
+// ── Updating itself ─────────────────────────────────────────────────────────
+//
+// Switchboard's update replaces the extension's files in its folder, but Chrome keeps running what
+// it loaded until the profile restarts or someone presses Reload. When Switchboard says its folder
+// holds a newer version, this one loads its folder again, once no agent is driving. Only when it was
+// loaded from a folder (unpacked): a store install updates through the store. Once per version, so
+// a folder that isn't the one Switchboard updated can't make it reload over and over.
+
+/** A newer version waiting for the agents to finish. */
+let updateWaiting = null
+
+async function updateTo(latest) {
+  const own = chrome.runtime.getManifest().version
+  if (!newerVersion(latest, own)) return
+  const self = await chrome.management.getSelf().catch(() => null)
+  if (self?.installType !== 'development') return
+  const { reloadedFor } = await chrome.storage.local.get(['reloadedFor'])
+  if (reloadedFor === latest) return diag('update skipped', { from: own, to: latest, why: 'tried already' })
+  if (attached.size) {
+    updateWaiting = latest
+    return diag('update waits', { from: own, to: latest })
+  }
+  updateWaiting = null
+  await chrome.storage.local.set({ reloadedFor: latest })
+  diag('update', { from: own, to: latest })
+  // The tabs, groups and pairing are kept: the new worker takes the lines' tabs back (leftBefore).
+  // Only a loaded list: saving none would forget which tabs are the lines'.
+  if (sessions) await saveSessions().catch(() => {})
+  chrome.runtime.reload()
 }
 
 // ── Tool calls ──────────────────────────────────────────────────────────────
@@ -1242,6 +1274,8 @@ async function detach(tabId) {
   await indicatorCall(tabId, 'hide', [])
   if (a.cdp) await chrome.debugger.detach({ tabId }).catch(() => {})
   void badge()
+  // The last agent let go: a waiting update goes in now.
+  if (updateWaiting && !attached.size) void updateTo(updateWaiting)
 }
 
 async function cdp(id, method, params = {}, ms = CDP_MS) {

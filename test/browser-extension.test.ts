@@ -62,6 +62,8 @@ async function load(
     account?: { email: string; id: string }
     /** Chrome's windows, for windows.getAll. */
     windows?: Msg[]
+    /** How it was installed (management.getSelf): `development` is loaded from a folder. */
+    installType?: string
   } = {}
 ): Promise<Rig> {
   vi.resetModules()
@@ -105,7 +107,7 @@ async function load(
   const onRemoved = ev()
   const g = globalThis as Msg
   g.chrome = {
-    runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p = '') => `chrome-extension://ext/${p}`, onMessage: ev(), onStartup: ev(), onInstalled: ev(), sendMessage: vi.fn() },
+    runtime: { id: 'ext', getManifest: () => ({ version: '0.1.0' }), getURL: (p = '') => `chrome-extension://ext/${p}`, onMessage: ev(), onStartup: ev(), onInstalled: ev(), sendMessage: vi.fn(), reload: vi.fn() },
     storage: {
       // Chrome answers storage over IPC, a few milliseconds later; other events arrive meanwhile.
       local: { get: async (keys: string[]) => (o.startup && (await new Promise((r) => setTimeout(r, 5))), Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))), set: async (v: Msg) => Object.assign(store, v), remove: async (keys: string | string[]) => void [keys].flat().forEach((k) => delete store[k]) },
@@ -173,7 +175,7 @@ async function load(
       getRegisteredContentScripts: async ({ ids }: { ids: string[] }) => ids.filter((i) => scripts.registered.has(i)).map((i) => scripts.registered.get(i)),
       executeScript: async (p: Msg) => (p.files ? (scripts.injected.push(p), [{}]) : p.target.allFrames ? (o.frames ?? [[]]).map((result) => ({ result })) : [{ result: await p.func(...(p.args ?? [])) }])
     },
-    management: { get: async (id: string) => (id === HELPER ? { id, name: 'Coupon Helper' } : Promise.reject(new Error('No such extension'))) },
+    management: { get: async (id: string) => (id === HELPER ? { id, name: 'Coupon Helper' } : Promise.reject(new Error('No such extension'))), getSelf: async () => ({ id: 'ext', installType: o.installType ?? 'development' }) },
     debugger: dbg
   }
   // What the page scripts answer (page.js and indicator.js run in the page; here they are stand-ins).
@@ -629,11 +631,12 @@ describe('Direct, Compatible and Automatic', () => {
     expect(await r.call('screenshot')).toMatchObject({ ok: false, error: { code: 'debugger_blocked' } })
   })
 
-  it('asks Chrome only for an extension’s name, and never changes one', async () => {
+  it('asks Chrome only for an extension’s name (and how it was installed itself), and never changes one', async () => {
     const fs = await import('node:fs')
     const dir = new URL('../resources/browser-extension/', import.meta.url)
     const code = ['background.js', 'popup.js', 'lib/blockers.js', 'lib/mode.js', 'lib/input.js'].map((f) => fs.readFileSync(new URL(f, dir), 'utf8')).join('\n')
-    expect([...code.matchAll(/management\.(\w+)/g)].map((m) => m[1])).toEqual(['get'])
+    // getSelf: whether it was loaded from a folder, before it loads that folder again (updating itself).
+    expect([...code.matchAll(/management\.(\w+)/g)].map((m) => m[1])).toEqual(['getSelf', 'get'])
   })
 })
 
@@ -641,7 +644,7 @@ describe('the always-ask list on this side', () => {
   const gate = { allow: ['https://shop.example'], guard: { rules: ['*/login'], sites: [], pages: [] } }
   it('does nothing on a listed page until the person said yes to it, and names the rule', async () => {
     const r = await load()
-    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles', 'passkeys', 'forms'] })
+    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles', 'passkeys', 'forms', 'update'] })
     expect((await r.call('navigate', { url: 'https://shop.example/' }, gate)).ok).toBe(true)
     const [tab] = [...r.tabs.values()].filter((t) => t.url === 'https://shop.example/')
     tab!.url = 'https://shop.example/login'
@@ -954,5 +957,44 @@ describe('form tools', () => {
     const x = await r.call('scroll', { amount: 2 })
     expect(x.data.done).toMatch(/^Scrolled the dialog down/)
     expect(r.sent.find((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === 'mouseWheel')?.params).toMatchObject({ x: 300, y: 250 })
+  })
+})
+
+describe('updating itself', () => {
+  const reloads = (r: Rig): number => ((globalThis as Msg).chrome.runtime.reload as ReturnType<typeof vi.fn>).mock.calls.length
+  const ready = (r: Rig, latest?: string): void => r.sock.receive({ t: 'ready', name: 'x', ...(latest ? { latest } : {}) })
+
+  it('loads its folder again when Switchboard says a newer version is there, once per version', async () => {
+    const r = await load()
+    ready(r, '0.1.0')
+    await new Promise((res) => setTimeout(res, 30))
+    expect(reloads(r)).toBe(0)
+    ready(r, '0.2.0')
+    await new Promise((res) => setTimeout(res, 30))
+    expect(reloads(r)).toBe(1)
+    expect(r.store.reloadedFor).toBe('0.2.0')
+    // Still old after that reload (a folder Switchboard didn't update): no second try, no loop.
+    ready(r, '0.2.0')
+    await new Promise((res) => setTimeout(res, 30))
+    expect(reloads(r)).toBe(1)
+    expect(r.sock.sent[0]).toMatchObject({ can: expect.arrayContaining(['update']) })
+  })
+
+  it('waits while an agent drives a tab, and goes in once it lets go', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    ready(r, '0.2.0')
+    await new Promise((res) => setTimeout(res, 30))
+    expect(reloads(r)).toBe(0)
+    r.sock.receive({ t: 'end', session: 'L1' })
+    for (let i = 0; i < 40 && !reloads(r); i++) await new Promise((res) => setTimeout(res, 10))
+    expect(reloads(r)).toBe(1)
+  })
+
+  it('leaves a store install to the store', async () => {
+    const r = await load({ installType: 'normal' })
+    ready(r, '9.0.0')
+    await new Promise((res) => setTimeout(res, 30))
+    expect(reloads(r)).toBe(0)
   })
 })

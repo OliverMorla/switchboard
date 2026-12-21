@@ -790,6 +790,15 @@ Edits are kept as changes to the default, so entries added in a later version st
 
 **Checked:** unit tests (`test/browser-bridge.test.ts`, `test/browser-extension.test.ts`, `test/browser-input.test.ts`). The `forms.mjs` end-to-end kit passed 61 of 61, in Direct then Compatible, with a headless Windows Chromium, a throwaway hub and the real `sb mcp` tools. An 11 MB upload kept the same SHA-256. The caught chooser filled a 2 MB file. One click on Next moved on. A 2560-pixel page came as 1568 pixels, and a click at its pixels hit the button. `modes.mjs` still passes 64 of 64. Not checked: the real job sites, and a real Mac.
 
+### The extension updates itself (2026-12-21, branch `ext-autoupdate`, extension 0.6.1)
+
+Switchboard's installer replaces the extension's files in its folder, but Chrome keeps running the version it loaded until the profile restarts or someone presses Reload. So after an update the new browser tools were refused until a click in chrome://extensions, and the folder was hard to find once a browser was paired.
+
+- **The hub** reads the version in its own `browser-extension/manifest.json` (at most once a minute) and sends it in `ready` as `latest`. It also keeps each connected extension's version from its hello.
+- **The extension (0.6.1 on)**, when `latest` is newer than itself and it was loaded from a folder (`management.getSelf().installType === 'development'`; a store install updates through the store), calls `chrome.runtime.reload()` once no agent is driving a tab. If one is, it waits until the last one lets go. It remembers the version it reloaded for (`reloadedFor`), so a folder Switchboard didn't update can't make it reload over and over. The lines' tabs and groups come back through `leftBefore`. An extension older than 0.6.1 can't do this: it needs one Reload by hand.
+- **Settings → Setup** always shows the extension folder once a browser is paired, with Copy, and Open folder in the desktop app. Each connected profile shows its extension version, and says when it's behind the folder: it updates by itself (0.6.1 on), or it needs one Reload.
+- **Checked:** unit tests (once per version, waits for agents, store installs left alone, version compare, the hub reporting versions). `selfupdate.mjs` passed 6 of 6: a headless Chromium loaded a copy stamped 0.6.0, the folder got 0.6.1 and the hub restarted, and Chrome ran 0.6.1, connected, in 1.2 s with no click and no second reload. `settings-ext.mjs` checked the Settings text, axe (no violations) and no sideways scroll, in light and dark at 1280 and at 820. Not checked: Chrome with Developer mode turned off. In a test profile, `runtime.reload()` turned an unpacked extension off then.
+
 ## 11. Open questions
 
 1. Which agents and plans do you actually have (Claude plan type, Codex, Cursor, Antigravity, GLM/Kimi API access)? This sets the first fallback chains.

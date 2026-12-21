@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { ArrowUpCircle, Check, Cpu, Download, ExternalLink, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
+import { ArrowUpCircle, Check, Copy, Cpu, Download, ExternalLink, FolderOpen, Globe, KeyRound, Loader2, Play, Plus, RefreshCw, Server, Share2, Trash2, UserPlus } from 'lucide-react'
 import type { ServedModel, SetupAgent, SetupState, SharedTool } from '@shared/protocol'
 import { hub } from '@/lib/client'
-import { openOutside } from '@/lib/platform'
+import { desktop, openOutside } from '@/lib/platform'
+import { opensHere } from '@/lib/open'
 import { toast, useStore } from '@/lib/store'
 import { BrowserModes } from './BrowserModes'
 import { AlwaysAsk, BrowserSites } from './BrowserSites'
@@ -378,6 +379,14 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
   )
 }
 
+/** `a` is a later version than `b` (0.6.1 > 0.6.0 > 0.5.12). */
+const newer = (a: string, b: string): boolean => {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  return false
+}
+
 const clock = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -449,8 +458,16 @@ function ChromeExtension({ admin }: { admin: boolean }) {
                   <div className="text-[12px] text-fog">
                     {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
                     {x.dir ? ` · ${x.dir}` : ''}
+                    {x.connected && x.ext ? ` · extension ${x.ext}` : ''}
                   </div>
                   {!x.connected && x.reason ? <div className="text-[12px] text-fog">{x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}.</div> : null}
+                  {x.connected && x.ext && b.latest && newer(b.latest, x.ext) ? (
+                    <div className="text-[12px] text-chalk" role="status">
+                      {newer(x.ext, '0.6.0')
+                        ? `Updating to extension ${b.latest}: it loads by itself once no agent is using this profile.`
+                        : `Extension ${b.latest} is ready. In Chrome, open chrome://extensions and press Reload on Switchboard once; from then on it updates by itself.`}
+                    </div>
+                  ) : null}
                 </div>
                 <button className="btn btn-ghost !h-8" disabled={!admin} aria-label={`Remove ${x.name}`} onClick={() => hub.browserForget(x.id)}>
                   <Trash2 size={13} /> Remove
@@ -461,6 +478,22 @@ function ChromeExtension({ admin }: { admin: boolean }) {
             </li>
           ))}
         </ul>
+      )}
+      {b.browsers.length > 0 && b.folder && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] text-fog">Extension folder{b.latest ? ` (version ${b.latest})` : ''}: Chrome loads Switchboard’s extension from here, and Switchboard’s updates replace it.</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 font-[family-name:var(--font-term)] text-[12px] break-all text-chalk">{b.folder}</span>
+            <button className="btn btn-ghost !h-7 !px-2" onClick={copy}>
+              {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+            </button>
+            {opensHere() && (
+              <button className="btn btn-ghost !h-7 !px-2" onClick={() => void desktop!.openPath(b.folder!)}>
+                <FolderOpen size={13} /> Open folder
+              </button>
+            )}
+          </div>
+        </div>
       )}
       {b.browsers.length > 0 && <AlwaysAsk info={b} disabled={!admin} />}
       <div aria-live="polite">

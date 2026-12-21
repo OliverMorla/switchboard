@@ -179,6 +179,8 @@ interface Conn {
   passkeys?: boolean
   /** This extension has the form tools: select, upload, downloads (0.6.0 on). */
   forms?: boolean
+  /** Its version, from its hello. */
+  ext?: string
   /** Those pages now, by the extension's own id for each. */
   prompts?: RawPrompt[]
 }
@@ -259,6 +261,11 @@ export interface BridgeHost {
   debugging?(): boolean
   /** The pages waiting on a passkey prompt changed (see `passkeyPrompts`). */
   passkeys?(): void
+  /**
+   * The extension's version in Switchboard's own folder. A connected extension older than it hears
+   * so when it connects, and (0.6.1 on) loads that folder again by itself.
+   */
+  latestExt?(): string | undefined
 }
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
@@ -598,11 +605,13 @@ export class BrowserBridge {
         email: b.profile?.email ?? b.account?.email,
         dir: b.profile?.dir,
         seen: b.seen,
-        reason: views.get(b.id)?.reason
+        reason: views.get(b.id)?.reason,
+        ext: live.get(b.id)?.ext
       })),
       alwaysAsk: alwaysAskList(this.edits),
       alwaysAskEdited: this.edits.added.length + this.edits.removed.length > 0,
-      pairing: p ? { code: p.code, until: p.until } : undefined
+      pairing: p ? { code: p.code, until: p.until } : undefined,
+      latest: this.host.latestExt?.()
     }
   }
 
@@ -943,7 +952,7 @@ export class BrowserBridge {
     const placed = this.launched.get(rec.id)
     this.launched.delete(rec.id)
     const machine = this.host.chrome?.machine()
-    this.sendTo(c, { t: 'ready', name: this.label(rec), profile: rec.profile ? { ...rec.profile, email: rec.profile.email ?? rec.account?.email } : rec.account?.email ? { name: this.label(rec), email: rec.account.email } : undefined, machine, place: placed !== undefined && this.now() - placed < PLACE_MS })
+    this.sendTo(c, { t: 'ready', name: this.label(rec), profile: rec.profile ? { ...rec.profile, email: rec.profile.email ?? rec.account?.email } : rec.account?.email ? { name: this.label(rec), email: rec.account.email } : undefined, machine, place: placed !== undefined && this.now() - placed < PLACE_MS, latest: this.host.latestExt?.() })
     this.sendTo(c, { t: 'sites', sites: rec.sites ?? 'ask' })
     if (c.passkeys && this.watching) this.sendTo(c, { t: 'watchPasskeys', on: true })
     for (const f of this.arrivals.get(rec.id) ?? []) f()
@@ -963,6 +972,7 @@ export class BrowserBridge {
         c.guard = Array.isArray(m.can) && m.can.includes('guard')
         c.passkeys = Array.isArray(m.can) && m.can.includes('passkeys')
         c.forms = Array.isArray(m.can) && m.can.includes('forms')
+        c.ext = typeof m.ext === 'string' && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(m.ext) ? m.ext : undefined
         c.install = typeof m.install === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(m.install) ? m.install : undefined
         const a = m.account as { email?: unknown; id?: unknown } | undefined
         const email = str(a?.email, 320)

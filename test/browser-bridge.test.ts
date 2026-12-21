@@ -1093,3 +1093,24 @@ describe('form tools: lists, files, downloads', () => {
     expect((await r.bridge.call(line, 'snapshot', {})).ok).toBe(true)
   })
 })
+
+describe('the extension’s version', () => {
+  it('Settings sees which version each profile runs, and the extension hears which one Switchboard ships', async () => {
+    const r = await rig()
+    const latest = '0.6.1'
+    ;(r.bridge as unknown as { host: { latestExt: () => string } }).host.latestExt = () => latest
+    const e = await extension(r.port)
+    e.send({ t: 'hello', v: 1, can: ['guard', 'forms', 'update'], ext: '0.6.0' })
+    await e.next('unpaired')
+    const { code } = r.bridge.startPairing()
+    e.send({ t: 'pair', code, name: 'Chrome on Windows' })
+    await e.next('paired')
+    expect(await e.next('ready')).toMatchObject({ latest: '0.6.1' })
+    expect(r.bridge.info()).toMatchObject({ latest: '0.6.1', browsers: [{ ext: '0.6.0', connected: true }] })
+    // Anything that isn't a version is left out.
+    const e2 = await extension(r.port)
+    e2.send({ t: 'hello', v: 1, can: ['guard'], ext: '<b>9</b>' })
+    await e2.next('unpaired')
+    expect(r.bridge.info().browsers.every((b) => b.ext !== '<b>9</b>')).toBe(true)
+  })
+})

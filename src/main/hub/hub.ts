@@ -461,6 +461,7 @@ export class Hub extends EventEmitter<HubEvents> {
       log: (line, kind, text) => this.log(line?.personId ?? 'system', kind, text, line ? { sessionId: line.id } : {}),
       changed: () => this.hubSoon(),
       passkeys: () => this.sendScreen(),
+      latestExt: () => this.extVersion(),
       diag: (text, more) => diag.info('browser', text, more),
       // SWITCHBOARD_DEBUG=browser (or all), or a file named debug-browser in the data folder: looked at every 30 seconds.
       debugging: () => this.browserDebugging(),
@@ -7160,6 +7161,22 @@ export class Hub extends EventEmitter<HubEvents> {
       // The pairing code is for whoever sits at this computer, like the extension's popup.
       browser: !c.remote && admin ? { ...this.browser.info(), folder: path.join(this.opts.resourcesDir, 'browser-extension') } : undefined
     }
+  }
+
+  private extVersionCache?: { at: number; v?: string }
+  /** The version of the Chrome extension in Switchboard's own folder (an update replaces it), read at most once a minute. */
+  private extVersion(): string | undefined {
+    const now = Date.now()
+    if (this.extVersionCache && now - this.extVersionCache.at < 60_000) return this.extVersionCache.v
+    let v: string | undefined
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(this.opts.resourcesDir, 'browser-extension', 'manifest.json'), 'utf8'))
+      v = typeof j?.version === 'string' && /^\d{1,5}(\.\d{1,5}){0,3}$/.test(j.version) ? j.version : undefined
+    } catch {
+      /* no extension folder in this build */
+    }
+    this.extVersionCache = { at: now, v }
+    return v
   }
 
   private publicOptions(): HubInfo['options'] {

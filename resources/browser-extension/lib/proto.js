@@ -110,6 +110,16 @@ export function splitKey(name, mods = []) {
   return { key, mods: [...out] }
 }
 
+/** `a` is a later version than `b` (`0.6.1` > `0.6.0` > `0.5.12`); false when either isn't a version. */
+export function newerVersion(a, b) {
+  const re = /^\d{1,5}(\.\d{1,5}){0,3}$/
+  if (!re.test(String(a ?? '')) || !re.test(String(b ?? ''))) return false
+  const x = String(a).split('.').map(Number)
+  const y = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  return false
+}
+
 /** CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
 export function modifierBits(mods) {
   let b = 0

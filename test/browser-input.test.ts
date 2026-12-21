@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { findBlockers, frameHosts } from '../resources/browser-extension/lib/blockers.js'
 import { charKey, createInput, Interrupted, macCommands, TYPE_KEYS } from '../resources/browser-extension/lib/input.js'
-import { modifierBits, splitKey } from '../resources/browser-extension/lib/proto.js'
+import { modifierBits, newerVersion, splitKey } from '../resources/browser-extension/lib/proto.js'
 import { directBlocked, howToFix, modeOf, nameList, scriptNote, shotRefused } from '../resources/browser-extension/lib/mode.js'
 
 type Msg = Record<string, any>
@@ -228,5 +228,17 @@ describe('shortcuts as one string', () => {
     const pc = createInput({ cdp: async (_t, method, p) => void sent.push({ method, ...p }), sleep: async () => {} })
     await pc.press(1, 'a', ['ctrl'])
     expect(sent[0].commands).toBeUndefined()
+  })
+})
+
+describe('versions', () => {
+  it('compares them part by part, and never calls junk newer', () => {
+    expect(newerVersion('0.6.1', '0.6.0')).toBe(true)
+    expect(newerVersion('0.6.0', '0.5.12')).toBe(true)
+    expect(newerVersion('0.5.12', '0.6.0')).toBe(false)
+    expect(newerVersion('0.6', '0.6.0')).toBe(false)
+    expect(newerVersion('0.6.0', '0.6.0')).toBe(false)
+    expect(newerVersion('9.9.9; reload', '0.1.0')).toBe(false)
+    expect(newerVersion(undefined, '0.1.0')).toBe(false)
   })
 })

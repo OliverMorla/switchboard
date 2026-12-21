@@ -1280,6 +1280,8 @@ export interface BrowserInfo {
     seen?: number
     /** Not connected: why, and what happens next. */
     reason?: string
+    /** The extension's version, while it's connected (missing from one older than 0.4). */
+    ext?: string
   }[]
   /** What still asks when all sites are allowed (resources/browser-extension/lib/always.js has the rules' forms). */
   alwaysAsk: string[]
@@ -1289,6 +1291,8 @@ export interface BrowserInfo {
   pairing?: { code: string; until: number }
   /** Where the extension's folder is on this computer, for Load unpacked. */
   folder?: string
+  /** The extension's version in that folder: a connected one older than this is due a Reload. */
+  latest?: string
 }
 
 export interface HubInfo {
