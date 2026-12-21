@@ -44,6 +44,9 @@ Ordered by how much each would help people adopt Switchboard (see the comparison
 
 ## Known issues
 
+- **Agents couldn't finish job applications in Chrome (found 2026-12-21; fixed in 0.5.22).** There was no file upload, a native `<select>` couldn't be picked, custom radios couldn't be clicked by ref, and scrolling moved the page behind a modal. New `switchboard_browser_upload`, `switchboard_browser_select` and `switchboard_browser_downloads`, along with the rest in design.md (*Phase 5c, fifth version*). The Chrome extension needs a Reload (0.6.0).
+  - **Not checked yet:** the real sites (LinkedIn Easy Apply, Indeed, ADP Workforce Now) in a real profile.
+
 - **Windows' passkey dialog froze screen-share input (found 2026-12-20; fixed on branch `protected-prompts`, not merged).** Windows drops input from normal apps into windows that run at a higher integrity level (UIPI): its passkey dialog (`CredentialUIBroker.exe`, 0x200A) and admin apps. Switchboard's input helper threw the error away, so the cursor just froze. Now the screen share notices the window in front and tells the viewer, who can answer it through Sign-in screen access or stop the page's request. Agents are told in their browser tool answers, and `switchboard_app_windows` lists the dialog as protected. Design and evidence are in design.md (*Windows that remote input can't reach*).
   - **Repro:** Windows 11, share the screen, open a page in Chrome that calls `navigator.credentials.get` (rpId `localhost` on a localhost page works), and move the viewer's pointer.
   - **Close it:** Switchboard Host can now close Windows' passkey and sign-in dialogs (Cancel, never approve) for the app on this PC. Cancelling the page's request leaves Windows' dialog open (measured), so this is the one-tap way. Existing installs need Settings → Devices → Sign-in screen access → *Update*.

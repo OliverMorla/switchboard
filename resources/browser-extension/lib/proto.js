@@ -84,14 +84,40 @@ export function keyEvent(name) {
   return null
 }
 
+const MOD_NAMES = { ctrl: 'ctrl', control: 'ctrl', ctl: 'ctrl', alt: 'alt', option: 'alt', opt: 'alt', shift: 'shift', meta: 'meta', cmd: 'meta', command: 'meta', win: 'meta', super: 'meta' }
+
+/** `ctrl`, `alt`, `shift` or `meta` for a modifier's name in any of its spellings; null for anything else. */
+export const modName = (m) => MOD_NAMES[String(m ?? '').trim().toLowerCase()] ?? null
+
+/**
+ * One key and its modifiers, from what an agent writes: `Control+a`, `Ctrl+A`, `Shift+Tab`,
+ * `Meta+Enter`, or a key with `mods` beside it. A letter with Ctrl, Alt or Meta is the lower-case
+ * key (Ctrl+A is the a key with Ctrl, as a keyboard sends it). `+` on its own, and `Ctrl++`, is the plus key.
+ */
+export function splitKey(name, mods = []) {
+  const raw = String(name ?? '').trim()
+  const parts = raw.length > 1 && raw.includes('+') ? raw.split('+') : [raw]
+  // "Ctrl++": the last part is empty, and the key is "+".
+  if (parts.length > 1 && parts.at(-1) === '' && parts.at(-2) === '') parts.splice(-2, 2, '+')
+  let key = parts.pop() ?? ''
+  const out = new Set((Array.isArray(mods) ? mods : []).map(modName).filter(Boolean))
+  for (const p of parts) {
+    const m = modName(p)
+    if (!m) return { key: raw, mods: [...out], bad: p }
+    out.add(m)
+  }
+  if (/^[A-Z]$/.test(key) && (out.has('ctrl') || out.has('alt') || out.has('meta'))) key = key.toLowerCase()
+  return { key, mods: [...out] }
+}
+
 /** CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
 export function modifierBits(mods) {
   let b = 0
   for (const m of Array.isArray(mods) ? mods : []) {
-    const k = String(m).toLowerCase()
+    const k = modName(m)
     if (k === 'alt') b |= 1
-    else if (k === 'ctrl' || k === 'control') b |= 2
-    else if (k === 'meta' || k === 'cmd' || k === 'win') b |= 4
+    else if (k === 'ctrl') b |= 2
+    else if (k === 'meta') b |= 4
     else if (k === 'shift') b |= 8
   }
   return b

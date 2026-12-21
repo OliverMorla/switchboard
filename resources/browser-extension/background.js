@@ -8,15 +8,23 @@ import { makeGate } from './lib/always.js'
 import { findBlockers } from './lib/blockers.js'
 import { createInput, Interrupted, NOTCH } from './lib/input.js'
 import { MODES, modeOf, debuggerBlocked, directBlocked, scriptNote, shotRefused } from './lib/mode.js'
-import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor } from './lib/proto.js'
+import { PROTOCOL, macFor, originOf, blockedReason, keyEvent, modifierBits, groupColor, splitKey } from './lib/proto.js'
 
 const DEFAULT_PORT = 47317
 /** The debugger (and Chrome's "is debugging this browser" bar) goes away after this long without a call. */
 const IDLE_MS = 60_000
 const CDP_MS = 15_000
 const LOAD_MS = 30_000
-/** How long after an agent's action a tab that opens still counts as opened by it. */
+/** How long after an agent's action a tab that opens (or a download that starts) still counts as its doing. */
 const OPENS_MS = 8_000
+/**
+ * Screenshots go out at most this many pixels on their long side. Bigger pictures get scaled down
+ * on the way to the model, which then reads x,y off the smaller one: a click lands short of where
+ * it aimed. 1568 is what Claude's vision takes without scaling.
+ */
+const MAX_SHOT = 1568
+/** How long a click on an “Upload” button has to open the file chooser. */
+const CHOOSER_MS = 5_000
 
 /**
  * What the popup shows. `sites`: Switchboard's word on whether agents ask for each site here (`ask`)
@@ -273,7 +281,7 @@ async function dial() {
     diag('open', { ms: Date.now() - sock.openedAt })
     retry = 0
     // `id`: what Switchboard before profiles reads; `ids`: every pairing, for it to find its own.
-    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles', 'passkeys'] })
+    to(sock, { t: 'hello', v: PROTOCOL, id: list[0]?.id, ids: list.map((p) => p.id), install, ...(acct ? { account: acct } : {}), ext: chrome.runtime.getManifest().version, can: ['guard', 'profiles', 'passkeys', 'forms'] })
     clearInterval(heartbeat)
     heartbeat = setInterval(() => to(sock, { t: 'ping' }), 20_000)
   }
@@ -483,6 +491,8 @@ async function run(tool, sess, a, gate) {
       return tabsTool(sess, a, gate)
     case 'navigate':
       return navigate(sess, a, gate)
+    case 'downloads':
+      return downloadsTool(sess, a)
   }
   const tab = await currentTab(sess, a.tab)
   checkSite(tab, gate)
@@ -492,53 +502,61 @@ async function run(tool, sess, a, gate) {
   const act = (real, script) => perform({ tab, sess, mode, real, script })
   switch (tool) {
     case 'snapshot': {
-      const r = await page(tab.id, 'snapshot', [{ all: a.all !== false, max: a.max ?? 800 }])
-      return ok({ url: tab.url, title: tab.title, tree: r.tree, truncated: r.truncated, count: r.count })
+      const r = await page(tab.id, 'snapshot', [{ all: a.all !== false, max: a.max ?? 800, ref: a.ref, dialog: !!a.dialog }])
+      if (r.ok === false) throw new Refusal(r.code)
+      return ok({ url: tab.url, title: tab.title, tree: r.tree, truncated: r.truncated, count: r.count, dialog: r.dialog, scoped: !!(a.ref || a.dialog) })
     }
     case 'text': {
-      const r = await page(tab.id, 'text', [a.max ?? 20_000])
-      return ok({ url: tab.url, title: tab.title, text: r.text, truncated: r.truncated })
+      const r = await page(tab.id, 'text', [a.max ?? 20_000, { ref: a.ref, dialog: !!a.dialog }])
+      if (r.ok === false) throw new Refusal(r.code)
+      return ok({ url: tab.url, title: tab.title, text: r.text, truncated: r.truncated, dialog: r.dialog, scoped: !!(a.ref || a.dialog) })
     }
     case 'click': {
       let { x, y } = a
       let label = ''
-      let note = ''
+      const notes = []
       if (a.ref) {
         const r = await page(tab.id, 'locate', [a.ref, true])
         if (!r.ok) throw new Refusal(r.code)
         ;({ x, y, label } = r)
-        if (r.covered) note = `Something else is on top of it (${r.covered}); the click landed there.`
+        if (r.via) notes.push(`It has no size of its own on the page (the site draws its own), so the click went to ${r.via}.`)
+        if (r.covered) notes.push(`Something else is on top of it (${r.covered}); the click landed there.`)
       }
       if (typeof x !== 'number' || typeof y !== 'number') throw new Refusal('failed', 'Give a ref, or x and y.')
+      // x,y from a screenshot are that picture's pixels; the page takes CSS pixels. Said back as given.
+      const asked = `${Math.round(x)},${Math.round(y)}`
       if (!a.ref && sess.scale && sess.scale !== 1) {
         x /= sess.scale
         y /= sess.scale
       }
-      const what = `Clicked ${a.ref ? `${a.ref}${label ? ` (${label})` : ''}` : `at ${Math.round(x)},${Math.round(y)}`}.`
+      const what = `Clicked ${a.ref ? `${a.ref}${label ? ` (${label})` : ''}` : `at ${asked} in your latest screenshot${sess.scale && sess.scale !== 1 ? ` (${Math.round(x)},${Math.round(y)} in the page’s CSS pixels)` : ''}`}.`
       const before = await windowState(tab.windowId)
+      // After the click: the page has had its turn (a check, a next step), and a box says what it holds.
+      const after = async (extra) => {
+        await settled(tab.id)
+        await keepInBackground(before)
+        const now = await chrome.tabs.get(follow(tab.id))
+        const st = a.ref && now.url === tab.url ? await page(tab.id, 'stateOf', [a.ref]).catch(() => null) : null
+        const state = st?.checked === true ? ' It’s checked now.' : st?.checked === false ? ' It isn’t checked.' : ''
+        return ok({ done: `${what}${state}`, url: now.url, note: [...notes, extra].filter(Boolean).join(' ') })
+      }
       return act(
         async () => {
           await ghost(tab.id)
           await page(tab.id, 'armLinks', [1500])
           await input.click(tab.id, x, y, a.button ?? 'left', a.double ? 2 : 1)
-          await sleep(250)
-          await keepInBackground(before)
-          const after = await chrome.tabs.get(follow(tab.id))
-          return ok({ done: what, url: after.url, note })
+          return after()
         },
         async () => {
           const r = await page(tab.id, 'domClick', [a.ref ?? null, x, y, a.button ?? 'left', !!a.double])
           if (!r.ok) throw new Refusal(r.code)
-          await sleep(250)
-          await keepInBackground(before)
-          const after = await chrome.tabs.get(follow(tab.id))
-          return ok({ done: what, url: after.url, note: r.opened ? 'It opened in a new tab in your group, now your current tab.' : '' })
+          return after(r.opened ? 'It opened in a new tab in your group, now your current tab.' : '')
         }
       )
     }
     case 'type': {
       const text = String(a.text ?? '')
-      const done = `Typed ${text.length} characters${a.ref ? ` into ${a.ref}` : ''}${a.submit ? ' and pressed Enter' : ''}.`
+      const done = `Typed ${text.length} characters${a.ref ? ` into ${a.ref}${a.clear ? ', in place of what it held' : ', after what it held'}` : ''}${a.submit ? ' and pressed Enter' : ''}.`
       return act(
         async () => {
           if (a.ref) {
@@ -549,30 +567,35 @@ async function run(tool, sess, a, gate) {
           // The old text is selected: with nothing to type over it, delete it.
           else if (a.ref && a.clear) await input.press(tab.id, 'Delete')
           if (a.submit) await input.press(tab.id, 'Enter', [], !!text)
+          await settled(tab.id)
           return ok({ done })
         },
         async () => {
           const r = await page(tab.id, 'domType', [a.ref ?? null, text, !!a.clear])
           if (!r.ok) throw new Refusal(r.code === 'not_editable' ? 'failed' : r.code, r.code === 'not_editable' ? 'That isn’t a field you can type in. Pass the ref of a text field.' : undefined)
           if (a.submit) await page(tab.id, 'domKey', [keyEvent('Enter'), 0])
+          await settled(tab.id)
           return ok({ done })
         }
       )
     }
     case 'press_key': {
-      const k = keyEvent(a.key)
-      if (!k) throw new Refusal('failed', `Unknown key “${a.key}”.`)
+      // “Ctrl+A”, “Control+a”, “Shift+Tab”, or a key with mods.
+      const sk = splitKey(a.key, a.mods)
+      if (sk.bad) throw new Refusal('failed', `“${sk.bad}” isn’t a modifier key: use Ctrl, Alt, Shift or Meta (Cmd), as in Ctrl+A or Shift+Tab.`)
+      const k = keyEvent(sk.key)
+      if (!k) throw new Refusal('failed', `Unknown key “${sk.key}”.`)
       const before = await windowState(tab.windowId)
-      const done = `Pressed ${[...(a.mods ?? []), a.key].join('+')}.`
+      const done = `Pressed ${[...sk.mods.map((m) => m[0].toUpperCase() + m.slice(1)), k.key === ' ' ? 'Space' : k.key].join('+')}.`
       return act(
         async () => {
-          await input.press(tab.id, a.key, a.mods)
+          await input.press(tab.id, sk.key, sk.mods)
           await sleep(150)
           await keepInBackground(before)
           return ok({ done })
         },
         async () => {
-          await page(tab.id, 'domKey', [k, modifierBits(a.mods)])
+          await page(tab.id, 'domKey', [k, modifierBits(sk.mods)])
           await sleep(150)
           await keepInBackground(before)
           return ok({ done })
@@ -580,27 +603,25 @@ async function run(tool, sess, a, gate) {
       )
     }
     case 'scroll': {
+      // A ref without an amount: bring that element into view, inside every box that scrolls around it.
+      if (a.ref && a.amount === undefined) {
+        const r = await page(tab.id, 'reveal', [a.ref])
+        if (!r.ok) throw new Refusal(r.code)
+        return ok({ done: `Scrolled ${a.ref} (${r.label}) into view${r.inView ? '' : ', but it is still outside the window (the page may keep it out of sight)'}.` })
+      }
       const amount = Number(a.amount) || 3
+      // With a ref: the box around it that scrolls. Without: an open dialog's, else the page.
       const before = await page(tab.id, 'scrollInfo', [a.ref ?? null])
+      if (!before.ok) throw new Refusal(before.code)
       const where = async () => {
         const pos = await page(tab.id, 'scrollInfo', [a.ref ?? null])
-        return ok({ done: `Scrolled ${amount < 0 ? 'up' : 'down'}; now ${Math.round(pos.y)} of ${Math.round(pos.height)} pixels from the top.` })
+        const end = pos.y + pos.view >= pos.height - 1 ? ' (the end)' : pos.y <= 0 ? ' (the top)' : ''
+        return ok({ done: `Scrolled ${pos.what} ${amount < 0 ? 'up' : 'down'}; now ${Math.round(pos.y)} of ${Math.round(pos.height)} pixels from the top${end}.` })
       }
       return act(
         async () => {
-          let x
-          let y
-          if (a.ref) {
-            const r = await page(tab.id, 'locate', [a.ref, false])
-            if (!r.ok) throw new Refusal(r.code)
-            ;({ x, y } = r)
-          } else {
-            const m = await cdp(tab.id, 'Page.getLayoutMetrics')
-            x = m.cssLayoutViewport.clientWidth / 2
-            y = m.cssLayoutViewport.clientHeight / 2
-          }
           await ghost(tab.id)
-          await whileDrawing(tab, () => input.wheel(tab.id, x, y, amount * NOTCH))
+          await whileDrawing(tab, () => input.wheel(tab.id, before.x, before.at, amount * NOTCH))
           // Until it has moved as far as asked, or stays put (the end of the page, or a page that scrolls its own way).
           let pos = await page(tab.id, 'scrollInfo', [a.ref ?? null])
           for (let i = 0, still = 0; i < 12 && still < 3 && Math.abs(pos.y - before.y) < Math.abs(amount * NOTCH) - 1; i++) {
@@ -609,7 +630,7 @@ async function run(tool, sess, a, gate) {
             still = next.y === pos.y ? still + 1 : 0
             pos = next
           }
-          // A page in a minimized window may not scroll from the wheel: move it directly then.
+          // The wheel moved something else (a page in a minimized window may not scroll from it at all): move it directly.
           if (pos.y === before.y && pos.canScroll) await page(tab.id, 'scrollBy', [a.ref ?? null, amount * NOTCH])
           return where()
         },
@@ -619,15 +640,19 @@ async function run(tool, sess, a, gate) {
         }
       )
     }
+    case 'select':
+      return selectTool(tab, a)
+    case 'upload':
+      return uploadTool(tab, sess, mode, a)
     case 'screenshot': {
       const r = await act(
         async () => ok(await screenshot(tab)),
         async () => ok(await visibleShot(tab, mode))
       )
-      const shot = r.data
+      const shot = await shrink(r.data, !!a.full)
       // Clicks at x,y come in this image's pixels; the page works in CSS pixels.
       sess.scale = shot.scale
-      return ok({ data: shot.data, width: shot.width, height: shot.height, url: tab.url, via: shot.via })
+      return ok({ data: shot.data, width: shot.width, height: shot.height, url: tab.url, via: r.data.via, scale: shot.scale })
     }
   }
   throw new Refusal('failed', `Unknown tool ${tool}.`)
@@ -944,6 +969,207 @@ function mayUse(url, gate) {
   if (no) throw new Refusal('site_not_allowed', undefined, no.origin, no.rule)
 }
 
+
+// ── Forms: lists, files, downloads ──────────────────────────────────────────
+
+/** Waits for the page to stop changing after an action, a second at most; a page that went away counts as settled. */
+async function settled(tabId) {
+  await sleep(60)
+  await page(tabId, 'settle', [150, 1000]).catch(() => {})
+}
+
+const listed = (opts, count) => opts.map((o) => `“${o.label}”${o.value && o.value !== o.label ? ` (value ${o.value})` : ''}${o.disabled ? ' (disabled)' : ''}`).join(', ') + (count > opts.length ? `, and ${count - opts.length} more` : '')
+
+/**
+ * A choice in the page's own <select>. Chrome draws the open list outside the page, where neither a
+ * click nor the snapshot reaches it, so the option is set the way choosing it ends: selected, then
+ * input and change (what Playwright's selectOption does). The same with Direct and Compatible.
+ */
+async function selectTool(tab, a) {
+  if (!a.ref) throw new Refusal('failed', 'Give the ref of the list (a combobox or listbox in the snapshot).')
+  const r = await page(tab.id, 'choose', [a.ref, { value: a.value, label: a.label, index: a.index, values: a.values }])
+  if (!r.ok) {
+    // The options are the page's words: they go back fenced, as page content (the hub does that).
+    if (r.code === 'no_option') return ok({ missing: true, want: r.want, options: listed(r.options.slice(0, 200), r.count), count: r.count })
+    if (r.code === 'not_select') throw new Refusal('not_select', `That’s a ${r.role}, not the page’s own <select> list. For a dropdown the site draws itself: click it, take a snapshot, and click the option (or type into it and press Enter).`)
+    if (r.code === 'not_multiple') throw new Refusal('failed', 'That list takes one choice: give value or label, not values.')
+    if (r.code === 'disabled') throw new Refusal('failed', 'That list is disabled on the page.')
+    throw new Refusal(r.code)
+  }
+  await settled(tab.id)
+  return ok({ done: `Chose ${r.chosen.map((t) => `“${t}”`).join(', ')} in ${a.ref}${r.changed ? '' : ' (it was chosen already; the page heard the choice again)'}.` })
+}
+
+const NO_INPUT = {
+  no_file_input: 'There’s no file input there.',
+  many_file_inputs: 'The page has more than one file input: give the ref of the one you mean (the snapshot lists them, hidden ones too).',
+  bad_selector: 'That selector isn’t valid CSS.',
+  no_match: 'Nothing on the page matches that selector.',
+  one_file: 'That file input takes one file. Upload one.',
+  disabled: 'That file input is disabled on the page.'
+}
+
+/**
+ * Files into a file input, as the file chooser puts them there: the input the ref stands for (also
+ * one the page hides behind its own “Upload” button), else, with Direct input, the one a click on
+ * that button opens: Chrome's file chooser is caught before it shows, and filled instead.
+ */
+async function uploadTool(tab, sess, mode, a) {
+  const files = Array.isArray(a.files) ? a.files : []
+  if (!files.length) throw new Refusal('failed', 'No files came with the call.')
+  const names = files.map((f) => f.name).join(', ')
+  const r = await page(tab.id, 'setFiles', [a.ref ?? null, a.selector ?? null, files])
+  if (r.ok) {
+    await settled(tab.id)
+    const odd = r.odd.length ? `It accepts ${r.accept}, and ${r.odd.join(', ')} isn’t one of those, so the site may turn it down.` : ''
+    return ok({ done: `Put ${names} in ${r.ref} (${r.input}); it holds ${r.names.join(', ') || 'nothing'} now.`, note: odd })
+  }
+  if (r.code !== 'no_file_input' || !a.ref) throw new Refusal(r.code, NO_INPUT[r.code] ?? undefined)
+  // A button that makes its own file input when clicked, out of the page.
+  if (mode === 'compatible') throw new Refusal('no_file_input', 'That isn’t a file input, and there’s none around it. If it’s the page’s own “Upload” button, the file chooser it opens can only be caught with Direct input; this browser is set to Compatible. Look for a file upload line in the snapshot, or ask the person to choose Automatic or Direct in the Switchboard extension.')
+  const got = await perform({
+    tab,
+    sess,
+    mode,
+    real: async () => ok({ names: await viaChooser(tab, a.ref, files) }),
+    script: async () => {
+      throw new Refusal('no_file_input', 'That isn’t a file input, and there’s none around it. Catching the file chooser the page’s own button opens needs real input, which Chrome doesn’t allow on this page right now (see the note). Look for a file upload line in the snapshot instead.')
+    }
+  })
+  await settled(tab.id)
+  return ok({ done: `Clicked ${a.ref}, caught the file chooser it opened, and put ${names} in it; it holds ${got.data.names.join(', ') || 'nothing'} now.`, note: got.data.note, via: got.data.via })
+}
+
+/** In the page's own world, on the file input Chrome's chooser was opened for: what the chooser would do. */
+const FILL_INPUT = `function (files) {
+  const dt = new DataTransfer()
+  for (const f of files) {
+    const bin = atob(f.data)
+    const b = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i)
+    dt.items.add(new File([b], f.name, { type: f.type, lastModified: Date.now() }))
+  }
+  this.files = dt.files
+  this.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return Array.from(this.files, (f) => f.name)
+}`
+
+/** Debugger events waited for: { tabId, method, done }. */
+const cdpWaits = new Set()
+chrome.debugger.onEvent?.addListener((source, method, params) => {
+  for (const w of [...cdpWaits]) if (w.tabId === source.tabId && w.method === method) w.done(params)
+})
+
+/** The next `method` event from the tab's debugger, or null after `ms`. */
+function cdpEvent(tabId, method, ms) {
+  return new Promise((resolve) => {
+    const w = {
+      tabId,
+      method,
+      done: (p) => {
+        clearTimeout(timer)
+        cdpWaits.delete(w)
+        resolve(p)
+      }
+    }
+    const timer = setTimeout(() => w.done(null), ms)
+    cdpWaits.add(w)
+  })
+}
+
+/** Click `ref` with Chrome's file chooser caught (it never shows), and fill the input it was opened for. */
+async function viaChooser(tab, ref, files) {
+  const tabId = follow(tab.id)
+  await cdp(tabId, 'Page.enable')
+  await cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true })
+  try {
+    const at = await page(tabId, 'locate', [ref, true])
+    if (!at.ok) throw new Refusal(at.code)
+    const opened = cdpEvent(tabId, 'Page.fileChooserOpened', CHOOSER_MS)
+    await ghost(tabId)
+    await input.click(tabId, at.x, at.y)
+    const ev = await opened
+    if (!ev) throw new Refusal('no_file_input', 'That isn’t a file input, there’s none around it, and clicking it opened no file chooser. Look for a file upload line in the snapshot, or click what opens the upload first.')
+    if (ev.mode === 'selectSingle' && files.length > 1) throw new Refusal('failed', NO_INPUT.one_file)
+    if (!ev.backendNodeId) throw new Refusal('failed', 'Chrome caught the file chooser but didn’t say for which input.')
+    const { object } = await cdp(tabId, 'DOM.resolveNode', { backendNodeId: ev.backendNodeId })
+    const res = await cdp(tabId, 'Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: FILL_INPUT, arguments: [{ value: files }], returnByValue: true }, 30_000)
+    if (res.exceptionDetails) throw new Refusal('failed', `The page wouldn’t take the files: ${String(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text).slice(0, 200)}`)
+    return Array.isArray(res.result?.value) ? res.result.value : []
+  } finally {
+    await cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {})
+  }
+}
+
+// A download an agent's click started is that line's, so it can find the file afterwards. Chrome
+// doesn't say which tab a download came from: it's the line that acted just now, on that site.
+chrome.downloads?.onCreated.addListener(async (item) => {
+  await loadSessions()
+  const now = Date.now()
+  const from = [item.referrer, item.finalUrl, item.url].map((u) => originOf(u || '')).filter(Boolean)
+  for (const s of sessions.values()) {
+    if (now - (s.actedAt ?? 0) > OPENS_MS) continue
+    // From a page in one of its tabs (the file itself may come from another host); with no page named, the line that just acted.
+    const sites = await Promise.all(s.tabs.map((t) => chrome.tabs.get(t).then((x) => originOf(x.url ?? ''), () => null)))
+    if (item.referrer && !from.some((o) => sites.includes(o))) continue
+    s.downloads = [...(s.downloads ?? []).filter((d) => d !== item.id), item.id].slice(-20)
+    await saveSessions()
+    return
+  }
+})
+
+const basename = (p) => String(p ?? '').split(/[\\/]/).pop() ?? ''
+
+/** The files this line's actions downloaded, newest first; with `wait`, once the newest has finished (that many seconds at most). */
+async function downloadsTool(sess, a) {
+  if (!chrome.downloads) throw new Refusal('failed', 'Reload the Switchboard extension at chrome://extensions: this version of it can’t see downloads yet.')
+  const look = async () => (await Promise.all((sess.downloads ?? []).map((id) => chrome.downloads.search({ id }).then((x) => x[0], () => null)))).filter(Boolean).reverse()
+  let items = await look()
+  for (const until = Date.now() + Math.min(60, Number(a.wait) || 0) * 1000; items[0]?.state === 'in_progress' && Date.now() < until; ) {
+    await sleep(250)
+    items = await look()
+  }
+  return ok({
+    downloads: items.map((d) => ({ name: basename(d.filename), path: d.filename, state: d.state, bytes: d.bytesReceived, total: d.totalBytes, mime: d.mime, error: d.error, exists: d.exists, site: originOf(d.referrer || d.finalUrl || d.url || '') ?? '' }))
+  })
+}
+
+// ── Screenshots ─────────────────────────────────────────────────────────────
+
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf)
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+/**
+ * Scaled down to MAX_SHOT on its long side (unless `full`), so the picture the model reads x,y off
+ * is the one sent. `scale` stays picture pixels per CSS pixel, for clicks at x,y.
+ */
+async function shrink(shot, full) {
+  const long = Math.max(shot.width, shot.height)
+  if (full || long <= MAX_SHOT || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return shot
+  const k = MAX_SHOT / long
+  const width = Math.max(1, Math.round(shot.width * k))
+  const height = Math.max(1, Math.round(shot.height * k))
+  try {
+    const bin = atob(shot.data)
+    const raw = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i)
+    const bmp = await createImageBitmap(new Blob([raw], { type: 'image/png' }), { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
+    const canvas = new OffscreenCanvas(width, height)
+    canvas.getContext('2d').drawImage(bmp, 0, 0)
+    bmp.close()
+    const out = await canvas.convertToBlob({ type: 'image/png' })
+    return { ...shot, data: toBase64(await out.arrayBuffer()), width, height, scale: (shot.scale || 1) * (width / shot.width) }
+  } catch {
+    return shot
+  }
+}
+
 // ── Page scripts (isolated world: the page can't see or change them) ────────
 
 async function page(id, name, args) {
@@ -1031,7 +1257,7 @@ async function cdp(id, method, params = {}, ms = CDP_MS) {
   }
 }
 
-const input = createInput({ cdp, sleep })
+const input = createInput({ cdp, sleep, mac: /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '') })
 
 // ── Stopping ────────────────────────────────────────────────────────────────
 

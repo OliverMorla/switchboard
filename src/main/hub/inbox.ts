@@ -13,7 +13,8 @@ export interface InboxRequest {
 
 export type InboxReply = { ok: true; message: string } | { ok: false; message: string }
 
-const MAX = 16 * 1024 * 1024
+// An upload of files for a page (switchboard_browser_upload, 30 MB at most) is the biggest request, as base64.
+const MAX = 48 * 1024 * 1024
 /** Commands sent without waiting for an answer. */
 const NO_REPLY = new Set(['usage'])
 const NAME_RE = /^[a-z0-9]{1,40}-[a-z0-9]{4,40}\.json$/i

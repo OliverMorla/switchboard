@@ -2,7 +2,8 @@
 // Chrome drops the debugger partway), the modes' wording, and finding whose frame is in the way.
 import { afterEach, describe, expect, it } from 'vitest'
 import { findBlockers, frameHosts } from '../resources/browser-extension/lib/blockers.js'
-import { charKey, createInput, Interrupted, TYPE_KEYS } from '../resources/browser-extension/lib/input.js'
+import { charKey, createInput, Interrupted, macCommands, TYPE_KEYS } from '../resources/browser-extension/lib/input.js'
+import { modifierBits, splitKey } from '../resources/browser-extension/lib/proto.js'
 import { directBlocked, howToFix, modeOf, nameList, scriptNote, shotRefused } from '../resources/browser-extension/lib/mode.js'
 
 type Msg = Record<string, any>
@@ -196,5 +197,36 @@ describe('what is said about it', () => {
   it('fits what the hub passes on, with eight long names', () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ id: 'a'.repeat(31) + 'abcdefgh'[i], name: 'n'.repeat(44) + i }))
     expect(directBlocked(many).length).toBeLessThan(1200)
+  })
+})
+
+describe('shortcuts as one string', () => {
+  it('splits modifiers from the key in the spellings agents use', () => {
+    expect(splitKey('Control+a')).toEqual({ key: 'a', mods: ['ctrl'] })
+    expect(splitKey('Ctrl+A')).toEqual({ key: 'a', mods: ['ctrl'] })
+    expect(splitKey('Shift+Tab')).toEqual({ key: 'Tab', mods: ['shift'] })
+    expect(splitKey('cmd+shift+Z')).toEqual({ key: 'z', mods: ['meta', 'shift'] })
+    expect(splitKey('Enter', ['Control'])).toEqual({ key: 'Enter', mods: ['ctrl'] })
+    // Shift with a capital letter is the capital (no Ctrl to make it a shortcut).
+    expect(splitKey('Shift+A')).toEqual({ key: 'A', mods: ['shift'] })
+    expect(splitKey('+')).toEqual({ key: '+', mods: [] })
+    expect(splitKey('Ctrl++')).toEqual({ key: '+', mods: ['ctrl'] })
+    expect(splitKey('Hyper+a')).toMatchObject({ bad: 'Hyper' })
+    expect(modifierBits(['Control', 'option', 'cmd', 'shift'])).toBe(15)
+  })
+
+  it('sends a Mac its editing command with Cmd+A, C, V, X and Z, and nothing with other keys', async () => {
+    expect(macCommands('a', 4)).toEqual(['selectAll'])
+    expect(macCommands('z', 12)).toEqual(['redo'])
+    expect(macCommands('a', 2)).toBeUndefined()
+    expect(macCommands('q', 4)).toBeUndefined()
+    const sent: Msg[] = []
+    const mac = createInput({ cdp: async (_t, method, p) => void sent.push({ method, ...p }), sleep: async () => {}, mac: true })
+    await mac.press(1, 'a', ['meta'])
+    expect(sent[0]).toMatchObject({ type: 'rawKeyDown', key: 'a', modifiers: 4, commands: ['selectAll'] })
+    sent.length = 0
+    const pc = createInput({ cdp: async (_t, method, p) => void sent.push({ method, ...p }), sleep: async () => {} })
+    await pc.press(1, 'a', ['ctrl'])
+    expect(sent[0].commands).toBeUndefined()
   })
 })

@@ -19,7 +19,14 @@ import type { ChromeProfile } from './chrome-profiles'
 /** Bumped when the hub and the extension stop understanding each other (resources/browser-extension/lib/proto.js). */
 export const BROWSER_PROTOCOL = 1
 
-export const BROWSER_TOOLS = ['tabs', 'navigate', 'snapshot', 'click', 'type', 'press_key', 'scroll', 'screenshot', 'text'] as const
+export const BROWSER_TOOLS = ['tabs', 'navigate', 'snapshot', 'click', 'type', 'press_key', 'scroll', 'screenshot', 'text', 'select', 'upload', 'downloads'] as const
+/** Tools an extension has only when its hello says `forms` (0.6.0 on). */
+const FORM_TOOLS: readonly string[] = ['select', 'upload', 'downloads']
+
+/** One file for switchboard_browser_upload, at most this big, and all of one call's together. */
+export const UPLOAD_FILE_MAX = 20 * 1024 * 1024
+export const UPLOAD_TOTAL_MAX = 30 * 1024 * 1024
+export const UPLOAD_FILES_MAX = 10
 export type BrowserTool = (typeof BROWSER_TOOLS)[number]
 
 export const BROWSER_MODES = ['auto', 'direct', 'compatible'] as const satisfies readonly BrowserMode[]
@@ -170,6 +177,8 @@ interface Conn {
   openedAt: number
   /** This extension reports pages waiting on a passkey prompt, and can cancel them. */
   passkeys?: boolean
+  /** This extension has the form tools: select, upload, downloads (0.6.0 on). */
+  forms?: boolean
   /** Those pages now, by the extension's own id for each. */
   prompts?: RawPrompt[]
 }
@@ -268,6 +277,35 @@ export function cleanBlocked(v: unknown): BrowserBlocked | undefined {
   return { site: str(o.site, 300) ?? '', by }
 }
 
+const MOD_ALIASES: Record<string, string> = { ctrl: 'ctrl', control: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', meta: 'meta', cmd: 'meta', command: 'meta', win: 'meta' }
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** A file's name as the page sees it: no folders, no control characters, not empty. */
+function fileName(v: unknown): string | undefined {
+  const n = typeof v === 'string' ? v.split(/[\\/]/).pop()!.replace(/[\p{C}]/gu, '').trim().slice(0, 200) : ''
+  return n && n !== '.' && n !== '..' ? n : undefined
+}
+
+/** The files an upload carries, checked: names, types, base64, the size of each and of all. Undefined when they don't fit. */
+export function cleanFiles(v: unknown): { files?: { name: string; type: string; data: string }[]; problem?: string } {
+  if (!Array.isArray(v) || !v.length) return { problem: 'Give paths: one or more files to upload.' }
+  if (v.length > UPLOAD_FILES_MAX) return { problem: `At most ${UPLOAD_FILES_MAX} files at once.` }
+  const files: { name: string; type: string; data: string }[] = []
+  let total = 0
+  for (const f of v as { name?: unknown; type?: unknown; data?: unknown }[]) {
+    const name = fileName(f?.name)
+    const data = typeof f?.data === 'string' ? f.data : ''
+    if (!name || !data || data.length % 4 !== 0 || !BASE64.test(data)) return { problem: 'A file came without a name or its contents.' }
+    const bytes = (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+    if (bytes > UPLOAD_FILE_MAX) return { problem: `${name} is larger than ${UPLOAD_FILE_MAX / 1048576} MB.` }
+    total += bytes
+    const type = typeof f?.type === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(f.type) && f.type.length <= 100 ? f.type.toLowerCase() : 'application/octet-stream'
+    files.push({ name, type, data })
+  }
+  if (total > UPLOAD_TOTAL_MAX) return { problem: `The files come to more than ${UPLOAD_TOTAL_MAX / 1048576} MB together.` }
+  return { files }
+}
+
 /** Keep only what each tool takes, with the right types and sizes. */
 export function cleanArgs(tool: BrowserTool, a: Record<string, unknown>): Record<string, unknown> {
   const ref = typeof a.ref === 'string' && /^ref_\d{1,7}$/.test(a.ref) ? a.ref : undefined
@@ -283,24 +321,48 @@ export function cleanArgs(tool: BrowserTool, a: Record<string, unknown>): Record
     case 'snapshot':
       out.all = bool(a.all)
       out.max = Math.max(50, Math.min(3000, Math.round(num(a.max) ?? 800)))
+      Object.assign(out, { ref, dialog: bool(a.dialog) })
       break
     case 'click':
       Object.assign(out, { ref, x: num(a.x), y: num(a.y), button: a.button === 'right' || a.button === 'middle' ? a.button : 'left', double: bool(a.double) })
       break
     case 'type':
-      Object.assign(out, { ref, text: str(a.text, 20_000) ?? '', submit: bool(a.submit), clear: bool(a.clear) })
+      // Into a field by ref, what's there is replaced unless clear is false; without a ref, typing goes on where the caret is.
+      Object.assign(out, { ref, text: str(a.text, 20_000) ?? '', submit: bool(a.submit), clear: bool(a.clear) ?? !!ref })
       break
     case 'press_key':
       out.key = str(a.key, 40) ?? ''
-      out.mods = Array.isArray(a.mods) ? a.mods.map(String).filter((m) => ['ctrl', 'alt', 'shift', 'meta'].includes(m)) : []
+      out.mods = Array.isArray(a.mods) ? [...new Set(a.mods.map((m) => MOD_ALIASES[String(m).toLowerCase()]).filter(Boolean))] : []
       break
-    case 'scroll':
-      Object.assign(out, { ref, amount: Math.max(-50, Math.min(50, num(a.amount) ?? 3)) })
+    case 'scroll': {
+      // A ref without an amount brings that element into view.
+      const amount = num(a.amount)
+      Object.assign(out, { ref, amount: amount === undefined ? (ref ? undefined : 3) : Math.max(-50, Math.min(50, amount)) })
       break
+    }
     case 'screenshot':
+      out.full = bool(a.full)
       break
     case 'text':
       out.max = Math.max(500, Math.min(100_000, Math.round(num(a.max) ?? 20_000)))
+      Object.assign(out, { ref, dialog: bool(a.dialog) })
+      break
+    case 'select': {
+      const index = num(a.index)
+      Object.assign(out, {
+        ref,
+        value: str(a.value, 500),
+        label: str(a.label, 500),
+        index: index !== undefined && Number.isInteger(index) && index >= 0 ? index : undefined,
+        values: Array.isArray(a.values) ? a.values.slice(0, 50).map((x) => String(x).slice(0, 500)) : undefined
+      })
+      break
+    }
+    case 'upload':
+      Object.assign(out, { ref, selector: str(a.selector, 500), files: cleanFiles(a.files).files })
+      break
+    case 'downloads':
+      out.wait = Math.max(0, Math.min(60, num(a.wait) ?? 0))
       break
   }
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k]
@@ -327,8 +389,11 @@ const MESSAGES: Record<string, string> = {
   ref_stale: 'That ref is gone (the page changed). Take a new snapshot.',
   ref_not_found: 'No element has that ref. Take a new snapshot.',
   site_blocked: 'Agents can’t use that page.',
-  not_visible: 'That element isn’t visible on the page.',
-  timeout: 'The browser took too long.'
+  not_visible: 'That element isn’t on the page where it can be clicked: it has no size, and neither has a label or a box around it. Take a new snapshot.',
+  timeout: 'The browser took too long.',
+  no_dialog: 'No dialog is open on the page. Leave dialog out to read the whole page.',
+  not_select: 'That isn’t a list from the page’s own <select>.',
+  no_file_input: 'There’s no file input there.'
 }
 
 /** Turn the extension's answer into what the agent reads. */
@@ -350,17 +415,36 @@ export function formatResult(tool: BrowserTool, r: Reply): BrowserResult {
     case 'navigate':
       return { ok: true, text: `Now at ${s('url') ?? '?'}${s('title') ? ` (“${s('title')!.slice(0, 120)}”)` : ''}${typeof d.tab === 'number' ? `, in your tab ${d.tab}` : ''}. Take a snapshot to read it.${s('note') ? `\n${s('note')}` : ''}` }
     case 'snapshot': {
-      const tail = d.truncated ? `\n(Stopped at ${d.count} lines; pass max for more, or all: false for controls only.)` : ''
-      return { ok: true, text: `${untrusted(s('url'), s('title'), s('tree') ?? '')}${tail}\nUse a [ref_N] with switchboard_browser_click or switchboard_browser_type.` }
+      const tail = d.truncated ? `\n(Stopped at ${d.count} lines; pass max for more, all: false for controls only, or ref or dialog: true for one part.)` : ''
+      const dialog = d.dialog === true ? '\nA dialog is open on the page: pass dialog: true to read only it.' : ''
+      return { ok: true, text: `${untrusted(s('url'), s('title'), s('tree') ?? '')}${tail}${dialog}\nUse a [ref_N] with switchboard_browser_click, type, select or upload.` }
     }
-    case 'text':
-      return { ok: true, text: untrusted(s('url'), s('title'), `${s('text') ?? ''}${d.truncated ? '\n…(cut; pass max for more)' : ''}`) }
-    case 'screenshot':
+    case 'text': {
+      const dialog = d.dialog === true ? '\nA dialog is open on the page: pass dialog: true to read only it.' : ''
+      return { ok: true, text: `${untrusted(s('url'), s('title'), `${s('text') ?? ''}${d.truncated ? '\n…(cut; pass max for more, or ref or dialog: true for one part)' : ''}`)}${dialog}` }
+    }
+    case 'screenshot': {
+      const scale = Number(d.scale)
+      const css = Number.isFinite(scale) && scale > 0 && Math.abs(scale - 1) > 0.01 ? ` (the page is ${Math.round(Number(d.width) / scale)}×${Math.round(Number(d.height) / scale)} CSS pixels; Switchboard converts)` : ''
       return {
         ok: true,
-        text: `Screenshot of ${s('url') ?? 'the tab'}, ${d.width}×${d.height} pixels: x and y for switchboard_browser_click are pixels in this image.${s('note') ? ` ${s('note')}` : ''}`,
+        text: `Screenshot of ${s('url') ?? 'the tab'}, ${d.width}×${d.height} pixels: x and y for switchboard_browser_click are pixels in this image${css}, and clicks are said back in them.${s('note') ? ` ${s('note')}` : ''}`,
         image: { data: s('data') ?? '', width: Number(d.width) || 0, height: Number(d.height) || 0 }
       }
+    }
+    case 'select':
+      if (d.missing === true) return { ok: false, text: `Nothing was chosen: no option matches “${String(d.want ?? '').slice(0, 200)}”. The ${Number(d.count) || 0} options:\n${untrusted(s('url'), 'options', s('options') ?? '')}` }
+      return { ok: true, text: `${s('done') ?? 'Done.'}${s('note') ? ` ${s('note')}` : ''}` }
+    case 'downloads': {
+      const list = Array.isArray(d.downloads) ? (d.downloads as Record<string, unknown>[]) : []
+      if (!list.length) return { ok: true, text: 'Nothing your actions started has downloaded in this browser yet (Switchboard only lists files a click of yours started, in this Chrome since its extension last started).' }
+      const kb = (n: unknown): string => (typeof n === 'number' && n > 0 ? `${Math.max(1, Math.round(n / 1024))} KB` : '')
+      const rows = list.slice(0, 20).map((x) => {
+        const state = x.state === 'complete' ? (x.exists === false ? 'deleted since' : 'done') : x.state === 'interrupted' ? `failed${x.error ? ` (${String(x.error).slice(0, 40)})` : ''}` : `downloading, ${kb(x.bytes) || '0 KB'}${x.total ? ` of ${kb(x.total)}` : ''}`
+        return `- ${String(x.name ?? '').slice(0, 200)}: ${state}${x.state === 'complete' ? `, ${kb(x.bytes)}` : ''}${x.mime ? `, ${String(x.mime).slice(0, 80)}` : ''}${x.site ? `, from ${String(x.site).slice(0, 200)}` : ''}\n  file: ${String(x.path ?? '').slice(0, 1000)}`
+      })
+      return { ok: true, text: `Downloads your actions started, newest first:\n${untrusted(undefined, 'downloads', rows.join('\n'))}` }
+    }
     default:
       // Page scripts say so in the note, with the reason.
       return { ok: true, text: `${s('done') ?? 'Done.'}${d.via === 'direct' ? ' (Direct: real browser input.)' : ''}${s('note') ? ` ${s('note')}` : ''}` }
@@ -377,7 +461,15 @@ export function auditText(line: BrowserLine, tool: BrowserTool, args: Record<str
         : tool === 'press_key'
           ? `pressed ${[...((args.mods as string[]) ?? []), args.key].join('+')}`
           : tool === 'scroll'
-            ? `scrolled ${Number(args.amount) < 0 ? 'up' : 'down'}`
+            ? args.amount === undefined
+              ? `scrolled ${args.ref} into view`
+              : `scrolled ${Number(args.amount) < 0 ? 'up' : 'down'}`
+            : tool === 'select'
+              ? `chose ${args.values ? `${(args.values as string[]).length} options` : 'an option'} in ${args.ref}`
+              : tool === 'upload'
+                ? `uploaded ${((args.files as { name: string; data: string }[]) ?? []).map((f) => `${f.name} (${Math.max(1, Math.round((f.data.length * 0.75) / 1024))} KB)`).join(', ')}${args.ref ? ` into ${args.ref}` : ''}`
+                : tool === 'downloads'
+                  ? 'listed its downloads'
             : tool === 'tabs'
               ? `tabs ${args.action}`
               : tool === 'navigate'
@@ -870,6 +962,7 @@ export class BrowserBridge {
         }
         c.guard = Array.isArray(m.can) && m.can.includes('guard')
         c.passkeys = Array.isArray(m.can) && m.can.includes('passkeys')
+        c.forms = Array.isArray(m.can) && m.can.includes('forms')
         c.install = typeof m.install === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(m.install) ? m.install : undefined
         const a = m.account as { email?: unknown; id?: unknown } | undefined
         const email = str(a?.email, 320)
@@ -1074,10 +1167,15 @@ export class BrowserBridge {
     }
     const want = str(raw.profile, 200)?.trim()
     const args = cleanArgs(t, raw)
+    if (t === 'upload' && !args.files) return { ok: false, text: `Nothing was uploaded: ${cleanFiles(raw.files).problem}` }
+    if (t === 'select' && !args.ref) return { ok: false, text: 'Nothing was chosen: give the ref of the list (from the snapshot).' }
     // Which browser first: the site question names it, and approvals in one profile don't carry to another.
     const where = await this.route(st, want)
     if ('error' in where) return { ok: false, text: where.error }
     const c = where.c
+    // An extension from before these tools would refuse them, or read the whole page instead of a part.
+    const needsForms = FORM_TOOLS.includes(t) || ((t === 'snapshot' || t === 'text') && (args.ref || args.dialog)) || (t === 'scroll' && args.amount === undefined)
+    if (needsForms && !c.forms) return { ok: false, text: 'Nothing was done: the Switchboard extension in this Chrome is older than this tool. Ask the person to press Reload on it at chrome://extensions (Developer mode on), then try again.' }
     // Opening a page: check the address and ask about its site before Chrome goes there.
     const opens = (t === 'navigate' || (t === 'tabs' && args.action === 'new')) && typeof args.url === 'string' && !['back', 'forward', 'reload'].includes(args.url as string)
     if (opens) {

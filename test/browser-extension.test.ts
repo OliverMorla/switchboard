@@ -30,7 +30,7 @@ interface Rig {
   /** Says something to the worker as the popup does. */
   popup(m: Msg): Promise<Msg>
   detached(tabId: number, reason: string): void
-  dbg: { attach: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn>; sendCommand: ReturnType<typeof vi.fn> }
+  dbg: { attach: ReturnType<typeof vi.fn>; detach: ReturnType<typeof vi.fn>; sendCommand: ReturnType<typeof vi.fn>; onEvent: ReturnType<typeof ev> }
   win: { state: string }
   tabs: Map<number, Msg>
   capture: ReturnType<typeof vi.fn>
@@ -84,7 +84,8 @@ async function load(
       return {}
     }),
     detach: vi.fn(async () => {}),
-    onDetach: ev()
+    onDetach: ev(),
+    onEvent: ev()
   }
   const capture = vi.fn(async () => `data:image/png;base64,${PNG}`)
   const winUpdate = vi.fn(async () => {})
@@ -185,7 +186,12 @@ async function load(
     domClick: vi.fn(() => ({ ok: true })),
     domType: vi.fn(() => ({ ok: true })),
     domKey: vi.fn(() => ({ ok: true })),
-    scrollInfo: vi.fn(() => ({ y: 0, height: 2000, canScroll: true })),
+    scrollInfo: vi.fn(() => ({ ok: true, y: 0, height: 2000, view: 700, canScroll: true, x: 640, at: 350, what: 'the page' })),
+    reveal: vi.fn(() => ({ ok: true, inView: true, label: 'button “Add to cart”' })),
+    settle: vi.fn(async () => true),
+    stateOf: vi.fn(() => ({ ok: true })),
+    choose: vi.fn(() => ({ ok: true, chosen: ['Blue'], changed: true, value: 'Blue' })),
+    setFiles: vi.fn(() => ({ ok: true, input: 'Resume', ref: 'ref_9', names: ['cv.pdf'], odd: [], accept: '' })),
     scrollBy: vi.fn(() => true),
     ratio: vi.fn(() => 1),
     entry: vi.fn(() => [...tabs.values()].map((t) => `${t.id}:${t.at}`).join()),
@@ -234,7 +240,10 @@ async function load(
     for (const f of g.chrome.alarms.onAlarm.fns) f({ name: 'sb-reconnect' })
   }
   for (let i = 0; i < 100 && !ws?.sent.length; i++) await new Promise((r) => setTimeout(r, 5))
-  const sock = { sent: ws!.sent as Msg[], receive: (m: Msg) => ws!.onmessage({ data: JSON.stringify(m) }) }
+  // This worker's own socket, while it's open. A worker from an earlier test can still dial out (its
+  // retry timer outlives the test) and its socket must not take this one's calls.
+  const first = ws!
+  const sock = { sent: first.sent as Msg[], receive: (m: Msg) => (first.readyState === 3 ? ws! : first).onmessage({ data: JSON.stringify(m) }) }
   let id = 0
   const call = async (tool: string, args: Msg = {}, gate: Msg = {}): Promise<Msg> => {
     const n = ++id
@@ -632,7 +641,7 @@ describe('the always-ask list on this side', () => {
   const gate = { allow: ['https://shop.example'], guard: { rules: ['*/login'], sites: [], pages: [] } }
   it('does nothing on a listed page until the person said yes to it, and names the rule', async () => {
     const r = await load()
-    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles', 'passkeys'] })
+    expect(r.sock.sent[0]).toMatchObject({ t: 'hello', can: ['guard', 'profiles', 'passkeys', 'forms'] })
     expect((await r.call('navigate', { url: 'https://shop.example/' }, gate)).ok).toBe(true)
     const [tab] = [...r.tabs.values()].filter((t) => t.url === 'https://shop.example/')
     tab!.url = 'https://shop.example/login'
@@ -862,5 +871,88 @@ describe('passkey prompts', () => {
     for (let i = 0; i < 9; i++) r.fromPage({ t: 'passkey', state: 'open', id: `f${i}` }, PAGE)
     await new Promise((res) => setTimeout(res, 80))
     expect(lists(r).at(-1)).toHaveLength(4)
+  })
+})
+
+describe('form tools', () => {
+  const FILE = [{ name: 'cv.pdf', type: 'application/pdf', data: 'JVBERi0=' }]
+
+  it('takes “Control+a”, “Ctrl+A” and “Shift+Tab” as one string, as real keys with their modifiers', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    for (const [key, want] of [['Control+a', { key: 'a', modifiers: 2 }], ['Ctrl+A', { key: 'a', modifiers: 2 }], ['Shift+Tab', { key: 'Tab', modifiers: 8 }]] as const) {
+      r.sent.length = 0
+      const x = await r.call('press_key', { key })
+      expect(x, key).toMatchObject({ ok: true, data: { via: 'direct' } })
+      expect(r.sent.find((c) => c.method === 'Input.dispatchKeyEvent')?.params, key).toMatchObject(want)
+    }
+    expect((await r.call('press_key', { key: 'Hyper+a' })).error.message).toMatch(/isn’t a modifier key/)
+  })
+
+  it('chooses in a list, and hands back the options (for the hub to fence) when none matches', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    const x = await r.call('select', { ref: 'ref_4', label: 'Blue' })
+    expect(x).toMatchObject({ ok: true, data: { done: 'Chose “Blue” in ref_4.' } })
+    expect(r.page.choose).toHaveBeenCalledWith('ref_4', { label: 'Blue' })
+    r.page.choose.mockReturnValueOnce({ ok: false, code: 'no_option', want: 'Teal', count: 2, options: [{ label: 'Blue', value: 'b', disabled: false }, { label: 'Red', value: 'Red', disabled: true }] })
+    const miss = await r.call('select', { ref: 'ref_4', label: 'Teal' })
+    expect(miss).toMatchObject({ ok: true, data: { missing: true, want: 'Teal', count: 2, options: '“Blue” (value b), “Red” (disabled)' } })
+  })
+
+  it('puts files in the input a ref stands for, and says when the page accepts other kinds', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    r.page.setFiles.mockReturnValueOnce({ ok: true, input: 'Resume', ref: 'ref_9', names: ['cv.pdf'], odd: ['cv.pdf'], accept: '.docx' })
+    const x = await r.call('upload', { ref: 'ref_9', files: FILE })
+    expect(x).toMatchObject({ ok: true, data: { done: 'Put cv.pdf in ref_9 (Resume); it holds cv.pdf now.' } })
+    expect(x.data.note).toMatch(/accepts \.docx/)
+    expect(r.page.setFiles).toHaveBeenCalledWith('ref_9', null, FILE)
+  })
+
+  it('catches the file chooser a button opens, fills the input it was for, and lets the chooser go again', async () => {
+    let rig: Rig | undefined
+    const r = await load({
+      send: async (method, params) => {
+        if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased') {
+          const tabId = [...rig!.tabs.keys()].at(-1)
+          setTimeout(() => rig!.dbg.onEvent.fns.forEach((f) => f({ tabId }, 'Page.fileChooserOpened', { backendNodeId: 42, mode: 'selectSingle' })), 5)
+        }
+        if (method === 'DOM.resolveNode') return { object: { objectId: 'node-42' } }
+        if (method === 'Runtime.callFunctionOn') return { result: { value: ['cv.pdf'] } }
+        return {}
+      }
+    })
+    rig = r
+    await r.call('navigate', { url: 'https://shop.example/' })
+    r.page.setFiles.mockReturnValueOnce({ ok: false, code: 'no_file_input', role: 'button' })
+    const x = await r.call('upload', { ref: 'ref_7', files: FILE })
+    expect(x).toMatchObject({ ok: true, data: { via: 'direct', done: 'Clicked ref_7, caught the file chooser it opened, and put cv.pdf in it; it holds cv.pdf now.' } })
+    const order = r.sent.map((c) => `${c.method}${c.method === 'Page.setInterceptFileChooserDialog' ? `:${c.params.enabled}` : ''}`).filter((m) => /Intercept|resolveNode|callFunctionOn|mouseReleased/.test(m) || m === 'Input.dispatchMouseEvent')
+    expect(order[0]).toBe('Page.setInterceptFileChooserDialog:true')
+    expect(order.at(-1)).toBe('Page.setInterceptFileChooserDialog:false')
+    expect(r.sent.find((c) => c.method === 'DOM.resolveNode')?.params).toEqual({ backendNodeId: 42 })
+    expect(r.sent.find((c) => c.method === 'Runtime.callFunctionOn')?.params).toMatchObject({ objectId: 'node-42', arguments: [{ value: FILE }] })
+  })
+
+  it('without real input, it says the chooser can’t be caught, and clicks nothing', async () => {
+    const r = await load({ mode: 'compatible' })
+    await r.call('navigate', { url: 'https://shop.example/' })
+    r.page.setFiles.mockReturnValueOnce({ ok: false, code: 'no_file_input', role: 'button' })
+    const x = await r.call('upload', { ref: 'ref_7', files: FILE })
+    expect(x).toMatchObject({ ok: false, error: { code: 'no_file_input' } })
+    expect(x.error.message).toMatch(/Compatible/)
+    expect(r.page.domClick).not.toHaveBeenCalled()
+    expect(r.cdp).not.toContain('Page.setInterceptFileChooserDialog')
+  })
+
+  it('scrolls a ref into view when no amount is given, and scrolls the box the page says, at its middle', async () => {
+    const r = await load()
+    await r.call('navigate', { url: 'https://shop.example/' })
+    expect(await r.call('scroll', { ref: 'ref_5' })).toMatchObject({ ok: true, data: { done: 'Scrolled ref_5 (button “Add to cart”) into view.' } })
+    r.page.scrollInfo.mockReturnValue({ ok: true, y: 0, height: 900, view: 400, canScroll: true, x: 300, at: 250, what: 'the dialog' })
+    const x = await r.call('scroll', { amount: 2 })
+    expect(x.data.done).toMatch(/^Scrolled the dialog down/)
+    expect(r.sent.find((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === 'mouseWheel')?.params).toMatchObject({ x: 300, y: 250 })
   })
 })

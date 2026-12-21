@@ -4,29 +4,76 @@
 ;(() => {
   if (globalThis.__sbPage) return
 
+  /** ref → { w: WeakRef to the element, key: what it is (keyOf) } */
   const refs = new Map()
   const ids = new WeakMap()
+  /** key → the ref it had; a key seen on two elements at once is `null`, never reused. */
+  const byKey = new Map()
   // Each page starts its refs somewhere else, so a ref from the last page never lands on this one.
   let next = 1 + Math.floor(Math.random() * 9000) * 100
 
+  /**
+   * What an element is, so the same control keeps its ref when the page draws it again (a framework
+   * re-render after a radio is checked swaps the element for a new one). Null for anything too vague
+   * to tell apart: no id, no name and no accessible name.
+   */
+  function keyOf(el) {
+    const role = roleOf(el) ?? el.localName
+    const label = cap(nameOf(el, role), 80)
+    const id = el.id
+    const nm = el.getAttribute('name') ?? ''
+    if (!id && !nm && !label) return null
+    return `${el.localName}|${el.getAttribute('type') ?? ''}|${role}|${id}|${nm}|${el.getAttribute('value') ?? ''}|${label}`
+  }
+
+  const alive = (ref) => {
+    const el = refs.get(ref)?.w.deref()
+    return !!el && el.isConnected
+  }
+
   const refOf = (el) => {
     let r = ids.get(el)
-    if (!r) {
+    if (r) return r
+    const key = keyOf(el)
+    // undefined: never seen; null: seen on two elements at once; else the ref it had.
+    const known = key ? byKey.get(key) : undefined
+    if (typeof known === 'string' && !alive(known)) r = known
+    else {
       r = `ref_${next++}`
-      ids.set(el, r)
-      refs.set(r, new WeakRef(el))
+      // Two live elements alike: neither one's ref may move to a look-alike later.
+      if (key) byKey.set(key, known === undefined ? r : null)
     }
+    ids.set(el, r)
+    refs.set(r, { w: new WeakRef(el), key })
     return r
   }
-  const find = (ref) => {
-    const w = refs.get(ref)
-    if (!w) return { code: 'ref_not_found' }
-    const el = w.deref()
-    if (!el || !el.isConnected) {
-      refs.delete(ref)
-      return { code: 'ref_stale' }
+
+  /** The one connected element that is what `key` says, or null when there's none or several. */
+  function lookAlike(key) {
+    const tag = key.slice(0, key.indexOf('|'))
+    let hit = null
+    for (const el of document.querySelectorAll(tag)) {
+      if (keyOf(el) !== key) continue
+      if (hit) return null
+      hit = el
     }
-    return { el }
+    return hit
+  }
+
+  const find = (ref) => {
+    const e = refs.get(ref)
+    if (!e) return { code: 'ref_not_found' }
+    const el = e.w.deref()
+    if (el && el.isConnected) return { el }
+    // Drawn again: the same control, now another element, keeps the ref.
+    const again = e.key && byKey.get(e.key) === ref ? lookAlike(e.key) : null
+    if (again) {
+      ids.set(again, ref)
+      refs.set(ref, { w: new WeakRef(again), key: e.key })
+      return { el: again }
+    }
+    refs.delete(ref)
+    return { code: 'ref_stale' }
   }
 
   const INTERACTIVE = new Set(['link', 'button', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'listbox', 'slider', 'spinbutton', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem'])
@@ -151,12 +198,61 @@
     return null
   }
 
-  function states(el, role) {
+  const isFile = (el) => el?.localName === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'file'
+
+  /**
+   * What one radio or checkbox of a group says, when its name is the group's question (custom forms
+   * label each input with the question and put “Yes” or “No” in a label or the text beside it).
+   */
+  function optionText(el, name) {
+    const seen = new Set([name])
+    const say = (t) => {
+      t = squash(t)
+      return t && !seen.has(t) && t.length <= 120 ? t : ''
+    }
+    for (const l of el.labels ?? []) {
+      const t = say(l.innerText ?? l.textContent)
+      if (t) return t
+    }
+    // The text right after or around it: <input> Yes, or <span><input><span>Yes</span></span>.
+    for (let n = el, i = 0; n && i < 3; n = n.parentElement, i++) {
+      // Past the box that holds this one option: the text around it belongs to the whole group.
+      if (n !== el && n.querySelectorAll('input[type=radio], input[type=checkbox], [role=radio], [role=checkbox]').length > 1) break
+      const sib = n.nextElementSibling ?? n.previousElementSibling
+      const t = sib && !sib.matches('input, select, textarea') && !sib.querySelector('input, select, textarea') ? say(sib.innerText ?? sib.textContent) : ''
+      if (t) return t
+    }
+    return ''
+  }
+
+  const fileNames = (el) => [...(el.files ?? [])].map((f) => f.name)
+
+  /** A file input's line: what it takes and what it has. */
+  function fileStates(el) {
     const out = []
+    const accept = squash(el.getAttribute('accept'))
+    if (accept) out.push(`accepts ${cap(accept, 80)}`)
+    if (el.multiple) out.push('multiple')
+    if (el.disabled) out.push('disabled')
+    if (el.required) out.push('required')
+    const names = fileNames(el)
+    out.push(names.length ? `has "${quote(cap(names.join(', '), 120))}"` : 'empty')
+    return out
+  }
+
+  function states(el, role, name = '') {
+    const out = []
+    if (isFile(el)) return ` (${fileStates(el).join(', ')})`
     if (role === 'heading') out.push(`level=${/^h([1-6])$/.exec(el.localName)?.[1] ?? el.getAttribute('aria-level') ?? '2'}`)
     if (role === 'checkbox' || role === 'radio' || role === 'switch' || role === 'menuitemcheckbox' || role === 'menuitemradio') {
       const c = el.getAttribute('aria-checked') ?? (el.checked ? 'true' : 'false')
       out.push(c === 'true' ? 'checked' : c === 'mixed' ? 'mixed' : 'unchecked')
+      if (el.localName === 'input') {
+        const opt = optionText(el, name)
+        if (opt) out.push(`option="${quote(cap(opt, 80))}"`)
+        const v = el.getAttribute('value')
+        if (v && v !== 'on' && v !== opt) out.push(`value="${quote(cap(v, 60))}"`)
+      }
     }
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') out.push('disabled')
     const ex = el.getAttribute('aria-expanded')
@@ -164,9 +260,15 @@
     if (el.getAttribute('aria-selected') === 'true' || (el.localName === 'option' && el.selected)) out.push('selected')
     if (el.required || el.getAttribute('aria-required') === 'true') out.push('required')
     if (el.getAttribute('aria-current') && el.getAttribute('aria-current') !== 'false') out.push('current')
-    if (VALUED.has(role)) {
+    if (VALUED.has(role) || el.localName === 'select') {
       const v = valueOf(el)
       if (v !== null && v !== '') out.push(`value="${quote(cap(v, 120))}"`)
+    }
+    if (el.localName === 'select') {
+      // Enough of the list to pick from; switchboard_browser_select lists all of them when one isn't found.
+      const opts = [...el.options].map((o) => squash(o.label || o.textContent)).filter(Boolean)
+      const shown = opts.slice(0, 12).map((t) => `"${quote(cap(t, 40))}"`)
+      if (opts.length) out.push(`${opts.length} options: ${shown.join(' | ')}${opts.length > 12 ? ` | …${opts.length - 12} more` : ''}`)
     }
     if (role === 'link') {
       const h = el.getAttribute('href') || ''
@@ -211,9 +313,9 @@
       let d = depth
       let q = quiet
       if (show) {
+        out.lines.push(lineOf(el, role, depth, interactive))
+        out.seen.add(el)
         const name = nameOf(el, role)
-        const ref = interactive ? ` [${refOf(el)}]` : ''
-        out.lines.push(`${'  '.repeat(depth)}- ${role}${name ? ` "${quote(cap(name, 100))}"` : ''}${ref}${states(el, role)}`)
         d = depth + 1
         // Its name already says what its text says.
         if (NAMED_BY_CONTENT.has(role) && name) q = true
@@ -223,11 +325,116 @@
     }
   }
 
+  /** One element's line in the snapshot. */
+  function lineOf(el, role, depth, interactive) {
+    const name = nameOf(el, role)
+    const ref = interactive ? ` [${refOf(el)}]` : ''
+    return `${'  '.repeat(depth)}- ${isFile(el) ? 'file upload' : role}${name ? ` "${quote(cap(name, 100))}"` : ''}${ref}${states(el, role, name)}`
+  }
+
+  /** Every element matching `sel` under `root`, inside open shadow roots too. */
+  function deepAll(root, sel, out = []) {
+    for (const el of root.querySelectorAll(sel)) out.push(el)
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) deepAll(el.shadowRoot, sel, out)
+    return out
+  }
+
+  /** The open dialog or modal on top, or null: the innermost one, and of several the one drawn over the others. */
+  function topDialog() {
+    const shown = deepAll(document, 'dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]').filter((d) => {
+      if (d.closest('[data-sb-indicator]')) return false
+      const r = d.getBoundingClientRect()
+      return r.width > 0 && r.height > 0 && d.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    })
+    if (!shown.length) return null
+    const leaves = shown.filter((d) => !shown.some((o) => o !== d && d.contains(o)))
+    const onTop = leaves.filter((d) => {
+      const r = d.getBoundingClientRect()
+      const hit = deepAt(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + Math.min(r.height / 2, 60))))
+      return !!hit && (hit === d || d.contains(hit) || d.getRootNode()?.host?.contains?.(hit))
+    })
+    return (onTop.length ? onTop : leaves).at(-1)
+  }
+
+  /** What to read: the element at `ref`, the top dialog (`dialog`), or the whole page. */
+  function scopeOf(o) {
+    if (o?.ref) {
+      const f = find(o.ref)
+      return f.el ? { root: f.el } : { code: f.code }
+    }
+    if (o?.dialog) {
+      const d = topDialog()
+      return d ? { root: d } : { code: 'no_dialog' }
+    }
+    return { root: document.body ?? document.documentElement }
+  }
+
+  /** Short words for what a hidden file input is for: its label, or the button beside it. */
+  function nearText(el) {
+    for (const l of el.labels ?? []) {
+      const t = squash(l.innerText ?? l.textContent)
+      if (t) return t
+    }
+    for (let p = el.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) {
+      if (p.querySelectorAll('input[type=file]').length > 1) break
+      const b = [...p.querySelectorAll('button, [role=button], label, a')].find((x) => x !== el && x.checkVisibility() && squash(x.innerText))
+      if (b) return squash(b.innerText)
+    }
+    return ''
+  }
+
   function snapshot(o) {
-    const out = { lines: [], truncated: false }
+    const out = { lines: [], truncated: false, seen: new Set() }
     const max = Math.max(50, Math.min(3000, Number(o?.max) || 800))
-    if (document.body) walk(document.body, 0, out, { all: o?.all !== false, max }, false)
-    return { tree: out.lines.join('\n') || '(The page shows nothing readable yet.)', truncated: out.truncated, count: out.lines.length }
+    const scope = scopeOf(o)
+    if (!scope.root) return { ok: false, code: scope.code }
+    const root = scope.root
+    let depth = 0
+    // A part of the page: its own line first, then what's in it.
+    if (root !== document.body && root !== document.documentElement) {
+      let role = roleOf(root)
+      if (role === 'presentation' || role === 'none' || role === 'generic') role = null
+      const interactive = (role && INTERACTIVE.has(role)) || root.isContentEditable || (root.hasAttribute('tabindex') && root.tabIndex >= 0)
+      out.lines.push(lineOf(root, role ?? root.localName, 0, interactive))
+      out.seen.add(root)
+      depth = 1
+    }
+    walk(root, depth, out, { all: o?.all !== false, max }, false)
+    // File inputs the page keeps out of sight behind its own button: still where a file goes.
+    const hidden = deepAll(root, 'input[type=file]').filter((el) => !out.seen.has(el))
+    if (isFile(root) && !out.seen.has(root)) hidden.unshift(root)
+    if (hidden.length) {
+      out.lines.push('- note "File inputs the page doesn’t draw (behind its own button). Upload into these refs, or the ref of the button."')
+      for (const el of hidden.slice(0, 20)) {
+        const near = nearText(el)
+        out.lines.push(`${lineOf(el, 'button', 1, true)}${near ? ` for "${quote(cap(near, 60))}"` : ''}`)
+      }
+    }
+    const tree = out.lines.join('\n') || '(The page shows nothing readable yet.)'
+    return { ok: true, tree, truncated: out.truncated, count: out.lines.length, dialog: root === document.body && !!topDialog() }
+  }
+
+  const sized = (el) => {
+    const r = el?.getBoundingClientRect?.()
+    return !!r && r.width >= 1 && r.height >= 1
+  }
+
+  /**
+   * What to click for an element: itself, or for an input the page hides behind its own drawing (a
+   * custom radio, checkbox or file button with no size) its label, else the nearest box around it
+   * that has a size. `via` says which, when it isn't the element.
+   */
+  function clickTarget(el) {
+    if (sized(el) && el.checkVisibility({ visibilityProperty: true })) return { el, via: '' }
+    for (const l of el.labels ?? []) if (sized(l) && l.checkVisibility({ visibilityProperty: true })) return { el: l, via: 'its label' }
+    const wrap = el.closest?.('label')
+    if (wrap && sized(wrap)) return { el: wrap, via: 'its label' }
+    for (let p = el.parentElement, i = 0; p && i < 4; p = p.parentElement, i++) {
+      // Past a box with other controls in it, a click could land on one of them.
+      if (p.querySelectorAll('input, select, textarea, button, a[href], [role=radio], [role=checkbox]').length > 1) break
+      if (sized(p) && p.checkVisibility({ visibilityProperty: true })) return { el: p, via: 'the box around it' }
+    }
+    return null
   }
 
   /** Where to click an element: its centre, after scrolling it into view, and what's on top there. */
@@ -235,22 +442,35 @@
     const f = find(ref)
     if (!f.el) return { ok: false, code: f.code }
     const el = f.el
-    if (scroll) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-    const r = el.getClientRects()[0] ?? el.getBoundingClientRect()
+    const t = clickTarget(el)
+    if (!t) return { ok: false, code: 'not_visible' }
+    // scrollIntoView moves every scrolling box around it too: a list in a modal, the modal, the page.
+    if (scroll) t.el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+    const r = t.el.getClientRects()[0] ?? t.el.getBoundingClientRect()
     if (!r || (r.width === 0 && r.height === 0)) return { ok: false, code: 'not_visible' }
     const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2))
     const y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2))
-    let hit = document.elementFromPoint(x, y)
-    while (hit?.shadowRoot) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y)
-      if (!inner || inner === hit) break
-      hit = inner
-    }
+    const hit = deepAt(x, y)
     const ours = (n) => !!n?.closest?.('[data-sb-indicator]')
-    const covered = hit && !ours(hit) && hit !== el && !el.contains(hit) && !hit.contains(el)
+    // Its own label, or the drawing a custom control puts over it, is no cover.
+    const same = (n) => n === el || n === t.el || el.contains(n) || n.contains(el) || t.el.contains(n) || [...(el.labels ?? [])].some((l) => l.contains(n))
+    const covered = hit && !ours(hit) && !same(hit)
     const role = roleOf(el) ?? el.localName
     const name = cap(nameOf(el, role), 60)
-    return { ok: true, x, y, label: `${role}${name ? ` “${name}”` : ''}`, covered: covered ? `${roleOf(hit) ?? hit.localName}${nameOf(hit, roleOf(hit)) ? ` “${cap(nameOf(hit, roleOf(hit)), 40)}”` : ''}` : '' }
+    const opt = role === 'radio' || role === 'checkbox' ? cap(optionText(el, nameOf(el, role)), 40) : ''
+    return {
+      ok: true,
+      x,
+      y,
+      label: `${role}${name ? ` “${name}”` : ''}${opt ? ` option “${opt}”` : ''}`,
+      via: t.via,
+      covered: covered ? `${roleOf(hit) ?? hit.localName}${nameOf(hit, roleOf(hit)) ? ` “${cap(nameOf(hit, roleOf(hit)), 40)}”` : ''}` : ''
+    }
+  }
+
+  const setValue = (el, v) => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
   }
 
   function focus(ref, clear) {
@@ -260,13 +480,25 @@
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
     el.focus({ preventScroll: true })
     if (clear) {
-      if (typeof el.select === 'function') el.select()
-      else if (el.isContentEditable) {
+      if (el.isContentEditable) {
         const range = document.createRange()
         range.selectNodeContents(el)
         const sel = getSelection()
         sel.removeAllRanges()
         sel.addRange(range)
+      } else if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value) {
+        if (typeof el.select === 'function') el.select()
+        let all = false
+        try {
+          all = el.selectionStart === 0 && el.selectionEnd === el.value.length
+        } catch {
+          /* email, number and dates have no selection to read */
+        }
+        // What can't be selected to type over (email, number, date) is emptied, the way frameworks see it.
+        if (!all) {
+          setValue(el, '')
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentBackward' }))
+        }
       }
     } else if (typeof el.setSelectionRange === 'function') {
       try {
@@ -278,33 +510,250 @@
     return { ok: true }
   }
 
-  function text(max) {
-    const t = (document.body?.innerText ?? '').replace(/\n{3,}/g, '\n\n').trim()
-    return { text: t.slice(0, max), truncated: t.length > max }
+  /** What a checkbox, radio, field or list holds now, for the answer after an action. */
+  function stateOf(ref) {
+    const el = find(ref).el
+    if (!el) return { ok: false }
+    const role = roleOf(el) ?? el.localName
+    if (['checkbox', 'radio', 'switch'].includes(role)) {
+      const c = el.getAttribute('aria-checked') ?? (el.checked ? 'true' : 'false')
+      return { ok: true, checked: c === 'true' }
+    }
+    if (el.localName === 'select') return { ok: true, value: valueOf(el) }
+    return { ok: true }
   }
 
-  function scroller(ref) {
-    if (!ref) return null
-    let el = find(ref).el
-    while (el && el !== document.body) {
-      const cs = getComputedStyle(el)
-      if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight) return el
-      el = el.parentElement
+  // ── Lists, files ───────────────────────────────────────────────────────
+
+  const optLabel = (o) => squash(o.label || o.textContent)
+  const fold = (s) => squash(s).toLowerCase()
+
+  /** The option that `want` names: its value or text exactly, then the same without case, then the one that starts or has it. */
+  function pickOption(opts, want) {
+    if (typeof want === 'number') return opts[want] ?? null
+    const w = squash(want)
+    const lw = w.toLowerCase()
+    const tries = [(o) => o.value === want, (o) => optLabel(o) === w, (o) => fold(o.value) === lw || fold(optLabel(o)) === lw, (o) => fold(optLabel(o)).startsWith(lw), (o) => fold(optLabel(o)).includes(lw)]
+    for (const t of tries) {
+      const hits = opts.filter((o) => !o.disabled && t(o))
+      if (hits.length === 1) return hits[0]
+      if (hits.length > 1 && t !== tries[3] && t !== tries[4]) return hits[0]
     }
     return null
   }
 
+  /**
+   * Choose in a native <select>, the way a choice from its list ends: the option is selected, then
+   * the page hears input and change. Chrome draws the open list outside the page, where no click or
+   * snapshot reaches, so this is how a list is picked from. `o`: { value | label | index | values }.
+   */
+  function choose(ref, o) {
+    const f = find(ref)
+    if (!f.el) return { ok: false, code: f.code }
+    let el = f.el
+    if (el.localName === 'label' && el.control) el = el.control
+    else if (el.localName !== 'select') el = el.querySelector?.('select') ?? el
+    if (el.localName !== 'select') return { ok: false, code: 'not_select', role: roleOf(el) ?? el.localName }
+    if (el.disabled) return { ok: false, code: 'disabled' }
+    const opts = [...el.options]
+    const wants = Array.isArray(o.values) ? o.values : [o.index ?? o.value ?? o.label]
+    const picked = []
+    for (const w of wants) {
+      const hit = w === undefined || w === null ? null : pickOption(opts, w)
+      if (!hit) return { ok: false, code: 'no_option', want: String(w ?? ''), options: opts.slice(0, 300).map((x) => ({ label: cap(optLabel(x), 80), value: cap(x.value, 80), disabled: x.disabled })), count: opts.length }
+      picked.push(hit)
+    }
+    if (picked.length > 1 && !el.multiple) return { ok: false, code: 'not_multiple' }
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    el.focus({ preventScroll: true })
+    const before = opts.map((x) => x.selected).join()
+    const sel = Object.getOwnPropertyDescriptor(HTMLOptionElement.prototype, 'selected').set
+    if (el.multiple) for (const x of opts) sel.call(x, picked.includes(x))
+    else Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex').set.call(el, picked[0].index)
+    const changed = opts.map((x) => x.selected).join() !== before
+    // Also when nothing changed: a page may wait for change to take a choice that was already there.
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return { ok: true, chosen: picked.map(optLabel), changed, value: valueOf(el) }
+  }
+
+  /**
+   * The file input an element stands for: itself, the input its label is for, one inside it or
+   * around it, or the only one in the box it sits in (an “Upload resume” button beside a hidden
+   * input). Null when there's none, or several and none of them clearly its own.
+   */
+  function fileInputFor(el) {
+    if (isFile(el)) return el
+    if (el.localName === 'label' && isFile(el.control)) return el.control
+    const inner = el.querySelectorAll?.('input[type=file]') ?? []
+    if (inner.length === 1) return inner[0]
+    const lab = el.closest?.('label')
+    if (lab && isFile(lab.control)) return lab.control
+    for (const id of squash(el.getAttribute?.('aria-controls')).split(' ').filter(Boolean)) {
+      const c = el.getRootNode().getElementById?.(id) ?? document.getElementById(id)
+      if (isFile(c)) return c
+    }
+    for (let p = el.parentElement, i = 0; p && i < 5; p = p.parentElement, i++) {
+      const all = p.querySelectorAll('input[type=file]')
+      if (all.length === 1) return all[0]
+      if (all.length > 1) break
+    }
+    return null
+  }
+
+  const bytesOf = (b64) => {
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(b64)
+    const bin = atob(b64)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  }
+
+  /** What `accept` lets the file chooser offer: does this file fit? (A page may still take others.) */
+  function accepts(input, name, type) {
+    const list = squash(input.getAttribute('accept')).toLowerCase().split(',').map((x) => x.trim()).filter(Boolean)
+    if (!list.length) return true
+    const ext = (/\.[^.]+$/.exec(name.toLowerCase()) ?? [''])[0]
+    return list.some((a) => (a.startsWith('.') ? a === ext : a.endsWith('/*') ? type.startsWith(a.slice(0, -1)) : a === type))
+  }
+
+  /**
+   * Put files in the file input `ref` stands for (or `selector` finds, or the only one on the page or
+   * in its dialog), as the file chooser does: input.files, then input and change. The bytes came
+   * from the agent's own side; nothing here reads a disk.
+   */
+  function setFiles(ref, selector, files) {
+    let el = null
+    if (ref) {
+      const f = find(ref)
+      if (!f.el) return { ok: false, code: f.code }
+      el = f.el
+    } else if (selector) {
+      try {
+        el = document.querySelector(selector)
+      } catch {
+        return { ok: false, code: 'bad_selector' }
+      }
+      if (!el) return { ok: false, code: 'no_match' }
+    } else {
+      const all = deepAll(topDialog() ?? document, 'input[type=file]')
+      if (all.length !== 1) return { ok: false, code: all.length ? 'many_file_inputs' : 'no_file_input', count: all.length }
+      el = all[0]
+    }
+    const input = fileInputFor(el)
+    if (!input) return { ok: false, code: 'no_file_input', role: roleOf(el) ?? el.localName }
+    if (input.disabled) return { ok: false, code: 'disabled' }
+    if (files.length > 1 && !input.multiple) return { ok: false, code: 'one_file' }
+    const dt = new DataTransfer()
+    for (const x of files) dt.items.add(new File([bytesOf(x.data)], x.name, { type: x.type, lastModified: Date.now() }))
+    input.files = dt.files
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    const role = roleOf(input) ?? 'input'
+    const name = nameOf(input, role)
+    const near = nearText(input)
+    return {
+      ok: true,
+      input: name && name !== 'Choose file' ? name : near || 'the file input',
+      ref: refOf(input),
+      names: fileNames(input),
+      odd: files.filter((x) => !accepts(input, x.name, x.type)).map((x) => x.name),
+      accept: squash(input.getAttribute('accept'))
+    }
+  }
+
+  // ── Scrolling ──────────────────────────────────────────────────────────
+
+  const scrolls = (n) => {
+    const cs = getComputedStyle(n)
+    return /(auto|scroll|overlay)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1
+  }
+
+  /** The element or the nearest box around it that scrolls, crossing into the host of a shadow root. */
+  function scrollerOf(el) {
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement ?? n.getRootNode?.()?.host) if (n.nodeType === 1 && scrolls(n)) return n
+    return null
+  }
+
+  /** In a dialog: the dialog if it scrolls, else the biggest box in it that does. */
+  function scrollerIn(d) {
+    if (scrolls(d)) return d
+    let best = null
+    for (const n of deepAll(d, '*')) if (scrolls(n) && (!best || n.clientHeight * n.clientWidth > best.clientHeight * best.clientWidth)) best = n
+    return best
+  }
+
+  /** What a scroll moves: the box around `ref`; without one, the open dialog's; else the page (null). */
+  function scroller(ref) {
+    if (ref) {
+      const el = find(ref).el
+      return el ? scrollerOf(el) : null
+    }
+    const d = topDialog()
+    return d ? scrollerIn(d) : null
+  }
+
   function scrollInfo(ref) {
+    if (ref && !find(ref).el) return { ok: false, code: find(ref).code }
     const el = scroller(ref)
-    if (el) return { y: el.scrollTop, height: el.scrollHeight, canScroll: true }
+    if (el) {
+      const r = el.getBoundingClientRect()
+      const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2))
+      const y = Math.min(innerHeight - 1, Math.max(0, r.top + Math.min(r.height / 2, 200)))
+      const what = el.closest('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]') ? 'the dialog' : `the ${roleOf(el) ?? 'box'} it’s in`
+      return { ok: true, y: el.scrollTop, height: el.scrollHeight, view: el.clientHeight, canScroll: true, x, at: y, what }
+    }
     const h = document.documentElement.scrollHeight
-    return { y: scrollY, height: h, canScroll: h > innerHeight }
+    return { ok: true, y: scrollY, height: h, view: innerHeight, canScroll: h > innerHeight, x: innerWidth / 2, at: innerHeight / 2, what: 'the page' }
   }
 
   function scrollBy(ref, dy) {
     const el = scroller(ref)
     ;(el ?? window).scrollBy({ top: dy, behavior: 'instant' })
     return true
+  }
+
+  /** Bring the element into view, inside every box that scrolls around it. */
+  function reveal(ref) {
+    const f = find(ref)
+    if (!f.el) return { ok: false, code: f.code }
+    const t = clickTarget(f.el) ?? { el: f.el.parentElement ?? f.el }
+    t.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const r = t.el.getBoundingClientRect()
+    const inView = r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
+    const role = roleOf(f.el) ?? f.el.localName
+    const name = cap(nameOf(f.el, role), 60)
+    return { ok: true, inView, label: `${role}${name ? ` “${name}”` : ''}` }
+  }
+
+  /**
+   * Waits until the page stops changing (no element added, removed or switched for `quiet` ms), at
+   * most `max` ms: a form that checks a choice, or opens the next step, has had its turn then.
+   */
+  function settle(quiet = 150, max = 1000) {
+    return new Promise((resolve) => {
+      let timer
+      const done = () => {
+        clearTimeout(timer)
+        clearTimeout(limit)
+        obs.disconnect()
+        resolve(true)
+      }
+      const obs = new MutationObserver(() => {
+        clearTimeout(timer)
+        timer = setTimeout(done, quiet)
+      })
+      obs.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-checked', 'aria-expanded', 'aria-selected', 'aria-invalid', 'aria-disabled', 'disabled', 'hidden', 'open', 'checked'] })
+      timer = setTimeout(done, quiet)
+      const limit = setTimeout(done, max)
+    })
+  }
+
+  function text(max, o) {
+    const scope = scopeOf(o)
+    if (!scope.root) return { ok: false, code: scope.code }
+    const t = (scope.root?.innerText ?? '').replace(/\n{3,}/g, '\n\n').trim()
+    return { ok: true, text: t.slice(0, max), truncated: t.length > max, dialog: scope.root === document.body && !!topDialog() }
   }
 
   // For a moment around each agent click, a link that would open a new tab or window opens as a
@@ -353,7 +802,7 @@
       const f = find(ref)
       if (!f.el) return { ok: false, code: f.code }
       el = f.el
-      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      ;(clickTarget(el)?.el ?? el).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
     } else el = deepAt(x, y)
     if (!el || el.closest('[data-sb-indicator]')) return { ok: false, code: 'not_visible' }
     const r = el.getBoundingClientRect()
@@ -423,7 +872,11 @@
     const go = el.dispatchEvent(new KeyboardEvent('keydown', init))
     if (go) {
       const shortcut = bits & 7
-      if (k.key === 'Enter' && !shortcut) {
+      // Ctrl+A or Cmd+A in a field: all of its text, as the key does there.
+      if (bits & 6 && !(bits & 1) && k.key.toLowerCase() === 'a' && editable(el)) {
+        if (typeof el.select === 'function') el.select()
+        else document.execCommand('selectAll')
+      } else if (k.key === 'Enter' && !shortcut) {
         if (el instanceof HTMLInputElement && el.form) el.form.requestSubmit()
         else if (el instanceof HTMLTextAreaElement || el.isContentEditable) insert(el, '\n')
         else if (el.matches?.('a[href], button, [role="button"], [role="link"], summary')) el.click()
@@ -450,5 +903,5 @@
     return { ok: true }
   }
 
-  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, armLinks, domClick, domType, domKey, go, entry, ratio: () => devicePixelRatio }
+  globalThis.__sbPage = { snapshot, locate, focus, text, scrollInfo, scrollBy, reveal, settle, stateOf, choose, setFiles, armLinks, domClick, domType, domKey, go, entry, ratio: () => devicePixelRatio }
 })()

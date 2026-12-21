@@ -16,4 +16,6 @@ export function createInput(o: {
   cdp: (tabId: number, method: string, params: Record<string, unknown>) => Promise<unknown>
   sleep: (ms: number) => Promise<unknown>
   now?: () => number
+  mac?: boolean
 }): BrowserInput
+export function macCommands(key: string, modifiers: number): string[] | undefined

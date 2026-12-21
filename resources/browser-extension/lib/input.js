@@ -61,7 +61,19 @@ export function charKey(ch) {
  * `sleep(ms)` waits. An error that says the debugger is gone comes out as it is while the page has
  * seen nothing yet (safe to do another way), and as Interrupted once it may have.
  */
-export function createInput({ cdp, sleep, now = Date.now }) {
+/**
+ * On a Mac, Chrome's text fields take Cmd+A, C, V, X and Z from the menu, not the key: a key sent
+ * through the DevTools protocol needs the editing command with it (as Puppeteer sends it).
+ */
+const MAC_COMMANDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo' }
+export function macCommands(key, modifiers) {
+  if (!(modifiers & 4) || modifiers & 3) return undefined
+  const k = String(key).toLowerCase()
+  if (k === 'z' && modifiers & 8) return ['redo']
+  return MAC_COMMANDS[k] && !(modifiers & 8) ? [MAC_COMMANDS[k]] : undefined
+}
+
+export function createInput({ cdp, sleep, now = Date.now, mac = false }) {
   /** Runs one step. `begun`: the page has already had part of this action. */
   const step = async (tabId, method, params, begun, done = 0) => {
     try {
@@ -92,7 +104,8 @@ export function createInput({ cdp, sleep, now = Date.now }) {
     // With Ctrl, Alt or Meta held, a key is a shortcut and types nothing.
     const text = modifiers & 7 ? undefined : k.text
     const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode, modifiers }
-    await step(tabId, 'Input.dispatchKeyEvent', { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text }, begun, done)
+    const commands = mac ? macCommands(k.key, modifiers) : undefined
+    await step(tabId, 'Input.dispatchKeyEvent', { ...base, type: text ? 'keyDown' : 'rawKeyDown', text, unmodifiedText: text, ...(commands ? { commands } : {}) }, begun, done)
     await step(tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' }, true, done)
   }
 

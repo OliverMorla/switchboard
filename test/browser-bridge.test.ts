@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { BrowserBridge, type ChromeHost, auditText, cleanPrompts, passkeyNotice, blockedReason, browserMac, cleanArgs, formatResult, mayConnect, normalizeUrl, untrusted, type BrowserLine } from '../src/main/hub/browser-bridge'
+import { BrowserBridge, type ChromeHost, auditText, cleanPrompts, passkeyNotice, blockedReason, browserMac, cleanArgs, cleanFiles, formatResult, mayConnect, normalizeUrl, untrusted, UPLOAD_FILE_MAX, type BrowserLine } from '../src/main/hub/browser-bridge'
 import * as ext2 from '../resources/browser-extension/lib/always.js'
 import * as ext from '../resources/browser-extension/lib/proto.js'
 
@@ -428,8 +428,9 @@ describe('the extension’s own checks', () => {
   it('asks for only the permissions it needs, and talks only to this computer', () => {
     const m = JSON.parse(fs.readFileSync(path.join(__dirname, '../resources/browser-extension/manifest.json'), 'utf8'))
     expect(m.manifest_version).toBe(3)
-    // identity + identity.email: which Google account the profile is (getProfileUserInfo); system.display: the main screen.
-    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'identity', 'identity.email', 'management', 'scripting', 'storage', 'system.display', 'tabGroups', 'tabs'])
+    // identity + identity.email: which Google account the profile is (getProfileUserInfo); system.display: the main screen;
+    // downloads: the files an agent's click downloaded, for switchboard_browser_downloads.
+    expect(m.permissions.sort()).toEqual(['alarms', 'debugger', 'downloads', 'identity', 'identity.email', 'management', 'scripting', 'storage', 'system.display', 'tabGroups', 'tabs'])
     expect(m.permissions).not.toContain('cookies')
     expect(m.externally_connectable).toBeUndefined()
     expect(m.content_security_policy.extension_pages).toMatch(/connect-src ws:\/\/127\.0\.0\.1:\*/)
@@ -1011,5 +1012,84 @@ describe('passkey prompts', () => {
     expect(mine.text).toMatch(/Ask the person/)
     const other = await r.bridge.call({ ...line, id: 'L2', name: 'claude' }, 'tabs', {})
     expect(other.text).not.toMatch(/passkey/)
+  })
+})
+
+describe('form tools: lists, files, downloads', () => {
+  const b64 = (n: number): string => Buffer.alloc(n, 7).toString('base64')
+
+  it('keeps what each new tool takes, and replaces a field’s text by default when given a ref', () => {
+    expect(cleanArgs('type', { ref: 'ref_3', text: 'Ada' })).toEqual({ ref: 'ref_3', text: 'Ada', clear: true })
+    expect(cleanArgs('type', { ref: 'ref_3', text: 'Ada', clear: false })).toEqual({ ref: 'ref_3', text: 'Ada', clear: false })
+    expect(cleanArgs('type', { text: 'Ada' })).toEqual({ text: 'Ada', clear: false })
+    expect(cleanArgs('scroll', { ref: 'ref_4' })).toEqual({ ref: 'ref_4' })
+    expect(cleanArgs('scroll', {})).toEqual({ amount: 3 })
+    expect(cleanArgs('snapshot', { dialog: true, ref: 'ref_2' })).toEqual({ max: 800, dialog: true, ref: 'ref_2' })
+    expect(cleanArgs('select', { ref: 'ref_8', label: '2026', index: -1, values: [1, 2], evil: 1 })).toEqual({ ref: 'ref_8', label: '2026', values: ['1', '2'] })
+    expect(cleanArgs('press_key', { key: 'a', mods: ['Control', 'cmd', 'option', 'hyper'] })).toEqual({ key: 'a', mods: ['ctrl', 'meta', 'alt'] })
+    expect(cleanArgs('downloads', { wait: 999 })).toEqual({ wait: 60 })
+  })
+
+  it('takes files only with a plain name, a type and whole base64, within the limits', () => {
+    expect(cleanFiles([{ name: '/home/me/cv.pdf', type: 'application/pdf', data: b64(10) }]).files).toEqual([{ name: 'cv.pdf', type: 'application/pdf', data: b64(10) }])
+    expect(cleanFiles([{ name: 'C:\\Users\\me\\cv.pdf', type: 'not a type', data: b64(3) }]).files?.[0]).toMatchObject({ name: 'cv.pdf', type: 'application/octet-stream' })
+    expect(cleanFiles([{ name: '..', data: b64(3) }]).problem).toMatch(/name/)
+    expect(cleanFiles([{ name: 'x.pdf', data: 'not base64!' }]).problem).toMatch(/contents/)
+    expect(cleanFiles([]).problem).toMatch(/Give paths/)
+    expect(cleanFiles(Array.from({ length: 11 }, () => ({ name: 'a', data: b64(3) }))).problem).toMatch(/At most 10/)
+    expect(cleanFiles([{ name: 'big.pdf', data: b64(UPLOAD_FILE_MAX + 3) }]).problem).toMatch(/larger than 20 MB/)
+    // 12 MB resumes are fine; two of 16 MB are too much together.
+    expect(cleanFiles([{ name: 'cv.pdf', data: b64(12 * 1048576) }]).files).toHaveLength(1)
+    expect(cleanFiles([{ name: 'a.pdf', data: b64(16 * 1048576) }, { name: 'b.pdf', data: b64(16 * 1048576) }]).problem).toMatch(/together/)
+  })
+
+  it('says what didn’t match in a list, with the options fenced as page content', () => {
+    const r = formatResult('select', { ok: true, data: { url: 'https://jobs.example/', missing: true, want: '2027', count: 2, options: '“2025”, “2026”' } })
+    expect(r.ok).toBe(false)
+    expect(r.text).toMatch(/no option matches “2027”/)
+    expect(r.text).toMatch(/<<<page url="https:\/\/jobs.example\/" title="options">>>\n“2025”, “2026”\n<<<end page>>>/)
+  })
+
+  it('says screenshot pixels and CSS pixels apart when they differ', () => {
+    const r = formatResult('screenshot', { ok: true, data: { url: 'https://x.example/', data: 'AAAA', width: 1568, height: 744, scale: 0.55 } })
+    expect(r.text).toMatch(/1568×744 pixels/)
+    expect(r.text).toMatch(/2851×1353 CSS pixels/)
+    expect(formatResult('screenshot', { ok: true, data: { data: 'AAAA', width: 1280, height: 720, scale: 1 } }).text).not.toMatch(/CSS pixels/)
+  })
+
+  it('lists downloads with the file’s path, fenced', () => {
+    const r = formatResult('downloads', { ok: true, data: { downloads: [{ name: 'cv.pdf', path: 'C:\\Users\\me\\Downloads\\cv.pdf', state: 'complete', bytes: 204800, exists: true, mime: 'application/pdf', site: 'https://jobs.example' }] } })
+    expect(r.text).toMatch(/- cv.pdf: done, 200 KB, application\/pdf, from https:\/\/jobs.example\n {2}file: C:\\Users\\me\\Downloads\\cv.pdf/)
+    expect(formatResult('downloads', { ok: true, data: { downloads: [] } }).text).toMatch(/Nothing your actions started/)
+  })
+
+  it('uploads, and the audit log names the files and sizes but never their contents', async () => {
+    const r = await rig()
+    const { e } = await paired(r, ['guard', 'forms'])
+    const calls: Msg[] = []
+    e.answer((m) => (calls.push(m), { ok: true, data: { url: 'https://jobs.example/apply', done: 'Put cv.pdf in ref_9 (Resume); it holds cv.pdf now.' } }))
+    await r.bridge.call(line, 'navigate', { url: 'https://jobs.example/apply' })
+    const res = await r.bridge.call(line, 'upload', { ref: 'ref_9', files: [{ name: 'cv.pdf', type: 'application/pdf', data: b64(4096) }] })
+    expect(res).toMatchObject({ ok: true })
+    expect(calls.at(-1)).toMatchObject({ tool: 'upload', args: { ref: 'ref_9', files: [{ name: 'cv.pdf', type: 'application/pdf' }] } })
+    expect(r.logs.at(-1)).toBe('@codex in Chrome: uploaded cv.pdf (4 KB) into ref_9 on https://jobs.example')
+    expect(r.logs.join('\n')).not.toContain(b64(4096).slice(0, 40))
+    const bad = await r.bridge.call(line, 'upload', { ref: 'ref_9', files: [] })
+    expect(bad).toMatchObject({ ok: false })
+    expect(bad.text).toMatch(/Nothing was uploaded/)
+  })
+
+  it('asks for a reload instead of sending the new tools to an extension from before them', async () => {
+    const r = await rig()
+    const { e } = await paired(r, ['guard'])
+    const calls: Msg[] = []
+    e.answer((m) => (calls.push(m), { ok: true, data: { url: 'https://jobs.example/' } }))
+    await r.bridge.call(line, 'navigate', { url: 'https://jobs.example/' })
+    for (const [tool, args] of [['select', { ref: 'ref_1', value: 'a' }], ['upload', { ref: 'ref_1', files: [{ name: 'a.pdf', data: b64(3) }] }], ['downloads', {}], ['snapshot', { dialog: true }], ['scroll', { ref: 'ref_1' }]] as const) {
+      const res = await r.bridge.call(line, tool, args)
+      expect(res.text, tool).toMatch(/older than this tool.*Reload/)
+    }
+    expect(calls.map((c) => c.tool)).toEqual(['navigate'])
+    expect((await r.bridge.call(line, 'snapshot', {})).ok).toBe(true)
   })
 })
