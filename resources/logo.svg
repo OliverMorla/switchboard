@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Switchboard's master logo: a forward-leaning S, cut by race stripes that widen toward the bottom,
+       with a lit dot where the line starts. scripts/make-icons.mjs renders every icon from this file. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A1A1A"/><stop offset="1" stop-color="#050505"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#fff" stop-opacity=".03"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient>
+    <!-- Tailwind orange 300 / 500 / 700, the app's accent -->
+    <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDBA74"/><stop offset=".45" stop-color="#F97316"/><stop offset="1" stop-color="#C2410C"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="28"/></filter>
+    <!-- The cuts: horizontal, so they stay level while the letter leans. -->
+    <mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <rect y="520" width="1024" height="12"/>
+      <rect y="574" width="1024" height="18"/>
+      <rect y="628" width="1024" height="24"/>
+      <rect y="682" width="1024" height="30"/>
+      <rect y="736" width="1024" height="36"/>
+    </mask>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#plate)"/>
+  <rect x="65.5" y="65.5" width="893" height="893" rx="206.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <g transform="translate(512 512) skewX(-14) translate(-512 -512)">
+    <path d="M 672 292 H 402 A 110 110 0 0 0 402 512 H 622 A 110 110 0 0 1 622 732 H 352" fill="none" stroke="#F97316" stroke-opacity=".35" stroke-width="128" stroke-linecap="round" filter="url(#glow)"/>
+  </g>
+  <g mask="url(#cuts)">
+    <g transform="translate(512 512) skewX(-14) translate(-512 -512)">
+      <path d="M 672 292 H 402 A 110 110 0 0 0 402 512 H 622 A 110 110 0 0 1 622 732 H 352" fill="none" stroke="url(#flame)" stroke-width="122" stroke-linecap="round"/>
+    </g>
+  </g>
+  <circle cx="726.85" cy="292" r="30" fill="#fff"/>
+</svg>

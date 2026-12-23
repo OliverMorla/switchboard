@@ -1,13 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- The logo's patch cable, simplified for 16px: a lit jack, the S-shaped cable, an unlit jack. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="206 206 612 612">
+  <!-- The logo's S for 16px: no plate or glow, and two bold race cuts instead of five fine ones,
+       and orange 500 to 700 (no pale top) so it holds on a light taskbar too. -->
   <defs>
-    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FB923C"/>
-      <stop offset="0.55" stop-color="#EA580C"/>
-      <stop offset="1" stop-color="#9A3412"/>
-    </linearGradient>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F97316"/><stop offset="1" stop-color="#C2410C"/></linearGradient>
+    <mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <rect y="600" width="1024" height="38"/>
+      <rect y="690" width="1024" height="44"/>
+    </mask>
   </defs>
-  <path d="M8.5 8.5 C17 7.5 24 9 22.5 13.5 C21 17.5 9.5 15 9 20.5 C8.6 24.5 17 24 23.5 23.5" fill="none" stroke="url(#f)" stroke-width="3.4" stroke-linecap="round"/>
-  <circle cx="8" cy="8.5" r="4.6" fill="none" stroke="#FB923C" stroke-width="2.6"/>
-  <circle cx="24" cy="23.5" r="4.2" fill="none" stroke="#A3A3A3" stroke-width="2.4"/>
+  <g mask="url(#cuts)">
+    <g transform="translate(512 512) skewX(-14) translate(-512 -512)">
+      <path d="M 672 292 H 402 A 110 110 0 0 0 402 512 H 622 A 110 110 0 0 1 622 732 H 352" fill="none" stroke="url(#f)" stroke-width="130" stroke-linecap="round"/>
+    </g>
+  </g>
+  <circle cx="726.85" cy="292" r="34" fill="#fff"/>
 </svg>
