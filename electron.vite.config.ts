@@ -4,14 +4,15 @@ import { minify, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// Strict CSP for the built renderer (the dev server needs inline scripts for HMR).
+// Strict CSP for the built renderer (the dev server needs inline scripts for HMR). connect-src takes http(s): the
+// desktop window is a file:// page whose hub is another origin (uploads, drops, speech to text); ws: already reaches any host.
 const csp = (): Plugin => ({
   name: 'switchboard-csp',
   apply: 'build',
   transformIndexHtml: (html) =>
     html.replace(
       '<!-- csp -->',
-      `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'" />`
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; base-uri 'none'; form-action 'none'" />`
     )
 })
 
@@ -46,8 +47,8 @@ export default defineConfig({
     build: {
       rollupOptions: {
         external: ['node-pty'],
-        // The window app, and the hub that runs on its own in the background.
-        input: { index: resolve('src/main/index.ts'), hub: resolve('src/main/hub-main.ts') }
+        // The window app, the hub that runs on its own in the background, and the wake word's spotter.
+        input: { index: resolve('src/main/index.ts'), hub: resolve('src/main/hub-main.ts'), wake: resolve('src/main/wake-engine.ts') }
       }
     }
   },

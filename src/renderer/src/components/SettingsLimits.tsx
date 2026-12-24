@@ -4,7 +4,7 @@ import { MEMORY_STEPS, type ApprovalRule, type MemoryInfo, type ResearchKey } fr
 import { hub } from '@/lib/client'
 import { setUi, toast, useStore } from '@/lib/store'
 import { useHasResources, useResources } from '@/lib/resources'
-import { Row, Section, Switch } from './ui'
+import { Row, Section, Switch, Group } from './ui'
 
 const RULES: { id: ApprovalRule; label: string; what: string }[] = [
   { id: 'push', label: 'Push', what: 'git push, docker push, releases and PR merges' },
@@ -27,12 +27,12 @@ export function LimitsTab() {
         title="Ask before risky steps"
         hint={
           <>
-            A Claude Code line holds these commands until you allow them, here, on your phone or in Telegram. No answer in time means no. Codex, OpenCode and the others ask in their own line. {!admin && ONLY_ADMIN}
+            Claude Code lines wait for your OK on these commands, here, on your phone or in Telegram. No answer in time means no. Other agents ask in their own line. {!admin && ONLY_ADMIN}
           </>
         }
       >
-        <div className="flex flex-col gap-5">
-          <Row label="Ask before risky steps" hint="Off by default: the agents’ own permission modes already decide. Applies right away, also to lines already running.">
+        <Group>
+          <Row label="Ask before risky steps" hint="Off by default; the agents’ own permission modes decide. Applies at once, to running lines too.">
             <Switch label="Ask before risky steps" on={a.enabled} disabled={!admin} onChange={(v) => hub.setOptions({ approvals: { enabled: v } })} />
           </Row>
           {RULES.map((r) => (
@@ -40,7 +40,7 @@ export function LimitsTab() {
               <Switch label={r.label} on={a.rules[r.id]} disabled={!admin || !a.enabled} onChange={(v) => hub.setOptions({ approvals: { rules: { [r.id]: v } } })} />
             </Row>
           ))}
-          <Row label="Wait for an answer" hint="Then it’s a no. Lines started before a change wait at most as long as they were started with.">
+          <Row label="Wait for an answer" hint="Then it’s a no. Lines already running wait no longer than they started with.">
             <select
               aria-label="Minutes to wait for an answer"
               className="field !h-9 !w-[120px]"
@@ -55,11 +55,11 @@ export function LimitsTab() {
               ))}
             </select>
           </Row>
-        </div>
+        </Group>
       </Section>
 
-      <Section title="Usage" hint="Claude Code (on a plan) and Codex report how much of their 5-hour and weekly limits you’ve used. Activity shows each sign-in; each line shows its own in its header.">
-        <Row label="Offer the handover at" hint="Until then, an agent’s own “close to your limit” notes stay quiet, and one model running out (Fable, say) switches the line to the next best model instead. With automatic hand-over (Setup) it just happens.">
+      <Section title="Usage" hint="Claude Code (on a plan) and Codex report how much of their 5-hour and weekly limits you’ve used. See it per sign-in in Activity, and per line in its header.">
+        <Row label="Offer the handover at" hint="Until then, an agent’s “close to your limit” notes stay quiet, and if one model runs out the line switches to the next best. With automatic handover on (Setup), it happens by itself.">
           <select
             aria-label="Offer the handover at"
             className="field !h-9 !w-[120px]"
@@ -95,12 +95,12 @@ function BudgetSection() {
   return (
     <Section
       title="Daily spending cap"
-      hint="For paid API use: Claude Code lines on an API key (not a plan), and what OpenCode records for paid providers. At 80% you get a heads-up; at the cap, Switchboard stops the lines that are spending until you raise it. Subscriptions and local models never count."
+      hint="Counts paid API use: Claude Code on an API key, and OpenCode on paid providers. Plans and local models don’t count. At 80% you get a heads-up; at the cap, lines that are spending stop until you raise it."
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block">
-            <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">Cap per day (US dollars)</span>
+            <span className="mb-1.5 block text-ui font-medium text-fog">Cap per day (USD)</span>
             <input
               className="field !w-[160px] tabular-nums"
               inputMode="decimal"
@@ -115,7 +115,7 @@ function BudgetSection() {
             Save
           </button>
         </div>
-        <p className="text-[0.8125rem] text-fog" aria-live="polite">
+        <p className="text-ui text-fog" aria-live="polite">
           Today so far: <span className="tabular-nums text-chalk">${o.spentToday.toFixed(2)}</span>
           {o.dailyBudget > 0 ? <span className="text-smoke"> of ${o.dailyBudget.toFixed(2)}</span> : <span className="text-smoke"> (no cap)</span>}
         </p>
@@ -203,7 +203,7 @@ function CpuSensorRow() {
             ? i.cpuTemp !== undefined
               ? `${i.cpuTemp} °C now.`
               : 'Set up, but there’s no reading right now.'
-            : 'Windows needs a driver for this one. Installs PawnIO and Libre Hardware Monitor’s sensor reader, with no window of its own. A few games with strict anti-cheat object to sensor drivers; you can remove it here.'
+            : 'Windows needs a driver to read it. Installs PawnIO and Libre Hardware Monitor’s sensor reader, which run without a window. Some anti-cheat games object to sensor drivers; remove it here if one does.'
       }
     >
       <button className="btn" disabled={busy} onClick={() => void set()}>
@@ -221,15 +221,15 @@ function ReadingsSection() {
   return (
     <div className="max-[720px]:hidden">
       <Section title="Computer readings" hint="How busy the computer is while your lines work.">
-        <div className="flex flex-col gap-5">
-          <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk, with details on click. Applies to this device only.">
+        <Group>
+          <Row label="Show in the sidebar" hint="Memory, processor, graphics and disk. Click for details. Applies to this device only.">
             <Switch label="Show computer readings in the sidebar" on={on} onChange={(v) => setUi({ resourceHud: v })} />
           </Row>
           <Row label="Show temperatures" hint="Next to the percentages.">
             <Switch label="Show temperatures" on={temps} disabled={!on} onChange={(v) => setUi({ resourceTemps: v })} />
           </Row>
           <CpuSensorRow />
-        </div>
+        </Group>
       </Section>
     </div>
   )
@@ -295,7 +295,7 @@ function MemorySection() {
   if (!m.supported)
     return (
       <Section title="Memory for agents">
-        <p className="text-[0.8125rem] text-fog">Switchboard can cap how much memory agents take on Windows. It can’t on this computer.</p>
+        <p className="text-ui text-fog">Memory caps work only on Windows.</p>
       </Section>
     )
   const used =
@@ -309,17 +309,17 @@ function MemorySection() {
       title="Memory for agents"
       hint={
         <>
-          Hard limits that Windows enforces, so a game or anything else you run keeps its room. An agent that needs more than its cap gets an out-of-memory error instead of slowing the whole computer. {!admin && ONLY_ADMIN}
+          Hard limits Windows enforces, so games and other apps keep their room. An agent that needs more than its cap gets an out-of-memory error instead of slowing the computer. {!admin && ONLY_ADMIN}
         </>
       }
     >
-      <div className="flex flex-col gap-5">
+      <Group>
         {m.sharedGb !== undefined && (
           <Row
             label="Windows and WSL together"
             hint={
               m.sharedGb
-                ? `One budget for both. WSL can grow to all of it, and lines on Windows get what WSL leaves (at least 4 GB), looked at every 10 seconds. ${sharedNow(m)}`
+                ? `One budget for both. WSL can grow into all of it; lines on Windows get what’s left (at least 4 GB), checked every 10 seconds. ${sharedNow(m)}`
                 : 'Pick a size to give lines on Windows and WSL one budget instead of the two caps below.'
             }
           >
@@ -329,7 +329,7 @@ function MemorySection() {
         {!m.sharedGb && (
           <Row
             label="Lines on Windows"
-            hint={`Every line Switchboard runs on Windows, together with the tools they start. Applies right away, also to running lines.${used ? ` ${used}` : ''}`}
+            hint={`Every line on Windows, with the tools it starts. Applies at once, to running lines too.${used ? ` ${used}` : ''}`}
           >
             <CapSelect label="Memory cap for lines on Windows" value={m.windowsGb} start={m.windowsDefaultGb} total={m.totalGb} none="No cap" disabled={!admin || busy} onChange={(v) => set({ windowsGb: v })} />
           </Row>
@@ -346,15 +346,15 @@ function MemorySection() {
             <CapSelect label="Memory for WSL" value={m.wslGb} start={m.wslDefaultGb} total={m.totalGb} none={`WSL’s own (${gb(Math.round(m.totalGb / 2))})`} disabled={!admin || busy} onChange={(v) => set({ wslGb: v })} />
           </Row>
         )}
-        <p className="max-w-[520px] text-[0.8125rem] text-fog" aria-live="polite">
+        <p className="max-w-[65ch] text-ui text-fog" aria-live="polite">
           {leftover(m)}
         </p>
         {m.problem && (
-          <p className="text-[0.8125rem] text-danger" role="alert">
+          <p className="text-ui text-danger" role="alert">
             The cap on Windows lines isn’t working: {m.problem}
           </p>
         )}
-      </div>
+      </Group>
     </Section>
   )
 }
@@ -376,11 +376,11 @@ export function ResearchTab() {
         title="Research tools"
         hint={
           <>
-            Research lines (Ctrl ⇧ R) get these MCP servers on top of the agent’s own web search, and write a report with sources. Only Research lines get them; your agents’ own settings don’t change. {!admin && ONLY_ADMIN}
+            Research lines (Ctrl ⇧ R) get these servers on top of the agent’s own web search, and write a report with sources. Your agents’ own settings don’t change. {!admin && ONLY_ADMIN}
           </>
         }
       >
-        <ul className="flex flex-col gap-5">
+        <Group as="ul">
           {r.servers.map((s) => (
             <li key={s.id}>
               <Row label={s.name} hint={`${s.what}${s.needs && s.enabled && !s.ready ? '. Add its free key below.' : ''}`}>
@@ -393,14 +393,14 @@ export function ResearchTab() {
               </Row>
             </li>
           ))}
-        </ul>
+        </Group>
       </Section>
-      <Section title="Free API keys" hint="Optional. Each unlocks more of its server. Keys stay on this computer and only go to that server, from Research lines.">
-        <div className="flex flex-col gap-5">
+      <Section title="Free API keys" hint="Optional; each unlocks more of its server. Keys stay on this computer and go only to their server.">
+        <Group>
           {KEYS.map((k) => (
             <KeyRow key={k.id} k={k} set={r.keys[k.id]} disabled={!admin} />
           ))}
-        </div>
+        </Group>
       </Section>
     </>
   )
@@ -415,7 +415,7 @@ function KeyRow({ k, set, disabled }: { k: (typeof KEYS)[number]; set: boolean; 
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={`key-${k.id}`} className="text-[0.8125rem] text-chalk">
+      <label htmlFor={`key-${k.id}`} className="text-ui text-chalk">
         {k.name} <span className="text-fog">· {k.adds}</span>
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -438,7 +438,7 @@ function KeyRow({ k, set, disabled }: { k: (typeof KEYS)[number]; set: boolean; 
             Remove
           </button>
         )}
-        <a className="text-[0.78125rem] text-fog underline decoration-rail-2 underline-offset-2 hover:text-chalk" href={k.get} target="_blank" rel="noreferrer">
+        <a className="text-ui text-fog underline decoration-rail-2 underline-offset-2 hover:text-chalk" href={k.get} target="_blank" rel="noreferrer">
           Get a key
         </a>
       </div>

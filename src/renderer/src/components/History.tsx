@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ArrowLeft, History as HistoryIcon, Search, SquareTerminal, X } from 'lucide-react'
 import type { HistoryHit, HistoryPage } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -8,6 +8,7 @@ import { ago } from '@/lib/platform'
 import { showSession, useStore } from '@/lib/store'
 import { useTabTrap } from '@/lib/tabTrap'
 import { ChatsPane } from './Chats'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -23,14 +24,14 @@ export function History() {
   return (
     <AnimatePresence>
       {query !== null && (
-        <motion.div
+        <m.div
           className="fixed inset-0 z-40 flex items-stretch justify-center bg-[var(--sb-overlay)] backdrop-blur-[2px] sm:items-start sm:p-8 sm:pt-[8vh] split:!items-stretch split:!p-0"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.12 } }}
           onMouseDown={(e) => e.target === e.currentTarget && close()}
         >
-          <motion.div
+          <m.div
             role="dialog"
             aria-modal="true"
             aria-label="Search history"
@@ -43,19 +44,21 @@ export function History() {
             <div className="flex items-center gap-1 border-b border-rail px-3 pt-2 sm:px-4" role="tablist" aria-label="History">
               {(
                 [
-                  ['chats', 'Chats', 'Past Claude Code and Codex conversations'],
+                  ['chats', 'Chats', 'Past agent chats'],
                   ['output', 'Line output', 'Everything your lines printed']
                 ] as const
               ).map(([t, label, hint]) => (
-                <button key={t} role="tab" aria-selected={tab === t} title={hint} className="history-tab" onClick={() => setTab(t)}>
-                  {label}
-                </button>
+                <Tip key={t} label={hint}>
+                  <button role="tab" aria-selected={tab === t} className="history-tab" onClick={() => setTab(t)}>
+                    {label}
+                  </button>
+                </Tip>
               ))}
             </div>
             <TabTrap />
             {tab === 'chats' ? <ChatsPane key="chats" initial={query} close={close} /> : <Search_ key="output" initial={query} close={close} />}
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   )
@@ -144,7 +147,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search every line’s output"
           aria-label="Search history"
-          className="h-[54px] min-w-0 flex-1 bg-transparent text-[0.9375rem] text-chalk outline-none placeholder:text-smoke"
+          className="h-[54px] min-w-0 flex-1 bg-transparent text-body text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
             if (e.key === 'Escape') close()
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(flat.length - 1, i + 1)))
@@ -194,7 +197,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
             </section>
           ))
         )}
-        {more && <p className="px-3 py-3 text-[0.75rem] text-smoke">Showing the newest matches. Add a word to narrow it down.</p>}
+        {more && <p className="px-3 py-3 text-meta text-smoke">Showing the newest matches. Add a word to narrow it down.</p>}
       </div>
     </>
   )
@@ -202,7 +205,7 @@ function Search_({ initial, close }: { initial: string; close: () => void }) {
 
 function GroupHead({ hit, person }: { hit: HistoryHit; person?: string }) {
   return (
-    <div className="flex items-baseline gap-2 px-3 pt-2 pb-1 text-[0.75rem]">
+    <div className="flex items-baseline gap-2 px-3 pt-2 pb-1 text-meta">
       <span className="truncate font-medium text-chalk">{hit.title}</span>
       <span className="text-fog">@{hit.name}</span>
       <span className="truncate text-smoke">
@@ -230,7 +233,7 @@ function Empty({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-8 py-14 text-center">
       <span className="mb-3 text-smoke">{icon}</span>
-      <p className="max-w-[360px] text-[0.84375rem] leading-relaxed text-fog">{children}</p>
+      <p className="max-w-[360px] text-body leading-relaxed text-fog">{children}</p>
     </div>
   )
 }
@@ -259,7 +262,7 @@ function Reader({ page, line, terms, back, close }: { page: HistoryPage; line: n
         <button className="icon-btn" aria-label="Back to results" onClick={back} autoFocus>
           <ArrowLeft size={16} />
         </button>
-        <span className="min-w-0 flex-1 truncate text-[0.84375rem] font-medium">{page.title}</span>
+        <span className="min-w-0 flex-1 truncate text-body font-medium">{page.title}</span>
         {live && (
           <button className="btn !h-8" onClick={() => (close(), showSession(live.id))}>
             <SquareTerminal size={14} /> Open line
@@ -269,7 +272,7 @@ function Reader({ page, line, terms, back, close }: { page: HistoryPage; line: n
           <X size={16} />
         </button>
       </div>
-      <div ref={ref} className="min-h-0 flex-1 overflow-auto bg-screen py-3 font-[family-name:var(--font-term)] text-[0.78125rem] leading-[1.55]">
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto bg-screen py-3 font-[family-name:var(--font-term)] text-ui leading-[1.55]">
         {page.lines.map((l, i) => {
           const n = page.from + i
           return (

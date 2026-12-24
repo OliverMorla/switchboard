@@ -43,7 +43,7 @@ mac:
   hardenedRuntime: true
   # Signed when CSC_LINK is set, then notarized with APPLE_ID... or APPLE_API_KEY... (docs/signing.md).
   extendInfo:
-    NSMicrophoneUsageDescription: Switchboard uses the microphone only while you hold the dictation key.
+    NSMicrophoneUsageDescription: Switchboard uses the microphone while you dictate, and to listen for the wake word when you turn it on.
 npmRebuild: false
 # Makes node-pty's spawn-helper executable and ad-hoc signs unsigned Mac builds.
 afterPack: scripts/after-pack.cjs

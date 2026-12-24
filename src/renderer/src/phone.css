@@ -90,6 +90,18 @@
    corners and icons stay put, as in a native app: Tailwind's spacing scale is pinned to px here, so a
    `px-4` is 16 px at any text size, the same as on the desktop. */
 @media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  /* The type scale one step up (styles.css): 16 px for every label and sentence at the default size.
+     :root, as in styles.css, so these win. */
+  :root {
+    --sb-fs-tag: 0.75rem;
+    --sb-fs-meta: 0.875rem;
+    --sb-fs-ui: 1rem;
+    --sb-fs-body: 1rem;
+    --sb-fs-title: 1.0625rem;
+    --sb-fs-h2: 1.25rem;
+    --sb-fs-h1: 1.5rem;
+    --sb-fs-display: 1.75rem;
+  }
   html {
     font-size: min(calc(100% * var(--text-scale, 1)), 32px);
     --spacing: 4px;
@@ -323,7 +335,7 @@ html[data-kb] {
     background-position: 0 0;
   }
 }
-@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+@media (forced-colors: active) {
   .shine {
     color: var(--color-fog);
     background: none;
@@ -621,7 +633,6 @@ html[data-motion='off'] .shine {
     font-size: 1rem;
   }
   .settings > div {
-    zoom: 1.12;
     position: static;
     padding-bottom: env(safe-area-inset-bottom);
   }
@@ -632,6 +643,20 @@ html[data-motion='off'] .shine {
     width: 40px;
     height: 40px;
     background: var(--color-panel);
+  }
+}
+/* A switch the size of iOS's, for a thumb. */
+@media (max-width: 720px), (pointer: coarse) and (max-height: 500px) and (max-width: 1000px) {
+  .switch {
+    width: 52px;
+    height: 32px;
+  }
+  .switch > span {
+    width: 24px;
+    height: 24px;
+  }
+  .switch[aria-checked='true'] > span {
+    transform: translateX(20px);
   }
 }
 /* Sideways there's room for the list of settings beside them. */

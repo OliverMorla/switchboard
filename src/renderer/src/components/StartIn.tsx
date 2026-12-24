@@ -4,6 +4,7 @@ import { useProjectList } from '@/lib/lines'
 import { desktop } from '@/lib/platform'
 import { setStartIn, useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
+import { Tip } from './ui/tooltip'
 
 /**
  * "Start in" row: home, General (questions and research, no project), the most recent projects, or a folder. The chosen chip lights up
@@ -38,7 +39,7 @@ export function StartInPicker({ limit = 5, scroll = false }: { limit?: number; s
         <House size={12} />
         Home
       </Chip>
-      <Chip on={general} onClick={() => setStartIn({ kind: 'general' })} title="Questions and research that aren't about a project">
+      <Chip on={general} onClick={() => setStartIn({ kind: 'general' })} title="Questions outside a project">
         <MessageCircle size={12} />
         General
       </Chip>
@@ -71,8 +72,10 @@ export function StartInPicker({ limit = 5, scroll = false }: { limit?: number; s
 
 function Chip({ on, onClick, title, children }: { on: boolean; onClick?: () => void; title?: string; children: ReactNode }) {
   return (
-    <button role="radio" aria-checked={on} className="chip" title={title} onClick={onClick}>
-      {children}
-    </button>
+    <Tip label={title}>
+      <button role="radio" aria-checked={on} className="chip" onClick={onClick}>
+        {children}
+      </button>
+    </Tip>
   )
 }

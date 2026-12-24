@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, Info, X } from 'lucide-react'
 import type { TailnetWarning } from '@shared/protocol'
 import { openOutside } from '@/lib/platform'
+import { Tip } from './ui/tooltip'
 
 const KEY = 'sb.tailnetDismissed'
 
@@ -35,7 +36,7 @@ export function TailnetWarnings({ warnings }: { warnings: TailnetWarning[] }) {
       {shown.map((w) => {
         const Icon = w.level === 'info' ? Info : AlertTriangle
         return (
-          <li key={w.id} className="flex items-start gap-2 text-[0.75rem] leading-snug">
+          <li key={w.id} className="flex items-start gap-2 text-meta leading-snug">
             <Icon size={13} aria-hidden className={`mt-0.5 flex-none ${w.level === 'error' ? 'text-danger' : w.level === 'warn' ? 'text-flame-ink' : 'text-fog'}`} />
             <span className="min-w-0 flex-1 text-fog">
               <span className="sr-only">{w.level === 'error' ? 'Problem: ' : w.level === 'warn' ? 'Warning: ' : 'Note: '}</span>
@@ -50,16 +51,18 @@ export function TailnetWarnings({ warnings }: { warnings: TailnetWarning[] }) {
               )}
             </span>
             {w.level === 'info' && (
-              <button className="icon-btn !h-6 !w-6 flex-none" aria-label="Dismiss this note" title="Dismiss" onClick={() => hide(w.id)}>
-                <X size={11} />
-              </button>
+              <Tip label="Dismiss">
+                <button className="icon-btn !h-6 !w-6 flex-none" aria-label="Dismiss this note" onClick={() => hide(w.id)}>
+                  <X size={11} />
+                </button>
+              </Tip>
             )}
           </li>
         )
       })}
       {relevant.length > shown.length && (
         <li>
-          <button className="pl-[21px] text-[0.71875rem] text-smoke hover:text-chalk" onClick={() => setAll(true)}>
+          <button className="pl-[21px] text-meta text-smoke hover:text-chalk" onClick={() => setAll(true)}>
             {relevant.length - shown.length} more from Tailscale…
           </button>
         </li>

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { AudioLines, ChevronLeft, Mic, MoreHorizontal, Play, RotateCcw } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -38,7 +38,7 @@ export function Line({ id, onBack }: { id: string; onBack: () => void }) {
   }
   const ended = s.state === 'exited'
   return (
-    <motion.main
+    <m.main
       className="absolute inset-y-0 right-0 z-20 flex flex-col bg-panel pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]"
       // Voice takes the whole screen, also sideways: in a car you only glance at it.
       style={{ left: call ? 0 : 'var(--list-w)' }}
@@ -53,8 +53,8 @@ export function Line({ id, onBack }: { id: string; onBack: () => void }) {
           <ChevronLeft size={26} />
         </button>
         <div className="min-w-0 flex-1 py-1.5">
-          <h1 className="truncate text-[1.0625rem] leading-[1.375rem] font-semibold tracking-[-0.012em]">{s.title}</h1>
-          <p className="flex items-center gap-1.5 text-[0.875rem] leading-[1.25rem] text-smoke">
+          <h1 className="truncate text-title leading-[1.375rem] font-semibold tracking-[-0.012em]">{s.title}</h1>
+          <p className="flex items-center gap-1.5 text-body leading-[1.25rem] text-smoke">
             <Mark s={s} />
             <span className="min-w-0 truncate">
               @{s.name}, {status(s)}
@@ -79,7 +79,7 @@ export function Line({ id, onBack }: { id: string; onBack: () => void }) {
         </button>
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col" inert={call}>
-        {view === 'chat' && <h2 className="sr-only">Conversation</h2>}
+        {view === 'chat' && <h2 className="sr-only">Chat</h2>}
         {view === 'chat' ? <Chat key={id} s={s} onTerminal={() => setView('terminal')} /> : <Terminal s={s} />}
         <Bar s={s} />
         {view === 'chat' && !ended && <Composer key={`c-${id}`} s={s} />}
@@ -87,7 +87,7 @@ export function Line({ id, onBack }: { id: string; onBack: () => void }) {
       </div>
       <AnimatePresence>{call && <VoiceCall s={s} onClose={() => setCall(false)} />}</AnimatePresence>
       <LineActions id={more ? id : null} onClose={() => setMore(false)} view={chats ? view : undefined} onView={setView} />
-    </motion.main>
+    </m.main>
   )
 }
 
@@ -102,16 +102,16 @@ function Bar({ s }: { s: SessionInfo }) {
   if (!ended && !limit && !declined) return null
   return (
     <div className={`flex flex-none items-center gap-3 px-5 pt-3 ${ended ? 'pb-[calc(16px+var(--safe-b))]' : 'pb-2'}`} role="status">
-      <p className="min-w-0 flex-1 text-[0.9375rem] leading-snug break-words hyphens-auto text-fog">
+      <p className="min-w-0 flex-1 text-body leading-snug break-words hyphens-auto text-fog">
         {ended ? (s.paused ? (s.restored ? 'Paused when Switchboard restarted' : 'Paused. Its memory is free again.') : s.restored ? 'Stopped when Switchboard restarted' : 'This line has ended') : limit ? `@${s.name} ${limitLabel(limit)}` : `@${s.name} declined`}
       </p>
       {declined && (
-        <button className="min-h-11 rounded-full px-3 text-[0.9375rem] text-fog" onClick={() => hub.dismissLimit(s.id)}>
+        <button className="min-h-11 rounded-full px-3 text-body text-fog" onClick={() => hub.dismissLimit(s.id)}>
           Dismiss
         </button>
       )}
       <button
-        className="flex min-h-11 flex-none items-center gap-2 rounded-full bg-flame px-5 text-[0.9375rem] font-medium text-on-flame transition-transform active:scale-[0.97]"
+        className="flex min-h-11 flex-none items-center gap-2 rounded-full bg-flame px-5 text-title font-medium text-on-flame transition-transform active:scale-[0.97]"
         onClick={() => (ended ? (s.resumable ? hub.resume(s.id) : hub.restart(s.id)) : limit?.switchTo ? hub.switchModel(s.id) : hub.continueTo(s.id, (limit?.next ?? declined)!.name))}
       >
         {ended ? (

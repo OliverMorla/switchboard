@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ChevronLeft, ChevronRight, Download, Trash2, X } from 'lucide-react'
 import type { Shot } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -18,7 +18,7 @@ export function Shots() {
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <m.div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -26,7 +26,7 @@ export function Shots() {
           onMouseDown={(e) => e.target === e.currentTarget && close()}
         >
           <Viewer sessionId={open.sessionId} first={open.shotId} close={close} />
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   )
@@ -57,7 +57,7 @@ function Viewer({ sessionId, first, close }: { sessionId: string; first?: string
   const url = shotUrl(sessionId, shot, ticket)
 
   return (
-    <motion.div
+    <m.div
       role="dialog"
       aria-modal="true"
       aria-label={`Screenshots from @${s.name}`}
@@ -69,8 +69,8 @@ function Viewer({ sessionId, first, close }: { sessionId: string; first?: string
     >
       <div className="flex h-12 flex-none items-center gap-3 px-3 sm:px-1">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13.5px] font-medium text-chalk">{shot.caption || (shot.source === 'screen' ? 'Screen' : shot.source)}</div>
-          <div className="truncate text-[12px] text-fog">
+          <div className="truncate text-body font-medium text-chalk">{shot.caption || (shot.source === 'screen' ? 'Screen' : shot.source)}</div>
+          <div className="truncate text-meta text-fog">
             @{s.name} · {ago(shot.at) === 'now' ? 'just now' : `${ago(shot.at)} ago`} · {i + 1} of {shots.length}
           </div>
         </div>
@@ -86,7 +86,7 @@ function Viewer({ sessionId, first, close }: { sessionId: string; first?: string
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.img
+          <m.img
             key={shot.id}
             src={url}
             alt={shot.caption ?? `Screenshot from @${s.name}`}
@@ -118,6 +118,6 @@ function Viewer({ sessionId, first, close }: { sessionId: string; first?: string
           ))}
         </div>
       )}
-    </motion.div>
+    </m.div>
   )
 }

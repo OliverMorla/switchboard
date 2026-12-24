@@ -110,7 +110,7 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
             <ArrowLeft size={16} />
           </button>
         )}
-        <h2 id={title} className={`${back ? '' : 'pl-2 sm:pl-3'} min-w-0 flex-1 text-[1.0625rem] font-semibold tracking-[-0.015em]`}>
+        <h2 id={title} className={`${back ? '' : 'pl-2 sm:pl-3'} min-w-0 flex-1 text-h2 font-semibold tracking-[-0.015em]`}>
           {result ? 'What was deleted' : back ? 'Delete for good' : 'Delete chat for good'}
         </h2>
         <button className="icon-btn phone:!size-11" aria-label="Close" autoFocus={!back} disabled={busy} onClick={close}>
@@ -118,7 +118,7 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-5 text-[0.84375rem] leading-relaxed sm:px-6 phone:text-[1rem]">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-5 text-body leading-relaxed sm:px-6">
         {result ? (
           <>
             <p className="text-chalk" role="status">
@@ -136,7 +136,7 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
               ) : (
                 <p>
                   <span className="line-clamp-2 break-words text-chalk">{chat.title}</span>
-                  <span className="block text-[0.78125rem] text-fog phone:text-[0.875rem]">{about}</span>
+                  <span className="block text-ui text-fog">{about}</span>
                 </p>
               )}
               {more && (
@@ -206,7 +206,7 @@ export function DeleteChat({ chat, project, only, back, close, done }: { chat: C
           </button>
         ) : (
           <>
-            <p role="status" className="min-w-[180px] flex-1 empty:hidden phone:basis-full text-[0.8125rem] text-fog phone:text-[0.875rem]">{count ? `You can’t undo this, or resume ${count === 1 ? 'it' : 'them'}.` : line && scope === 'chat' ? `${working ? 'It’s working now, and this stops it. ' : ''}Nothing is deleted yet.` : ''}</p>
+            <p role="status" className="min-w-[180px] flex-1 empty:hidden phone:basis-full text-ui text-fog">{count ? `You can’t undo this, or resume ${count === 1 ? 'it' : 'them'}.` : line && scope === 'chat' ? `${working ? 'It’s working now, and this stops it. ' : ''}Nothing is deleted yet.` : ''}</p>
             <button ref={cancel} className="btn btn-ghost !h-9 phone:!h-11 phone:flex-1 sm:ml-auto" disabled={busy} onClick={leave}>
               Cancel
             </button>
@@ -234,7 +234,7 @@ function Choice({ on, pick, name, hint }: { on: boolean; pick: () => void; name:
       <input type="radio" name="delete-scope" className="mt-1 size-4 flex-none accent-[var(--color-flame)]" checked={on} onChange={pick} />
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 break-words text-chalk">{name}</span>
-        <span className="block text-[0.78125rem] text-fog phone:text-[0.875rem]">{hint}</span>
+        <span className="block text-ui text-fog">{hint}</span>
       </span>
     </label>
   )
@@ -244,7 +244,7 @@ function Entry({ x }: { x: DeleteEntry }) {
   return (
     <span className="min-w-0 flex-1">
       <span className="block truncate text-chalk">{x.title}</span>
-      <span className="block text-[0.78125rem] text-fog phone:text-[0.875rem]">{x.why ?? `${x.label}, ${size(x.size)}, ${when(x.at)}`}</span>
+      <span className="block text-ui text-fog">{x.why ?? `${x.label}, ${size(x.size)}, ${when(x.at)}`}</span>
     </span>
   )
 }
@@ -277,7 +277,7 @@ function Entries({ title, list, total = list.length, empty }: { title: string; l
 
 function Notes({ list }: { list: string[] }) {
   return (
-    <div className="text-[0.8125rem] text-fog phone:text-[0.875rem]">
+    <div className="text-ui text-fog">
       <h3 className="mb-1 font-medium text-chalk">What this doesn’t delete</h3>
       <ul className="flex list-disc flex-col gap-1 pl-4">
         <li>What Anthropic, OpenAI or another provider keeps. This removes the copies on this computer.</li>

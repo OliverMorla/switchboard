@@ -1,11 +1,17 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion, useDragControls } from 'motion/react'
+import { AnimatePresence, m, useDragControls } from 'motion/react'
 import { keepTab } from '@/lib/tabTrap'
+import { MotionGroup } from '../ui/motion'
 
 /** A bottom sheet: drag it down by its top, tap outside, or press Escape to put it away. */
 export function Sheet({ open, onClose, title, children, hideTitle = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; hideTitle?: boolean }) {
-  return createPortal(<AnimatePresence>{open && <Panel onClose={onClose} title={title} hideTitle={hideTitle} children={children} />}</AnimatePresence>, document.body)
+  return createPortal(
+    <MotionGroup group="overlays">
+      <AnimatePresence>{open && <Panel onClose={onClose} title={title} hideTitle={hideTitle} children={children} />}</AnimatePresence>
+    </MotionGroup>,
+    document.body
+  )
 }
 
 function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; title: string; children: ReactNode; hideTitle: boolean }) {
@@ -31,14 +37,14 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
   }, [])
   return (
     <div className="fixed inset-0 z-50">
-      <motion.div className="absolute inset-0 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onClick={onClose} />
-      <motion.div
+      <m.div className="absolute inset-0 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onClick={onClose} />
+      <m.div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[28px] bg-raise text-[1rem] outline-none split:mx-auto split:max-w-[720px]"
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-[28px] bg-raise text-body outline-none split:mx-auto split:max-w-[720px]"
         initial={{ y: '100%' }}
         animate={{ y: 0 }}
         exit={{ y: '100%' }}
@@ -55,7 +61,7 @@ function Panel({ onClose, title, children, hideTitle }: { onClose: () => void; t
           <h2 className={hideTitle ? 'sr-only' : 'pt-4 split:pt-2.5 text-[length:min(1.25rem,36px)] leading-tight font-semibold tracking-[-0.015em]'}>{title}</h2>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-[calc(20px+var(--safe-b))]">{children}</div>
-      </motion.div>
+      </m.div>
     </div>
   )
 }
@@ -71,7 +77,7 @@ export function SheetRow({ icon, children, hint, onClick, checked, disabled, dan
     >
       {icon && <span className={`grid w-6 flex-none place-items-center ${danger ? '' : 'text-fog'}`}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint && <span className="max-w-[45%] flex-none truncate text-[0.875rem] text-smoke">{hint}</span>}
+      {hint && <span className="max-w-[45%] flex-none truncate text-body text-smoke">{hint}</span>}
     </button>
   )
 }

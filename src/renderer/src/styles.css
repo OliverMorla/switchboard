@@ -58,6 +58,35 @@
   --color-input: var(--sb-rail);
   --color-ring: var(--sb-flame);
 
+  /* ── Type scale ── One role per step, named for its job. The desktop is a dense app window (13 px UI, 14 px
+     reading text, as Linear and VS Code); a phone gets the same roles one step up (16 px UI and reading text,
+     phone.css), in rem so they follow the system's text size. Use these, never a text-[13px]. Headings are fixed
+     sizes, not fluid: this is app UI (heading-sizes skill, section 1).
+       tag      11 / 12   counters, kbd, inline tags
+       meta     12 / 14   hints under a label, timestamps, captions
+       ui       13 / 16   labels, buttons, fields, list rows (the default)
+       body     14 / 16   sentences and paragraphs
+       title    15 / 17   h3, a card's or row group's name
+       h2       17 / 20   a Settings section, a dialog's title
+       h1       20 / 24   a view's title
+       display  28 / 28   a whole-screen moment (pairing, who's working) */
+  --text-tag: var(--sb-fs-tag);
+  --text-tag--line-height: 1.35;
+  --text-meta: var(--sb-fs-meta);
+  --text-meta--line-height: 1.5;
+  --text-ui: var(--sb-fs-ui);
+  --text-ui--line-height: 1.5;
+  --text-body: var(--sb-fs-body);
+  --text-body--line-height: 1.6;
+  --text-title: var(--sb-fs-title);
+  --text-title--line-height: 1.4;
+  --text-h2: var(--sb-fs-h2);
+  --text-h2--line-height: 1.3;
+  --text-h1: var(--sb-fs-h1);
+  --text-h1--line-height: 1.25;
+  --text-display: var(--sb-fs-display);
+  --text-display--line-height: 1.15;
+
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-term: 'JetBrains Mono Variable', 'Cascadia Code', 'SF Mono', ui-monospace, monospace;
 
@@ -97,6 +126,20 @@
   /* The primary fill, for anything that should look like the primary button. */
   --flame: linear-gradient(180deg, var(--sb-primary-from), var(--sb-primary-to));
 
+  --sb-switch-off: var(--color-neutral-200);
+  --sb-switch-edge: var(--color-neutral-400);
+  --sb-switch-edge-hover: var(--color-neutral-500);
+  --sb-switch-knob: var(--color-neutral-600);
+
+  --sb-fs-tag: 0.6875rem;
+  --sb-fs-meta: 0.75rem;
+  --sb-fs-ui: 0.8125rem;
+  --sb-fs-body: 0.875rem;
+  --sb-fs-title: 0.9375rem;
+  --sb-fs-h2: 1.0625rem;
+  --sb-fs-h1: 1.25rem;
+  --sb-fs-display: 1.75rem;
+
   --titlebar: 44px;
   --rail-w: 264px;
   --wco-right: 0px;
@@ -130,6 +173,10 @@
   --sb-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.8);
   --sb-shadow-lg: 0 40px 100px -30px rgb(0 0 0 / 0.85);
   --sb-overlay: rgb(0 0 0 / 0.6);
+  --sb-switch-off: var(--color-neutral-800);
+  --sb-switch-edge: var(--color-neutral-600);
+  --sb-switch-edge-hover: var(--color-neutral-500);
+  --sb-switch-knob: var(--color-neutral-400);
 }
 :root[data-platform='win32'] {
   --wco-right: 140px;
@@ -186,8 +233,8 @@ body {
   background: var(--color-panel);
   color: var(--color-chalk);
   font-family: var(--font-sans);
-  font-size: 0.84375rem;
-  line-height: 1.45;
+  font-size: var(--text-ui);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   font-feature-settings: 'cv11', 'ss01', 'ss03';
   letter-spacing: -0.006em;
@@ -199,6 +246,11 @@ body {
 input,
 textarea {
   user-select: text;
+}
+/* Headings break evenly and never run out of their box (a long project name in a title). */
+:is(h1, h2, h3, h4):not(.truncate) {
+  text-wrap: balance;
+  overflow-wrap: break-word;
 }
 
 * {
@@ -221,7 +273,7 @@ textarea {
 
 /* Quiet label for small headings and metadata. */
 .label {
-  font-size: 0.75rem;
+  font-size: var(--text-meta);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--color-smoke);
@@ -234,12 +286,77 @@ textarea {
   height: 17px;
   padding: 0 6px;
   border-radius: 5px;
-  font-size: 0.65625rem;
+  font-size: var(--text-tag);
   font-weight: 500;
   line-height: 1;
   color: var(--color-fog);
   background: var(--color-raise-2);
   box-shadow: inset 0 0 0 1px var(--color-rail);
+}
+
+/* ── Switch ── On is the accent track (orange here, black or white on a phone) with the knob in the colour made
+   to read on it; off is a neutral track with an edge and a dark knob. Measured: knob against track at least 4.5:1
+   in both states and themes, the off edge and knob at least 3:1 against the panel. */
+.switch {
+  --track: var(--sb-switch-off);
+  --knob: var(--sb-switch-knob);
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--sb-switch-edge);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out-strong),
+    box-shadow 160ms var(--ease-out-strong);
+}
+.switch > span {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--knob);
+  transition:
+    transform 200ms var(--ease-out-strong),
+    background-color 160ms var(--ease-out-strong);
+}
+.switch[aria-checked='true'] {
+  --track: var(--color-flame);
+  --knob: var(--color-on-flame);
+  box-shadow: none;
+}
+.switch[aria-checked='true'] > span {
+  transform: translateX(16px);
+}
+.switch:not(:disabled):hover {
+  --sb-switch-edge: var(--sb-switch-edge-hover);
+}
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.switch:focus-visible {
+  outline: 2px solid var(--color-flame);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch > span {
+    transition: none;
+  }
+}
+html[data-motion='off'] :is(.switch, .switch > span) {
+  transition: none;
+}
+
+/* Settings parts one after another: space first, then a hairline. */
+.settings-section + .settings-section {
+  border-top: 1px solid var(--color-rail);
 }
 
 .drag {
@@ -335,7 +452,7 @@ textarea {
   align-items: center;
   gap: 2px;
   font-family: var(--font-sans);
-  font-size: 0.65625rem;
+  font-size: var(--text-tag);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--color-smoke);
@@ -597,12 +714,6 @@ textarea {
     transform: translateX(290%);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .browser-progress::after {
-    width: 100%;
-    animation: none;
-  }
-}
 :root[data-motion='off'] .browser-progress::after {
   width: 100%;
   animation: none;
@@ -614,7 +725,7 @@ textarea {
   left: 4px;
   padding: 8px 10px;
   border-radius: 8px;
-  font-size: 0.75rem;
+  font-size: var(--text-meta);
   line-height: 1.4;
   color: var(--color-danger);
   background: var(--color-screen);
@@ -717,7 +828,7 @@ textarea {
   padding: 0 12px;
   border-radius: 8px;
   font-weight: 500;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui);
   color: var(--color-chalk);
   background: var(--color-raise-2);
   box-shadow: inset 0 0 0 1px var(--color-rail-2);
@@ -781,10 +892,8 @@ textarea {
   opacity: 0.9;
   transform: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .btn-primary {
-    transition: none;
-  }
+html[data-motion='off'] .btn-primary {
+  transition: none;
 }
 .btn-ghost {
   background: transparent;
@@ -801,13 +910,15 @@ textarea {
 
 .field {
   width: 100%;
+  /* A field in a row with a button shrinks instead of pushing the row out of its box. */
+  min-width: 0;
   height: 34px;
   padding: 0 11px;
   border-radius: 8px;
   background: var(--color-screen);
   color: var(--color-chalk);
   box-shadow: inset 0 0 0 1px var(--color-rail);
-  font-size: 0.8125rem;
+  font-size: var(--text-ui);
   outline: none;
   transition: box-shadow 120ms ease;
 }
@@ -818,7 +929,7 @@ textarea {
 }
 .field.mono {
   font-family: var(--font-term);
-  font-size: 0.78125rem;
+  font-size: var(--text-ui);
 }
 textarea.field {
   height: auto;
@@ -883,12 +994,12 @@ textarea.field {
   height: 44px;
   padding: 0;
   border: 0;
-  font-size: 0.84375rem;
+  font-size: var(--text-body);
 }
 [cmdk-item].branch-row {
   height: 34px;
   gap: 10px;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui);
 }
 [cmdk-item].branch-row[data-disabled='true'] {
   cursor: default;
@@ -974,7 +1085,7 @@ textarea.field {
   max-width: 220px;
   padding: 0 11px;
   border-radius: 999px;
-  font-size: 0.78125rem;
+  font-size: var(--text-ui);
   white-space: nowrap;
   color: var(--color-fog);
   background: color-mix(in oklab, var(--color-raise) 70%, transparent);
@@ -1018,7 +1129,7 @@ textarea.field {
   height: 28px;
   padding: 0 8px;
   border-radius: 8px;
-  font-size: 0.78125rem;
+  font-size: var(--text-ui);
   white-space: nowrap;
   color: var(--color-smoke);
   transition: color 150ms ease;
@@ -1055,7 +1166,7 @@ textarea.field {
     inset 0 0 0 1px var(--color-rail-2);
   font-family: var(--font-sans);
   font-stretch: 87.5%;
-  font-size: 0.75rem;
+  font-size: var(--text-meta);
   color: var(--color-chalk);
 }
 .keybar button[data-on='true'] {
@@ -1070,7 +1181,7 @@ textarea.field {
   padding: 0 6px;
   border-radius: 6px;
   font-family: var(--font-term);
-  font-size: 0.71875rem;
+  font-size: var(--text-meta);
   color: color-mix(in oklab, var(--lamp, var(--color-flame)) 70%, var(--color-chalk));
   background: color-mix(in oklab, var(--lamp, var(--color-flame)) 9%, transparent);
   transition: background 120ms ease;
@@ -1097,7 +1208,7 @@ textarea.field {
   padding: 0 7px;
   border-radius: 7px;
   font-family: var(--font-term);
-  font-size: 0.71875rem;
+  font-size: var(--text-meta);
   color: var(--color-fog);
   transition: background 120ms ease, color 120ms ease;
 }
@@ -1112,15 +1223,16 @@ textarea.field {
   display: inline-grid;
   place-items: center;
   border-radius: 999px;
-  font-size: 0.65625rem;
+  font-size: var(--text-tag);
   color: var(--color-on-flame);
   background: var(--color-flame);
 }
 .git-m { color: var(--color-flame); }
 .git-a, .git-new { color: var(--color-success); }
 .git-d { color: var(--color-danger); }
-.git-r, .git-c { color: var(--color-sky-500); }
-.git-u { color: var(--color-violet-500); }
+/* Renamed and copied files are quiet; a conflict (U) is the danger colour. Neutral and the two accents only. */
+.git-r, .git-c { color: var(--color-fog); }
+.git-u { color: var(--color-danger); }
 
 .pane-bar {
   flex: none;
@@ -1201,7 +1313,7 @@ textarea.field {
   position: relative;
   height: 34px;
   padding: 0 10px;
-  font-size: 0.8125rem;
+  font-size: var(--text-ui);
   color: var(--color-smoke);
   transition: color 150ms ease;
 }
@@ -1239,7 +1351,7 @@ textarea.field {
   border-radius: 8px;
   text-align: left;
   font-family: var(--font-term);
-  font-size: 0.75rem;
+  font-size: var(--text-meta);
   line-height: 1.5;
   color: var(--color-fog);
   white-space: pre;
@@ -1334,7 +1446,7 @@ mark {
 .glass {
   scrollbar-width: none;
   color: rgb(255 255 255 / 0.96);
-  background: rgb(22 22 22 / 0.62);
+  background: color-mix(in oklab, var(--color-neutral-900) 62%, transparent);
   -webkit-backdrop-filter: blur(22px) saturate(170%);
   backdrop-filter: blur(22px) saturate(170%);
   box-shadow:
@@ -1345,7 +1457,7 @@ mark {
 /* The stream settings sheet: the same glass, opaque enough for paragraphs of text over any window. */
 .glass-sheet {
   color: var(--color-neutral-50);
-  background: rgb(20 20 20 / 0.9);
+  background: color-mix(in oklab, var(--color-neutral-900) 90%, transparent);
   -webkit-backdrop-filter: blur(28px) saturate(160%);
   backdrop-filter: blur(28px) saturate(160%);
   box-shadow:
@@ -1369,9 +1481,25 @@ mark {
     background 120ms ease,
     transform 120ms var(--ease-out-strong);
 }
+/* Pressed: the icon shrinks, never the button. A button that shrinks under the pointer moves its own
+   edge away from it, so a press near the edge ended outside and no click happened at all. */
 .glass-btn:active {
-  transform: scale(0.92);
   background: rgb(255 255 255 / 0.16);
+}
+.glass-btn > * {
+  transition: transform 120ms var(--ease-out-strong);
+}
+.glass-btn:active > * {
+  transform: scale(0.9);
+}
+@media (hover: hover) {
+  .glass-btn:hover {
+    background: rgb(255 255 255 / 0.1);
+  }
+  .glass-btn[data-on='true']:hover {
+    background: var(--color-flame);
+    filter: brightness(1.08);
+  }
 }
 @media (max-width: 400px) {
   .glass-btn.is-stop {
@@ -1406,6 +1534,11 @@ mark {
   color: #fff;
   background: rgb(220 38 38 / 0.85);
 }
+@media (hover: hover) {
+  .glass-btn.is-stop:hover {
+    background: rgb(220 38 38);
+  }
+}
 
 /* The remote computer's pointer, drawn on the phone so it follows the finger every frame (iPad-style).
    Its centre is the hotspot. It moves every frame, so it gets its own layer up front. */
@@ -1432,20 +1565,24 @@ mark {
   background: rgb(255 255 255 / 0.85);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
 /* ── Interface: animations off ───────────────────────────────────────────── */
+/* lib/motion.ts sets these on <html> from Settings → Motion and the system's reduce-motion setting
+   (which turns everything off unless the user overrides it there), so there's no media query here.
+   1ms rather than none: what waits for an animation's end (Radix's exits) still hears it. */
 html[data-motion='off'] *,
 html[data-motion='off'] *::before,
-html[data-motion='off'] *::after {
+html[data-motion='off'] *::after,
+html[data-motion-overlays='off'] [data-mg='overlays'],
+html[data-motion-overlays='off'] [data-mg='overlays'] *,
+html[data-motion-overlays='off'] [data-mg='overlays'] *::before,
+html[data-motion-overlays='off'] [data-mg='overlays'] *::after,
+html[data-motion-tooltips='off'] .sb-tooltip,
+html[data-motion-lists='off'] [data-mg='lists'],
+html[data-motion-lists='off'] [data-mg='lists'] *,
+html[data-motion-panels='off'] [data-mg='panels'],
+html[data-motion-panels='off'] [data-mg='panels'] *,
+html[data-motion-screen='off'] [data-mg='screen'],
+html[data-motion-screen='off'] [data-mg='screen'] * {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
@@ -1461,7 +1598,7 @@ html[data-motion='off'] *::after {
   gap: 10px;
   padding: 8px 10px 8px 14px;
   border-radius: 12px;
-  font-size: 0.78125rem;
+  font-size: var(--text-ui);
   color: var(--color-chalk);
   background: var(--color-panel);
   box-shadow:
@@ -1479,7 +1616,7 @@ html[data-motion='off'] *::after {
   padding: 0 7px;
   border-radius: 7px;
   font-family: var(--font-term);
-  font-size: 0.71875rem;
+  font-size: var(--text-meta);
   color: var(--color-fog);
   transition: background 120ms ease, color 120ms ease;
 }
@@ -1772,12 +1909,12 @@ html[data-motion='off'] *::after {
   font-weight: 500;
   line-height: 1.15;
   color: #fff;
-  background: rgb(38 38 38 / 0.86);
+  background: color-mix(in oklab, var(--color-neutral-800) 86%, transparent);
   transition: transform 100ms ease-out;
 }
 .rk-key:active {
   transform: scale(0.94);
-  background: rgb(82 82 82 / 0.9);
+  background: color-mix(in oklab, var(--color-neutral-600) 90%, transparent);
 }
 .rk-key[data-on='true'] {
   color: #000;
@@ -1912,22 +2049,36 @@ html[data-motion='off'] *::after {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .touch-pad [data-key] {
-    transition: none;
-  }
-  .touch-pad [data-key][data-down='true'] {
-    transform: none;
-  }
+html:is([data-motion='off'], [data-motion-screen='off']) .touch-pad [data-key] {
+  transition: none;
+}
+html:is([data-motion='off'], [data-motion-screen='off']) .touch-pad [data-key][data-down='true'] {
+  transform: none;
 }
 
 /* ── Tooltips (components/ui/tooltip.tsx) ─────────────────────────────────── */
 .sb-tooltip {
   transform-origin: var(--radix-tooltip-content-transform-origin);
 }
-.sb-tooltip[data-state='delayed-open'],
-.sb-tooltip[data-state='instant-open'] {
+/* In after the wait; out quicker. Moving straight on to the next tooltip (instant-open) doesn't
+   animate at all, so a row of buttons reads as one label changing. Group "tooltips" in lib/motion.ts. */
+.sb-tooltip[data-state='delayed-open'] {
+  animation: sb-tooltip-in 150ms var(--ease-out-strong);
+}
+.sb-tooltip[data-state='closed'] {
+  animation: sb-tooltip-out 90ms ease-in forwards;
+}
+/* Dropdown menus (ui/dropdown-menu.tsx): in quickly from where they open; out at once. */
+.sb-menu {
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+}
+.sb-menu[data-state='open'] {
   animation: sb-tooltip-in 140ms var(--ease-out-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-menu[data-state] {
+    animation: none;
+  }
 }
 @keyframes sb-tooltip-in {
   from {
@@ -1935,8 +2086,52 @@ html[data-motion='off'] *::after {
     transform: scale(0.96);
   }
 }
+@keyframes sb-tooltip-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* ── Wake word (components/Wake.tsx) ───────────────────────────────────────── */
+/* The microphone is open: a steady dot while waiting for the word, a pulse while it hears you. */
+.wake-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-success);
+  box-shadow: 0 0 0 2px var(--color-panel);
+}
+.wake-dot[data-hearing='true'] {
+  background: var(--color-flame);
+  animation: wake-pulse 1.4s var(--ease-out-strong) infinite;
+}
+@keyframes wake-pulse {
+  0% {
+    box-shadow: 0 0 0 2px var(--color-panel), 0 0 0 2px color-mix(in oklab, var(--color-flame) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 2px var(--color-panel), 0 0 0 7px transparent;
+  }
+}
+.wake-spin {
+  animation: wake-spin 0.9s linear infinite;
+}
+@keyframes wake-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .sb-tooltip[data-state] {
+  .wake-dot[data-hearing='true'],
+  .wake-spin {
     animation: none;
   }
+}
+html[data-motion='off'] :is(.wake-dot[data-hearing='true'], .wake-spin) {
+  animation: none;
 }

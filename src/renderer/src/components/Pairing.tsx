@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import { ChevronRight, ClipboardPaste, Laptop, Monitor } from 'lucide-react'
 import { forgetBrowserToken, inviteError } from '@/lib/hubs'
 import { deviceName } from '@/lib/push'
@@ -29,28 +29,28 @@ export function Pairing({ stale }: { stale?: boolean }) {
   const pin = !!info?.pin
   return (
     <main className="flex min-h-full items-center justify-center p-6 sm:p-8">
-      <motion.div className="w-full max-w-[380px]" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
+      <m.div className="w-full max-w-[380px]" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
         <img src="./icon-192.png" alt="Switchboard" draggable={false} className="mb-8 h-14 w-14 select-none" />
         {info === undefined ? (
           <div className="h-[220px]" aria-busy="true" />
         ) : pin ? (
           <>
-            <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.03em] text-balance">Sign in to {info!.name}</h1>
-            <p className="mt-3 text-[15px] leading-relaxed text-fog">Type the PIN you set in Switchboard on {info!.name}, under Settings → Devices.</p>
+            <h1 className="text-display leading-tight font-semibold tracking-[-0.03em] text-balance">Sign in to {info!.name}</h1>
+            <p className="mt-3 text-body leading-relaxed text-fog">Type the PIN you set in Switchboard on {info!.name}, under Settings → Devices.</p>
             <PinForm name={info!.name} />
           </>
         ) : (
           <>
-            <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.03em]">{stale ? 'Pair this device again.' : 'Pair this device.'}</h1>
-            <p className="mt-3 text-[15px] leading-relaxed text-fog">
+            <h1 className="text-display leading-tight font-semibold tracking-[-0.03em]">{stale ? 'Pair this device again' : 'Pair this device'}</h1>
+            <p className="mt-3 text-body leading-relaxed text-fog">
               {stale ? 'The pairing on this device was reset. ' : ''}On the computer running Switchboard, open <span className="text-chalk">Settings → Devices</span> and scan
-              the QR code, or open the pairing link here. Set a PIN there to sign in by typing it instead.
+              the QR code, or open the pairing link here. Or set a PIN there and type it here.
             </p>
-            {info?.refusal && <p className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-[13.5px] text-danger">{info.refusal}</p>}
+            {info?.refusal && <p className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-body text-danger">{info.refusal}</p>}
           </>
         )}
         {inviteError && (
-          <p role="alert" className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-[13.5px] text-danger">
+          <p role="alert" className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-body text-danger">
             {inviteError}
           </p>
         )}
@@ -68,9 +68,9 @@ export function Pairing({ stale }: { stale?: boolean }) {
                 const Icon = /mac/i.test(m.os) ? Monitor : Laptop
                 return (
                   <li key={m.url}>
-                    <a href={`${m.url}/`} className="flex h-12 items-center gap-3 rounded-[11px] px-3 text-[15px] text-chalk transition-colors hover:bg-raise">
+                    <a href={`${m.url}/`} className="flex h-12 items-center gap-3 rounded-[11px] px-3 text-body text-chalk transition-colors hover:bg-raise">
                       <Icon size={17} className="text-fog" aria-hidden />
-                      <span className="flex-1 truncate">{m.name}</span>
+                      <span className="min-w-0 flex-1 truncate">{m.name}</span>
                       <ChevronRight size={16} className="text-smoke" aria-hidden />
                     </a>
                   </li>
@@ -81,14 +81,14 @@ export function Pairing({ stale }: { stale?: boolean }) {
         )}
 
         {pin ? (
-          <details className="mt-8 text-[13.5px] text-fog">
+          <details className="mt-8 text-body text-fog">
             <summary className="cursor-pointer py-2 text-smoke hover:text-fog">Use a pairing link instead</summary>
             <PasteLink />
           </details>
         ) : (
           info !== undefined && <PasteLink />
         )}
-      </motion.div>
+      </m.div>
     </main>
   )
 }
@@ -112,7 +112,7 @@ function PinForm({ name }: { name: string }) {
         location.hash = `pair=${j.token}`
         return location.reload()
       }
-      setError(j.error ?? `${name} said no.`)
+      setError(j.error ?? `${name} didn’t accept that PIN. Try again.`)
       setPin('')
       input.current?.focus()
     } catch {
@@ -136,7 +136,7 @@ function PinForm({ name }: { name: string }) {
       <input
         ref={input}
         id="pair-pin"
-        className="field mono !h-14 text-center !text-[24px] tracking-[0.4em]"
+        className="field mono !h-14 text-center !text-h1 tracking-[0.4em]"
         type="password"
         inputMode="numeric"
         pattern="[0-9]*"
@@ -147,10 +147,10 @@ function PinForm({ name }: { name: string }) {
         aria-describedby="pin-error"
         onChange={(e) => (setPin(e.target.value.replace(/\D/g, '')), setError(''))}
       />
-      <p id="pin-error" role="alert" className="min-h-[20px] text-[13.5px] text-danger">
+      <p id="pin-error" role="alert" className="min-h-[20px] text-body text-danger">
         {error}
       </p>
-      <button type="submit" className="btn btn-primary !h-12 !text-[15px]" disabled={pin.length < 6 || busy}>
+      <button type="submit" className="btn btn-primary !h-12 !text-body" disabled={pin.length < 6 || busy}>
         {busy ? 'Checking…' : 'Sign in'}
       </button>
     </form>
@@ -184,13 +184,13 @@ function PasteLink() {
         use(link)
       }}
     >
-      <label htmlFor="pair-link" className="text-[13px] font-medium text-chalk">
+      <label htmlFor="pair-link" className="text-ui font-medium text-chalk">
         Or paste the pairing link
       </label>
       <div className="flex gap-2">
         <input
           id="pair-link"
-          className="field min-w-0 flex-1 !h-11 !text-[15px]"
+          className="field min-w-0 flex-1 !h-11 !text-body"
           inputMode="url"
           autoComplete="off"
           placeholder="https://…#pair=…"
@@ -204,7 +204,7 @@ function PasteLink() {
           </button>
         )}
       </div>
-      <p id="pair-error" role="alert" className="min-h-[18px] text-[12.5px] text-danger">
+      <p id="pair-error" role="alert" className="min-h-[18px] text-ui text-danger">
         {error}
       </p>
       {link.trim() && (

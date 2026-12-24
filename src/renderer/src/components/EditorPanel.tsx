@@ -1,7 +1,7 @@
 import '../editor.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { Check, FileQuestion, FileX2, FolderTree, RotateCw, X } from 'lucide-react'
 import { baseName, dirName, MAX_EDIT } from '@shared/files'
 import { languageName } from '@/lib/code'
@@ -14,6 +14,7 @@ import { EditorTree } from './EditorTree'
 import { bytes } from './Files'
 import { Kbd } from './Kbd'
 import { Resizer } from './Resizer'
+import { Tip } from './ui/tooltip'
 
 /** Below this, the folder and the file take turns instead of sitting side by side. */
 const BOTH = 520
@@ -68,9 +69,11 @@ function NoFolder() {
 }
 
 const CloseButton = () => (
-  <button className="icon-btn" aria-label="Hide the file editor" title="Hide the file editor. Unsaved edits stay." onClick={hideEditor}>
-    <X size={15} />
-  </button>
+  <Tip label="Hide the file editor. Unsaved edits stay.">
+    <button className="icon-btn" aria-label="Hide the file editor" onClick={hideEditor}>
+      <X size={15} />
+    </button>
+  </Tip>
 )
 
 function Space({ k, both }: { k: string; both: boolean }) {
@@ -131,22 +134,25 @@ function Space({ k, both }: { k: string; both: boolean }) {
   return (
     <div ref={box} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <div className="ed-bar">
-        <button
-          className="icon-btn flex-none"
-          aria-label="Folder"
-          aria-pressed={tree}
-          data-on={tree}
-          title={tree ? 'Hide the folder' : 'Show the folder'}
-          disabled={!both && !tab}
-          onClick={() => (both ? setEditor({ tree: !treeOn }) : setBrowse((v) => !v))}
-        >
-          <FolderTree size={15} />
-        </button>
+        <Tip label={tree ? 'Hide the folder' : 'Show the folder'}>
+          <button
+            className="icon-btn flex-none"
+            aria-label="Folder"
+            aria-pressed={tree}
+            data-on={tree}
+            disabled={!both && !tab}
+            onClick={() => (both ? setEditor({ tree: !treeOn }) : setBrowse((v) => !v))}
+          >
+            <FolderTree size={15} />
+          </button>
+        </Tip>
         <Tabs k={k} tabs={space.tabs} active={active} onPick={() => setBrowse(false)} />
         {tab?.dirty && closing !== tab.path && (
-          <button className="btn btn-primary flex-none !h-7 !px-2.5 !text-[12.5px]" disabled={tab.saving} title={`Save (${MOD}S)`} onClick={() => void save(k, tab.path)}>
-            {tab.saving ? 'Saving…' : 'Save'}
-          </button>
+          <Tip label={`Save (${MOD}S)`}>
+            <button className="btn btn-primary flex-none !h-7 !px-2.5 !text-ui" disabled={tab.saving} onClick={() => void save(k, tab.path)}>
+              {tab.saving ? 'Saving…' : 'Save'}
+            </button>
+          </Tip>
         )}
         <CloseButton />
       </div>
@@ -188,22 +194,25 @@ function Tabs({ k, tabs, active, onPick }: { k: string; tabs: Tab[]; active: str
               data-on={t.path === active}
               onAuxClick={(e) => e.button === 1 && closeTab(k, t.path)}
             >
-              <button
-                aria-current={t.path === active || undefined}
-                title={t.path}
-                onClick={() => {
-                  onPick()
-                  openFile(k, t.path)
-                }}
-              >
-                <span className="truncate">{name}</span>
-                {twin && <span className="truncate text-[11.5px] text-smoke">{baseName(dirName(t.path)) || 'top'}</span>}
-                {t.dirty && <span className="sr-only">, unsaved</span>}
-              </button>
-              <button className="ed-x" data-dirty={!!t.dirty} aria-label={`Close ${name}`} title="Close" onClick={() => closeTab(k, t.path)}>
-                <X size={13} aria-hidden />
-                {t.dirty && <span className="ed-dot" aria-hidden />}
-              </button>
+              <Tip label={t.path}>
+                <button
+                  aria-current={t.path === active || undefined}
+                  onClick={() => {
+                    onPick()
+                    openFile(k, t.path)
+                  }}
+                >
+                  <span className="truncate">{name}</span>
+                  {twin && <span className="truncate text-meta text-smoke">{baseName(dirName(t.path)) || 'top'}</span>}
+                  {t.dirty && <span className="sr-only">, unsaved</span>}
+                </button>
+              </Tip>
+              <Tip label="Close">
+                <button className="ed-x" data-dirty={!!t.dirty} aria-label={`Close ${name}`} onClick={() => closeTab(k, t.path)}>
+                  <X size={13} aria-hidden />
+                  {t.dirty && <span className="ed-dot" aria-hidden />}
+                </button>
+              </Tip>
             </li>
           )
         })}
@@ -288,10 +297,10 @@ function Notice({ icon, title, children, action, foot }: { icon?: React.ReactNod
     <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto p-6">
       <div className="mx-auto w-full max-w-[300px]">
         {icon && <span className="mb-3 block text-smoke">{icon}</span>}
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] break-words text-balance">{title}</h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-fog">{children}</p>
+        <h2 className="text-title font-semibold tracking-[-0.01em] break-words text-balance">{title}</h2>
+        <p className="mt-1.5 text-ui leading-relaxed text-fog">{children}</p>
         {action && <div className="mt-5 flex">{action}</div>}
-        {foot && <p className="mt-5 text-[12px] text-fog">{foot}</p>}
+        {foot && <p className="mt-5 text-meta text-fog">{foot}</p>}
       </div>
     </div>
   )
@@ -300,7 +309,7 @@ function Notice({ icon, title, children, action, foot }: { icon?: React.ReactNod
 /** A question over the file. The answers are the only way on: Escape never picks one that loses edits. */
 function Ask({ label, text, children, asks, onEscape }: { label: string; text: React.ReactNode; children: React.ReactNode; /** It takes the keyboard; otherwise it's only announced, so typing goes on. */ asks?: boolean; onEscape?: () => void }) {
   return (
-    <motion.div
+    <m.div
       className="ed-ask"
       role={asks ? 'alertdialog' : 'group'}
       aria-label={label}
@@ -315,13 +324,13 @@ function Ask({ label, text, children, asks, onEscape }: { label: string; text: R
       }}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-        <p role={asks ? undefined : 'alert'} className="min-w-[180px] flex-1 text-[12.5px] leading-snug text-chalk">{text}</p>
+        <p role={asks ? undefined : 'alert'} className="min-w-[180px] flex-1 text-ui leading-snug text-chalk">{text}</p>
         <div className="flex flex-wrap gap-1.5">{children}</div>
       </div>
-    </motion.div>
+    </m.div>
   )
 }
-const small = '!h-7 !px-2.5 !text-[12.5px]'
+const small = '!h-7 !px-2.5 !text-ui'
 
 function AskClose({ k, path }: { k: string; path: string }) {
   const name = baseName(path)

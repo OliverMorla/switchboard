@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { choiceArgs, defaultChoiceArgs, GATE_PATTERNS, idArgs, matchLimit, mergeCatalogs, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
+import { choiceArgs, defaultChoiceArgs, GATE_PATTERNS, idArgs, matchLimit, mergeCatalogs, openCode2Launch, parseCatalog, resumeArgs } from '../src/main/hub/catalog'
 import { agentScore, familyOf, limitedFamily, nextModel, parseModels, pinnedModel, taskOf } from '../src/main/hub/models'
 import { allocName, baseName, checkName } from '../src/main/hub/names'
 import { detectStep, parseGitStatus, tailText, typedByPerson } from '../src/main/hub/activity'
@@ -18,6 +18,40 @@ const builtin = fs.readFileSync(path.join(__dirname, '../resources/agents.yaml')
 const agents = parseCatalog(builtin).agents
 const profile = (p: Partial<Profile>): Profile => ({ id: 'x', name: 'X', kind: 'claude', command: 'claude', args: [], color: '#000000', enabled: true, ...p })
 
+describe('OpenCode 2 launches: the model in its config, not as --model', () => {
+  const oc = (p: Partial<Profile>): Profile => profile({ kind: 'opencode', command: 'opencode', ...p })
+  const config = (p: Profile): unknown => JSON.parse(p.env!.OPENCODE_CONFIG_CONTENT!)
+
+  it('moves --model, --model= and -m into the config and runs its own server', () => {
+    for (const args of [['--model', 'lmstudio/qwen3'], ['--model=lmstudio/qwen3'], ['-m', 'lmstudio/qwen3']]) {
+      const p = openCode2Launch(oc({ args: [...args, '--session', 'ses_1'] }))
+      expect(p.args).toEqual(['--session', 'ses_1', '--standalone'])
+      expect(config(p)).toEqual({ model: 'lmstudio/qwen3' })
+    }
+  })
+
+  it('keeps the config there was, and the model picked wins over its model', () => {
+    const remote = JSON.stringify({ provider: { lan: { name: 'Mac Studio' } }, model: 'lan/old', mcp: { servers: { x: { type: 'remote' } } } })
+    const p = openCode2Launch(oc({ args: ['--model', 'lan/qwen3'], env: { OPENCODE_CONFIG_CONTENT: remote, OTHER: '1' } }))
+    expect(config(p)).toEqual({ provider: { lan: { name: 'Mac Studio' } }, model: 'lan/qwen3', mcp: { servers: { x: { type: 'remote' } } } })
+    expect(p.env!.OTHER).toBe('1')
+    // Not ours to rewrite: config that isn't a JSON object stays as it was.
+    expect(openCode2Launch(oc({ args: ['-m', 'a/b'], env: { OPENCODE_CONFIG_CONTENT: '{nope' } })).env!.OPENCODE_CONFIG_CONTENT).toBe('{nope')
+  })
+
+  it('leaves a launch without a model alone, and never adds --standalone twice', () => {
+    const p = oc({ args: ['--session', 'ses_1'] })
+    expect(openCode2Launch(p)).toBe(p)
+    expect(openCode2Launch(oc({ args: ['--standalone', '--model', 'a/b'] })).args).toEqual(['--standalone'])
+  })
+
+  it('finds the flag inside a WSL line’s shell command', () => {
+    const p = openCode2Launch(oc({ command: 'wsl.exe', args: ['-d', 'Ubuntu', '--', 'bash', '-lic', "cd ~/w; exec opencode --model 'lmstudio/qwen 3' --session ses_1"] }))
+    expect(p.args.at(-1)).toBe('cd ~/w; exec opencode --session ses_1 --standalone')
+    expect(config(p)).toEqual({ model: 'lmstudio/qwen 3' })
+  })
+})
+
 describe('agents.yaml catalog', () => {
   it('ships valid built-in agents', () => {
     const r = parseCatalog(builtin)
@@ -30,6 +64,7 @@ describe('agents.yaml catalog', () => {
     const by = (id: string) => agents.find((a) => a.id === id)
     expect(choiceArgs(by('claude'), { model: 'opus', effort: 'high' })).toEqual({ args: ['--model', 'opus', '--effort', 'high'] })
     expect(choiceArgs(by('codex'), { model: 'o4', effort: 'high' })).toEqual({ args: ['--model', 'o4', '-c', 'model_reasoning_effort=high'] })
+    // Saved with the line as OpenCode 1 takes it; an OpenCode 2 launch moves it (openCode2Launch).
     expect(choiceArgs(by('opencode'), { model: 'lmstudio/qwen3' })).toEqual({ args: ['--model', 'lmstudio/qwen3'] })
     expect(choiceArgs(by('opencode'), { effort: 'high' })).toMatchObject({ error: expect.stringMatching(/can’t be given an effort/) })
     expect(choiceArgs(by('claude'), { model: 'opus; rm -rf /' })).toMatchObject({ error: expect.stringMatching(/isn’t a model name/) })

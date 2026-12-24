@@ -21,12 +21,23 @@ import type { WinHelper } from '../winhelper'
  *                         click, set_value, clear, toggle, check, uncheck, expand, collapse,
  *                         select, scroll_up/down/left/right, scroll_to
  *   get <ref> <property>  text, value, name, states, role, bounds
+ *   launch <b64 path> <b64 args>
+ *                         start an app, folder or URI the way Explorer would (ShellExecute)
+ *   close <hwnd>          ask a window to close (UI Automation's WindowPattern, else WM_CLOSE),
+ *                         as the X button would: an app that asks to save still asks
+ *   keys <hwnd> <spec>    keys and text posted to the window's focused control, in the background
+ *                         (SbKeys): plain keys and text only, no modifiers
+ *   front <hwnd> <restore> <spec|->
+ *                         bring the window to the front and type with SendInput (SbFront), then
+ *                         give the user's window the foreground back; refused while the user is
+ *                         active, on a secure desktop, into a protected window or a password field
  *
  * UI Automation here runs with AutoSetFocus off (IUIAutomation2): by default a pattern call first
  * gives the element keyboard focus, which brings its window to the front. agent-desktop's headless
  * mode leaves it on (measured: its clicks took the foreground), which is why this exists.
- * It never activates a window, moves the cursor or sends input. Values of password fields are
- * never read or set.
+ * Everything but `front` leaves the foreground, focus and cursor alone; only SbFront activates a
+ * window or sends input, and only when a request says front. Values of password fields are never
+ * read or set, and nothing is typed into one.
  */
 const CS = String.raw`
 using System;
@@ -281,6 +292,22 @@ public static class SbApps {
     }
   }
 
+  // Started the way Explorer starts things: an app by name or path, a folder, a document or a URI
+  // (ms-settings:, shell:…). No window is activated here; the app shows its own the way it does.
+  static string Launch(string path, string args) {
+    try {
+      var si = new System.Diagnostics.ProcessStartInfo(path, args); si.UseShellExecute = true;
+      using (var p = System.Diagnostics.Process.Start(si)) { return "{\"ok\":true,\"pid\":" + (p == null ? 0 : p.Id) + "}"; }
+    } catch (Exception e) { return "{\"ok\":false,\"code\":\"LAUNCH_FAILED\",\"message\":" + Str(e.Message) + "}"; }
+  }
+
+  /** Runs above our level (an admin app, a credential dialog): Windows drops our input to it. */
+  public static bool Guarded(IntPtr h) {
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    string ignored; int il = SbIntegrity.Of(pid, out ignored);
+    return il < 0 || il > (SbIntegrity.Self() > 0 ? SbIntegrity.Self() : 0x2000);
+  }
+
   public static string Handle(string line) {
     var w = line.Trim().Split(new[] { ' ' }, 3, StringSplitOptions.RemoveEmptyEntries);
     if (w.Length == 0) return "{}";
@@ -297,8 +324,9 @@ public static class SbApps {
       case "uia": return SbUia.FocusSetting();
       case "snap": {
         int depth = 12, max = 1500;
-        if (w.Length > 2) { var dm = w[2].Split(' '); int.TryParse(dm[0], out depth); if (dm.Length > 1) int.TryParse(dm[1], out max); }
-        return w.Length > 1 ? SbUia.Snap(w[1], Math.Max(1, Math.Min(40, depth)), Math.Max(10, Math.Min(5000, max))) : "{\"ok\":false,\"code\":\"BAD_TARGET\"}";
+        bool look = false;
+        if (w.Length > 2) { var dm = w[2].Split(' '); int.TryParse(dm[0], out depth); if (dm.Length > 1) int.TryParse(dm[1], out max); look = dm.Length > 2 && dm[2] == "look"; }
+        return w.Length > 1 ? SbUia.Snap(w[1], Math.Max(1, Math.Min(40, depth)), Math.Max(10, Math.Min(5000, max)), look) : "{\"ok\":false,\"code\":\"BAD_TARGET\"}";
       }
       case "act": {
         if (w.Length < 3) return "{\"ok\":false,\"code\":\"BAD_ACTION\"}";
@@ -308,6 +336,22 @@ public static class SbApps {
         return SbUia.Act(w[1], rest[0], value, amount);
       }
       case "get": return w.Length > 2 ? SbUia.Get(w[1], w[2]) : "{\"ok\":false,\"code\":\"BAD_PROPERTY\"}";
+      case "launch": {
+        if (w.Length < 2) return "{\"ok\":false,\"code\":\"BAD_LAUNCH\"}";
+        var rest = (w[1] + (w.Length > 2 ? " " + w[2] : "")).Split(' ');
+        return Launch(Encoding.UTF8.GetString(Convert.FromBase64String(rest[0])), rest.Length > 1 && rest[1] != "-" ? Encoding.UTF8.GetString(Convert.FromBase64String(rest[1])) : "");
+      }
+      case "close": return w.Length > 1 && long.TryParse(w[1], out h) ? SbUia.Close(new IntPtr(h)) : "{\"ok\":false,\"code\":\"BAD_WINDOW\"}";
+      case "keys": {
+        if (w.Length < 3 || !long.TryParse(w[1], out h)) return "{\"ok\":false,\"code\":\"BAD_KEYS\"}";
+        var rest = w[2].Split(' ');
+        return SbKeys.Post(new IntPtr(h), rest[0], rest.Length > 1 && rest[1] != "-" ? rest[1] : null);
+      }
+      case "front": {
+        if (w.Length < 3 || !long.TryParse(w[1], out h)) return "{\"ok\":false,\"code\":\"BAD_KEYS\"}";
+        var rest = w[2].Split(' ');
+        return SbFront.Run(new IntPtr(h), rest[0] == "1", rest.Length > 1 && rest[1] != "-" ? rest[1] : "", rest.Length > 2 && rest[2] != "-" ? rest[2] : null);
+      }
     }
     return "{\"error\":\"unknown\"}";
   }
@@ -320,7 +364,9 @@ public interface IUIA2 {
   void s0(); void s1();
   IUIAElement GetRootElement();
   IUIAElement ElementFromHandle(IntPtr hwnd);
-  void s4(); void s5(); void s6(); void s7(); void s8(); void s9(); void s10(); void s11(); void s12(); void s13(); void s14();
+  void s4();
+  IUIAElement GetFocusedElement();
+  void s6(); void s7(); void s8(); void s9(); void s10(); void s11(); void s12(); void s13(); void s14();
   [return: MarshalAs(UnmanagedType.IUnknown)] object get_ControlViewCondition();
   void s16();
   IUIACache CreateCacheRequest();
@@ -332,7 +378,7 @@ public interface IUIA2 {
 }
 [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IUIAElement {
-  void SetFocus_Never();
+  void SetFocus(); // called only by SbFront, with the window already in front by request
   void s1(); void s2(); void s3(); void s4(); void s5();
   IUIAElement BuildUpdatedCache(IUIACache request);
   [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int id);
@@ -376,15 +422,17 @@ public interface IUIASelectionItem { void Select(); }
 public interface IUIAScrollItem { void ScrollIntoView(); }
 [ComImport, Guid("88f4d42a-e881-459d-a77c-73bbbb7e02dc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IUIAScroll { void Scroll(int horizontal, int vertical); }
+[ComImport, Guid("0faef453-9208-43ef-bbb2-3b485177864f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IUIAWindow { void Close(); }
 [ComImport, Guid("828055ad-355b-4435-86d5-3b51c14a9b1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IUIALegacy { void Select(int flags); void DoDefaultAction(); void SetValue([MarshalAs(UnmanagedType.LPWStr)] string v); }
 
 public static class SbUia {
-  const int P_PID = 30002, P_TYPE = 30003, P_NAME = 30005, P_FOCUS = 30008, P_ENABLED = 30010, P_AID = 30011, P_PASSWORD = 30019, P_OFFSCREEN = 30022,
+  const int P_ACCEL = 30006, P_ACCESS = 30007, P_PID = 30002, P_TYPE = 30003, P_NAME = 30005, P_FOCUS = 30008, P_ENABLED = 30010, P_AID = 30011, P_PASSWORD = 30019, P_OFFSCREEN = 30022,
     P_HAS_EXPAND = 30028, P_HAS_INVOKE = 30031, P_HAS_SCROLL = 30034, P_HAS_SCROLLITEM = 30035, P_HAS_SELITEM = 30036, P_HAS_TOGGLE = 30041, P_HAS_VALUE = 30043,
     P_VALUE = 30045, P_READONLY = 30046, P_EXPANDSTATE = 30070, P_SELECTED = 30079, P_TOGGLESTATE = 30086, P_HAS_LEGACY = 30090, P_LEGACYVALUE = 30093;
-  const int INVOKE = 10000, VALUE = 10002, SCROLL = 10004, EXPAND = 10005, SELITEM = 10010, TOGGLE = 10015, SCROLLITEM = 10017, LEGACY = 10018;
-  static readonly int[] PROPS = { P_PID, P_TYPE, P_NAME, P_FOCUS, P_ENABLED, P_AID, P_PASSWORD, P_OFFSCREEN, P_HAS_EXPAND, P_HAS_INVOKE, P_HAS_SCROLL, P_HAS_SCROLLITEM, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE, P_VALUE, P_READONLY, P_EXPANDSTATE, P_SELECTED, P_TOGGLESTATE, P_HAS_LEGACY, P_LEGACYVALUE };
+  const int INVOKE = 10000, VALUE = 10002, SCROLL = 10004, EXPAND = 10005, WINDOW = 10009, SELITEM = 10010, TOGGLE = 10015, SCROLLITEM = 10017, LEGACY = 10018;
+  static readonly int[] PROPS = { P_ACCEL, P_ACCESS, P_PID, P_TYPE, P_NAME, P_FOCUS, P_ENABLED, P_AID, P_PASSWORD, P_OFFSCREEN, P_HAS_EXPAND, P_HAS_INVOKE, P_HAS_SCROLL, P_HAS_SCROLLITEM, P_HAS_SELITEM, P_HAS_TOGGLE, P_HAS_VALUE, P_VALUE, P_READONLY, P_EXPANDSTATE, P_SELECTED, P_TOGGLESTATE, P_HAS_LEGACY, P_LEGACYVALUE };
   static readonly string[] ROLES = { "button", "calendar", "checkbox", "combobox", "textfield", "link", "image", "listitem", "list", "menu", "menubar", "menuitem", "progressbar", "radiobutton", "scrollbar", "slider", "spinner", "statusbar", "tab", "tabitem", "text", "toolbar", "tooltip", "tree", "treeitem", "custom", "group", "thumb", "datagrid", "dataitem", "document", "splitbutton", "window", "pane", "header", "headeritem", "table", "titlebar", "separator", "semanticzoom", "appbar" };
 
   static IUIA2 uia;
@@ -399,11 +447,18 @@ public static class SbUia {
   }
   public static string FocusSetting() { return "{\"autoSetFocus\":" + (Uia().get_AutoSetFocus() != 0 ? "true" : "false") + "}"; }
 
-  // Snapshots: their elements, live, by snapshot id. Oldest dropped after 16.
+  // Snapshots: their elements, live, by snapshot id. Oldest dropped after 16. Look-ups for a target
+  // or a wait ("look") keep their own 4, so polling never pushes out a snapshot the agent is using.
   static readonly Dictionary<string, List<IUIAElement>> snaps = new Dictionary<string, List<IUIAElement>>();
   static readonly List<string> order = new List<string>();
+  static readonly List<string> looks = new List<string>();
   static readonly Random rnd = new Random();
-  static string NewId() { const string a = "abcdefghijklmnopqrstuvwxyz0123456789"; var b = new StringBuilder("s"); for (int i = 0; i < 10; i++) b.Append(a[rnd.Next(a.Length)]); return b.ToString(); }
+  // Short, so each line of a snapshot costs the model less: "s" + 3 random letters for this run of
+  // the helper + a counter. Never reused while the helper runs, and a restart changes the letters.
+  const string A36 = "abcdefghijklmnopqrstuvwxyz0123456789";
+  static readonly string run = "" + A36[rnd.Next(26)] + A36[rnd.Next(36)] + A36[rnd.Next(36)];
+  static int made;
+  static string NewId() { int n = ++made; var c = new StringBuilder(); do { c.Insert(0, A36[n % 36]); n /= 36; } while (n > 0); return "s" + run + c; }
 
   static IUIAElement Resolve(string r, out string error) {
     error = null;
@@ -427,7 +482,7 @@ public static class SbUia {
   }
   static string Cut(string s, int n) { return s == null ? null : s.Length > n ? s.Substring(0, n) + "…" : s; }
 
-  public static string Snap(string target, int depth, int max) {
+  public static string Snap(string target, int depth, int max, bool look) {
     IUIAElement root; string err;
     if (target.StartsWith("w-")) {
       long h;
@@ -445,8 +500,9 @@ public static class SbUia {
     try { cached = root.BuildUpdatedCache(req); } catch (COMException e) { return "{\"ok\":false,\"code\":\"" + ((uint)e.ErrorCode == 0x80040201 ? "STALE_REF" : "UIA_FAILED") + "\",\"message\":" + Q(e.Message) + "}"; }
     var id = NewId();
     var list = new List<IUIAElement>();
-    snaps[id] = list; order.Add(id);
-    while (order.Count > 16) { snaps.Remove(order[0]); order.RemoveAt(0); }
+    snaps[id] = list;
+    var kept = look ? looks : order; kept.Add(id);
+    while (kept.Count > (look ? 4 : 16)) { snaps.Remove(kept[0]); kept.RemoveAt(0); }
     var o = new StringBuilder();
     int count = 0; bool cut = false;
     Node(cached, id, list, o, 0, depth, max, ref count, ref cut);
@@ -466,6 +522,10 @@ public static class SbUia {
     if (!string.IsNullOrEmpty(value)) o.Append(",\"value\":").Append(Q(Cut(value, 2000)));
     string aid = S(e.GetCachedPropertyValue(P_AID));
     if (!string.IsNullOrEmpty(aid) && !System.Text.RegularExpressions.Regex.IsMatch(aid, "^\\d+$")) o.Append(",\"id\":").Append(Q(Cut(aid, 80)));
+    // Keyboard ways in: the shortcut (Ctrl+S) and the access key (Alt, then F).
+    string accel = S(e.GetCachedPropertyValue(P_ACCEL)), access = S(e.GetCachedPropertyValue(P_ACCESS));
+    string ks = (string.IsNullOrEmpty(accel) ? "" : accel) + (!string.IsNullOrEmpty(accel) && !string.IsNullOrEmpty(access) ? ", " : "") + (string.IsNullOrEmpty(access) ? "" : access);
+    if (ks.Length > 0) o.Append(",\"keys\":").Append(Q(Cut(ks, 60)));
     var st = new List<string>();
     if (!B(e.GetCachedPropertyValue(P_ENABLED))) st.Add("disabled");
     if (B(e.GetCachedPropertyValue(P_OFFSCREEN))) st.Add("offscreen");
@@ -482,7 +542,7 @@ public static class SbUia {
     if (B(e.GetCachedPropertyValue(P_HAS_INVOKE))) acts.Add("click");
     if (B(e.GetCachedPropertyValue(P_HAS_VALUE)) && !B(e.GetCachedPropertyValue(P_READONLY)) && !password && type != 50037 && type != 50032) acts.Add("set_value");
     if (ts >= 0) acts.Add("toggle");
-    if (es >= 0) acts.Add(es == 1 ? "collapse" : "expand");
+    if (es >= 0 && es != 3) acts.Add(es == 1 ? "collapse" : "expand"); // 3: a leaf, nothing to open
     if (B(e.GetCachedPropertyValue(P_HAS_SELITEM))) acts.Add("select");
     if (B(e.GetCachedPropertyValue(P_HAS_SCROLL))) acts.Add("scroll");
     if (acts.Count == 0 && B(e.GetCachedPropertyValue(P_HAS_LEGACY)) && (type == 50000 || type == 50011 || type == 50005 || type == 50007)) acts.Add("click");
@@ -506,6 +566,38 @@ public static class SbUia {
   }
 
   static T Pattern<T>(IUIAElement e, int id) where T : class { try { return e.GetCurrentPattern(id) as T; } catch { return null; } }
+
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostClose(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // As the window's X button: WindowPattern.Close, else WM_CLOSE. Never forced: an app that asks to
+  // save keeps asking, and the answer is the user's.
+  public static string Close(IntPtr h) {
+    if (!IsWindow(h)) return No("WINDOW_GONE", "That window is gone.");
+    if (SbApps.Guarded(h)) return No("PROTECTED", "That window runs above Switchboard's level.");
+    string how = "message";
+    try {
+      var wp = Pattern<IUIAWindow>(Uia().ElementFromHandle(h), WINDOW);
+      if (wp != null) { wp.Close(); how = "pattern"; } else PostClose(h, 0x10, IntPtr.Zero, IntPtr.Zero);
+    } catch { PostClose(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
+    return "{\"ok\":true,\"how\":\"" + how + "\"}";
+  }
+
+  /** A ref's own window handle (classic controls have one; WinUI and browser content don't). */
+  public static IntPtr HwndOf(string r) {
+    string err; var e = Resolve(r, out err);
+    try { return e == null ? IntPtr.Zero : e.get_CurrentNativeWindowHandle(); } catch { return IntPtr.Zero; }
+  }
+  /** Keyboard focus to a ref, for SbFront only: the window is in front already, by request. */
+  public static string Focus(string r) {
+    string err; var e = Resolve(r, out err);
+    if (e == null) return err;
+    try { if (B(e.GetCurrentPropertyValue(P_PASSWORD))) return "PASSWORD"; e.SetFocus(); return null; } catch (COMException x) { return (uint)x.ErrorCode == 0x80040201 ? "STALE_REF" : "NOT_FOCUSABLE"; }
+  }
+
+  /** The element with keyboard focus is a password field (nothing is typed into one). */
+  public static bool FocusIsPassword() {
+    try { var f = Uia().GetFocusedElement(); return f != null && B(f.GetCurrentPropertyValue(P_PASSWORD)); } catch { return false; }
+  }
 
   // One action, on a worker thread: a click that opens a modal dialog can block until the dialog closes.
   public static string Act(string r, string action, string value, int amount) {
@@ -619,6 +711,163 @@ public static class SbUia {
       }
       return No("BAD_PROPERTY", "Unknown property.");
     } catch (COMException x) { return No((uint)x.ErrorCode == 0x80040201 ? "STALE_REF" : "UIA_FAILED", x.Message); }
+  }
+}
+
+// ── Keys ──
+// A key list from apps.ts: comma-separated tokens, "k<vk>.<mods>" (mods: 1 shift, 2 ctrl, 4 alt) or
+// "t<base64 UTF-8 text>".
+public static class SbKeyList {
+  public struct Tok { public int Vk, Mods; public string Text; }
+  public static List<Tok> Parse(string spec) {
+    var o = new List<Tok>();
+    foreach (var p in (spec ?? "").Split(',')) {
+      if (p.Length < 2) continue;
+      var t = new Tok();
+      if (p[0] == 't') t.Text = Encoding.UTF8.GetString(Convert.FromBase64String(p.Substring(1)));
+      else if (p[0] == 'k') { var a = p.Substring(1).Split('.'); t.Vk = int.Parse(a[0]); t.Mods = a.Length > 1 ? int.Parse(a[1]) : 0; }
+      else continue;
+      o.Add(t);
+    }
+    return o;
+  }
+  public static bool Extended(int vk) { return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x5D || vk == 0x6F || vk == 0x90; }
+}
+
+// In the background: posted to the window's focused control, so the user's foreground, focus and
+// keyboard stay theirs. Classic Win32 controls take it (edit boxes, dialogs' Tab and Enter); many
+// newer apps (WinUI, Chromium) read the real keyboard instead, so it's reported as unverified.
+public static class SbKeys {
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GTI g);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
+  [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  const uint KEYDOWN = 0x100, KEYUP = 0x101, CHAR = 0x102;
+
+  // To the ref's own control when it has a window handle, else to the control with focus in the
+  // window's thread (a window that was never activated may have none: then the window itself).
+  public static string Post(IntPtr h, string spec, string at) {
+    if (!IsWindow(h)) return "{\"ok\":false,\"code\":\"WINDOW_GONE\"}";
+    if (SbApps.Guarded(h)) return "{\"ok\":false,\"code\":\"PROTECTED\"}";
+    uint pid; uint tid = GetWindowThreadProcessId(h, out pid);
+    var g = new GTI(); g.cbSize = Marshal.SizeOf(typeof(GTI));
+    IntPtr to = h; string via = "window";
+    IntPtr own = at == null ? IntPtr.Zero : SbUia.HwndOf(at);
+    if (at != null && own == IntPtr.Zero) return "{\"ok\":false,\"code\":\"NO_CONTROL_WINDOW\"}";
+    if (own != IntPtr.Zero && GetAncestor(own, 2) == GetAncestor(h, 2)) { to = own; via = "target"; }
+    else if (GetGUIThreadInfo(tid, ref g) && g.hwndFocus != IntPtr.Zero && GetAncestor(g.hwndFocus, 2) == GetAncestor(h, 2)) { to = g.hwndFocus; via = "focus"; }
+    var toks = SbKeyList.Parse(spec);
+    int n = 0;
+    foreach (var t in toks) {
+      if (t.Text != null) { foreach (char c in t.Text) { if (!PostMessage(to, CHAR, new IntPtr(c == '\n' ? '\r' : c), new IntPtr(1))) return Fail(n); } n++; continue; }
+      if (t.Mods != 0) return "{\"ok\":false,\"code\":\"NEEDS_FRONT\",\"done\":" + n + "}";
+      uint scan = MapVirtualKeyW((uint)t.Vk, 0);
+      long lp = 1 | (scan << 16) | (SbKeyList.Extended(t.Vk) ? 1L << 24 : 0);
+      if (!PostMessage(to, KEYDOWN, new IntPtr(t.Vk), new IntPtr(lp))) return Fail(n);
+      if (!PostMessage(to, KEYUP, new IntPtr(t.Vk), new IntPtr(lp | (1L << 30) | (1L << 31)))) return Fail(n);
+      n++;
+    }
+    return "{\"ok\":true,\"delivery\":\"posted\",\"done\":" + n + ",\"to\":\"" + via + "\"}";
+  }
+  static string Fail(int n) { return "{\"ok\":false,\"code\":\"POST_FAILED\",\"done\":" + n + "}"; }
+}
+
+// In front: the only code here that activates a window or sends input, and only for a request that
+// says front. Refused while the person is using the computer (input in the last 1.5 s), on a secure
+// desktop (UAC, the lock or sign-in screen), into a window above our level, and as text into a
+// password field. Stops the moment the foreground leaves the window (the person took over), and
+// gives the person's window the foreground back afterwards.
+public static class SbFront {
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint cbSize, dwTime; }
+  [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public ushort vk; [FieldOffset(10)] public ushort scan; [FieldOffset(12)] public uint flags; [FieldOffset(16)] public uint time; [FieldOffset(24)] public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public int x, y; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT li);
+  [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr o, int index, StringBuilder info, int len, out int needed);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] static extern bool PeekMessageW(out MSG m, IntPtr h, uint lo, uint hi, uint remove);
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
+  const uint KEYUP = 2, UNICODE = 4, EXTENDED = 1;
+
+  static IntPtr Root(IntPtr h) { return h == IntPtr.Zero ? h : GetAncestor(h, 2); }
+  static string No(string code, string extra) { return "{\"ok\":false,\"code\":\"" + code + "\"" + extra + "}"; }
+
+  public static int IdleMs() { var li = new LASTINPUT(); li.cbSize = 8; return GetLastInputInfo(ref li) ? (int)((uint)Environment.TickCount - li.dwTime) : int.MaxValue; }
+
+  static bool InputDesktopIsDefault() {
+    IntPtr d = OpenInputDesktop(0, false, 1); // DESKTOP_READOBJECTS
+    if (d == IntPtr.Zero) return false;
+    try { var b = new StringBuilder(64); int n; return GetUserObjectInformationW(d, 2, b, 128, out n) && b.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase); } finally { CloseDesktop(d); }
+  }
+
+  static bool Activate(IntPtr h) {
+    MSG m; PeekMessageW(out m, IntPtr.Zero, 0, 0, 0); // a message queue of our own, for AttachThreadInput
+    if (IsIconic(h)) ShowWindow(h, 9); // SW_RESTORE
+    IntPtr fg = GetForegroundWindow();
+    uint pid; uint them = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out pid), me = GetCurrentThreadId();
+    bool attached = them != 0 && them != me && AttachThreadInput(me, them, true);
+    try { BringWindowToTop(h); SetForegroundWindow(h); } finally { if (attached) AttachThreadInput(me, them, false); }
+    for (int i = 0; i < 30 && Root(GetForegroundWindow()) != Root(h); i++) Thread.Sleep(10);
+    return Root(GetForegroundWindow()) == Root(h);
+  }
+
+  static INPUT Key(int vk, bool up) { var i = new INPUT(); i.type = 1; i.vk = (ushort)vk; i.scan = (ushort)MapVirtualKeyW((uint)vk, 0); i.flags = (up ? KEYUP : 0) | (SbKeyList.Extended(vk) ? EXTENDED : 0); return i; }
+  static INPUT Unit(char c, bool up) { var i = new INPUT(); i.type = 1; i.scan = c; i.flags = UNICODE | (up ? KEYUP : 0); return i; }
+  static bool Send(List<INPUT> l) { var a = l.ToArray(); return SendInput((uint)a.Length, a, Marshal.SizeOf(typeof(INPUT))) == a.Length; }
+
+  public static string Run(IntPtr h, bool restore, string spec, string at) {
+    if (IntPtr.Size != 8 || Marshal.SizeOf(typeof(INPUT)) != 40) return No("UNSUPPORTED", "");
+    if (!IsWindow(h)) return No("WINDOW_GONE", "");
+    if (!InputDesktopIsDefault()) return No("SECURE_DESKTOP", "");
+    if (SbApps.Guarded(h)) return No("PROTECTED", "");
+    if (IsHungAppWindow(h)) return No("NOT_RESPONDING", "");
+    int idle = IdleMs();
+    if (idle < 1500) return No("USER_ACTIVE", ",\"idleMs\":" + idle);
+    var toks = SbKeyList.Parse(spec);
+    IntPtr before = GetForegroundWindow();
+    bool already = Root(before) == Root(h);
+    if (!already && !Activate(h)) return No("FOREGROUND_REFUSED", "");
+    int n = 0; string stop = at == null ? null : SbUia.Focus(at);
+    foreach (var t in toks) {
+      if (stop != null) break;
+      if (Root(GetForegroundWindow()) != Root(h)) { stop = "USER_TOOK_OVER"; break; }
+      if (t.Text != null && SbUia.FocusIsPassword()) { stop = "PASSWORD"; break; }
+      var l = new List<INPUT>();
+      if (t.Text != null) {
+        foreach (char c in t.Text) { if (c == '\n') { l.Add(Key(0x0D, false)); l.Add(Key(0x0D, true)); } else if (c != '\r') { l.Add(Unit(c, false)); l.Add(Unit(c, true)); } }
+      } else {
+        if ((t.Mods & 2) != 0) l.Add(Key(0x11, false));
+        if ((t.Mods & 4) != 0) l.Add(Key(0x12, false));
+        if ((t.Mods & 1) != 0) l.Add(Key(0x10, false));
+        l.Add(Key(t.Vk, false)); l.Add(Key(t.Vk, true));
+        if ((t.Mods & 1) != 0) l.Add(Key(0x10, true));
+        if ((t.Mods & 4) != 0) l.Add(Key(0x12, true));
+        if ((t.Mods & 2) != 0) l.Add(Key(0x11, true));
+      }
+      if (!Send(l)) { stop = "INPUT_BLOCKED"; break; }
+      n++;
+      Thread.Sleep(15); // let the app take each one before the next, as a fast typist would
+    }
+    bool gaveBack = false;
+    if (restore && !already && before != IntPtr.Zero && IsWindow(before) && Root(GetForegroundWindow()) == Root(h)) { Thread.Sleep(60); gaveBack = Activate(before); }
+    return "{\"ok\":" + (stop == null ? "true" : "false") + (stop != null ? ",\"code\":\"" + stop + "\"" : "") + ",\"done\":" + n + ",\"of\":" + toks.Count
+      + ",\"activated\":" + (already ? "false" : "true") + ",\"gaveBack\":" + (gaveBack ? "true" : "false") + ",\"before\":" + SbApps.WhoOf(before) + "}";
   }
 }
 

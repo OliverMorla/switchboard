@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { CornerDownLeft, Delete, Mic, Square } from 'lucide-react'
 import type { ScreenInput } from '@shared/protocol'
 import { scancodeOf } from '@shared/stream'
@@ -59,7 +59,7 @@ export function QuickKeys({ send }: { send: Send }) {
   }, [armed])
   const key = (k: string, mods?: ('ctrl' | 'alt')[]) => (): void => send({ k: 'key', key: k, ...(mods && { mods }) })
   return (
-    <motion.div
+    <m.div
       role="toolbar"
       aria-label="Keys"
       className="rk"
@@ -110,7 +110,7 @@ export function QuickKeys({ send }: { send: Send }) {
           {talk.on ? <Square size={16} fill="currentColor" /> : <Mic size={20} />}
         </button>
         <span className="rk-gap" />
-        <Repeat label="Backspace. Hold to keep deleting" press={key('Backspace')}>
+        <Repeat label="Backspace, hold to repeat" press={key('Backspace')}>
           <Delete size={20} />
         </Repeat>
         <button className="rk-key" aria-label="Enter" onClick={key('Enter')}>
@@ -119,12 +119,12 @@ export function QuickKeys({ send }: { send: Send }) {
       </div>
       <AnimatePresence>
         {talk.on && (
-          <motion.p key="heard" className="rk-heard glass" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <m.p key="heard" className="rk-heard glass" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             {talk.writing ? 'Writing it down…' : talk.heard.slice(-140) || 'Listening…'}
-          </motion.p>
+          </m.p>
         )}
       </AnimatePresence>
-    </motion.div>
+    </m.div>
   )
 }
 

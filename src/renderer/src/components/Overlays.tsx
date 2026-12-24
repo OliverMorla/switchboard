@@ -14,26 +14,31 @@ import { RemovedDialog } from './Removed'
 import { Settings } from './Settings'
 import { SetupGuide } from './SetupGuide'
 import { Shots } from './Shots'
+import { MotionGroup } from './ui/motion'
 
 /** Everything that opens over the lines. Fetched right after the first screen is drawn (App.tsx). */
 export function Overlays() {
   const phone = usePhone()
   return (
     <>
-      <CommandPalette />
-      <Settings />
-      <SetupGuide />
-      <History />
-      <Activity />
-      <KeyHelp />
-      {phone ? <BranchSheet /> : <ChildrenDialog />}
-      <DeleteLineChat />
-      <RemovedDialog />
-      <InboxDialog />
-      <SendToDialog />
-      <Shots />
-      <Preview />
-      <RemoteScreen />
+      <MotionGroup group="overlays" mark>
+        <CommandPalette />
+        <Settings />
+        <SetupGuide />
+        <History />
+        <Activity />
+        <KeyHelp />
+        {phone ? <BranchSheet /> : <ChildrenDialog />}
+        <DeleteLineChat />
+        <RemovedDialog />
+        <InboxDialog />
+        <SendToDialog />
+        <Shots />
+        <Preview />
+      </MotionGroup>
+      <MotionGroup group="screen" mark>
+        <RemoteScreen />
+      </MotionGroup>
     </>
   )
 }

@@ -14,6 +14,7 @@ import { asksYou, BASE_KINDS, kindMeta, slugName, uaDeviceName } from '../../sha
 import { composeMessage, isImageName } from '../../shared/say'
 import { cleanSnipRequest, snipGate, targetName, type SnipResult } from '../../shared/snip'
 import { cleanSettings, cleanSignal, isScreenInput } from '../../shared/stream'
+import { isCursorShape } from '../../shared/cursor'
 import { cleanGuarded } from '../../shared/win-integrity'
 import {
   CLOSE_UNAUTHORIZED,
@@ -62,7 +63,7 @@ import {
 import { parseGitStatus, tailText, typedByPerson } from './activity'
 import { AuditLog } from './audit'
 import { gitError, normPath, parseBranches, parseWorktrees, runGit, STATUS, validBranch, worktreeOf, worktreePath, worktreeSlug } from './git'
-import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, resumeArgs, resumeIdArgs, withArgs } from './catalog'
+import { choiceArgs, defaultChoiceArgs, DECLINE_PATTERNS, GATE_PATTERNS, idArgs, loadCatalog, openCode2Launch, resumeArgs, resumeIdArgs, withArgs } from './catalog'
 import { Chats } from './chats'
 import { pickTurns } from './transcript'
 import { findKit, sideKit } from './toolkit'
@@ -97,6 +98,7 @@ import { imageType, LineStore } from './store'
 import { acceptRoutes, PeerProbe, serveOff, serveOn, setAcceptRoutes, setExitNode, sharePort, taildropSend, tailnetStatus, tailscaleSignIn, unsharePort, whois, type TailnetSelf } from './tailscale'
 import { identify, ownDeviceRefusal } from './tailnet-id'
 import { checkStart, XferError, XferReceiver, XFER_MAX } from './xfer'
+import { checkPeerOpen, openOnPeer, PeerLines, peerPrompt, PEER_FILES_MAX, readPeerLine } from './peer-open'
 import { Sends, type SendTarget } from './sends'
 import { bookKey, findDevice, sameDevice } from './device-name'
 import { exitPlan, pickExitNode } from './exit-node'
@@ -112,11 +114,12 @@ import { systemSpecs } from './specs'
 import { cleanNics, realPower, restartCommand, sharedAddresses, wakeRoutes, type KnownMachine, type PowerDeps } from './power'
 import { cleanUnlockInfo, type UnlockInfo } from './unlock'
 import { cleanSchedule, clock, describeSchedule, dueAt, LATE_MS, MAX_SCHEDULES, scheduleInfo, type StoredSchedule } from './schedule'
-import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, updateFor, updateScript, wslVersions } from './setup'
+import { accountHome, isWslProfile, basicInstall, installFor, LMSTUDIO_URL, localVersion, scanSetup, updateFor, updateScript, versionNow, wslVersions } from './setup'
 import { startLink, Telegram, TOKEN_RE, type TgUpdate } from './telegram'
 import { claudeServersFrom, Tools } from './tools'
 import { APPROVAL_RULES, RULE_IDS, riskOf } from './approvals'
 import { listProfiles, locate as locateProfile, launch as launchProfile, type ChromeProfile } from './chrome-profiles'
+import { chromeLoadPath, extensionFolder } from './ext-folder'
 import { BrowserBridge, isBrowserMode, isBrowserSites, type AskOptions, type BrowserLine, type SiteAnswer } from './browser-bridge'
 import { RESEARCH_AGENTS, RESEARCH_SERVERS, researchInfo, researchServers } from './research'
 import { agentScore, limitedFamily, loadModels, modelById, nextModel, pinnedModel, taskOf, type ModelEntry } from './models'
@@ -203,6 +206,8 @@ export interface HubOptions {
   modeSys?: Sys
   /** Tests: the HTTPS address passkeys belong to, standing in for `tailscale serve`'s. */
   passkeyOrigin?: string
+  /** Tests: stand in for Tailscale saying who an address is, and whose this computer is. */
+  tailnetId?: { whois: typeof whois; owner: () => Promise<string | undefined> }
 }
 
 /** These programs get the processor after everything else, or normally again. */
@@ -343,6 +348,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private drops: Drops
   /** Files arriving from your other computers ("Send to…"), before they reach the Inbox. */
   private xferIn: XferReceiver
+  /** Lines your other computers opened here, which only they may read back. */
+  private peerLines = new PeerLines()
   /** Files on their way to your other devices. */
   private sends: Sends
   private attempts = new Attempts()
@@ -444,7 +451,7 @@ export class Hub extends EventEmitter<HubEvents> {
     this.drops = new Drops(path.join(opts.dataDir, 'drops'))
     this.xferIn = new XferReceiver(path.join(opts.dataDir, 'xfer-in'))
     this.sends = new Sends(path.join(opts.dataDir, 'sends'), {
-      from: () => (this.remote.tailnet?.dnsName ?? this.tailnetName)?.split('.')[0] || os.hostname(),
+      from: () => this.machineName(),
       taildrop: taildropSend,
       changed: (jobs) => this.sendsChanged(jobs)
     })
@@ -738,7 +745,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const m = servedAs(list, remote.model)
     if (!m || m.loaded !== false) return
     const on = list.filter((x) => x.loaded).map((x) => x.name)
-    fail(`${m.name} isn’t loaded on ${remote.label ?? remoteLabel(remote.url)}${on.length ? ` (${on.join(' and ')} is)` : ''}. Load it in Settings → Setup → Models on other machines, then open it.`)
+    fail(`${m.name} isn’t loaded on ${remote.label ?? remoteLabel(remote.url)}${on.length ? ` (${on.join(' and ')} is)` : ''}. Load it in Settings → Setup → Models on other computers, then open it.`)
   }
 
   /** Swap what an LM Studio server has in memory. If the new one won't load, the old one comes back. */
@@ -842,6 +849,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (url.pathname === '/drop' && req.method === 'POST') return void this.receiveKeyDrop(req, url, res)
     if (url.pathname === '/xfer' || url.pathname.startsWith('/xfer/')) return void this.xferHttp(req, url, res)
     if (url.pathname === '/send-out' && req.method === 'POST') return void this.sendOutHttp(req, url, res)
+    if (url.pathname === '/peer/open' || url.pathname.startsWith('/peer/lines/')) return void this.peerHttp(req, url, res)
     if (url.pathname === '/pair' && req.method === 'GET') return void this.pairInfo(req, url.searchParams.has('machines'), res)
     if (url.pathname === '/wake') return void this.wakeHttp(req, res)
     if (url.pathname === '/restart' && req.method === 'POST') return void this.restartHttp(req, res)
@@ -1055,6 +1063,11 @@ export class Hub extends EventEmitter<HubEvents> {
   // ── Send to my other computers ─────────────────────────────────────────────
 
   /** Whose Inbox a file from your other computers lands in: the owner's (the first admin). */
+  /** This computer's tailnet name ("desktop"), as your other computers' Inboxes and lines show it. */
+  private machineName(): string {
+    return (this.remote.tailnet?.dnsName ?? this.tailnetName)?.split('.')[0] || os.hostname().replace(/\.local$/i, '')
+  }
+
   private ownerPerson(): PersonRecord | undefined {
     return this.config.data.people.find((p) => p.admin)
   }
@@ -1122,6 +1135,140 @@ export class Hub extends EventEmitter<HubEvents> {
       const msg = (e as Error).message
       return reply(/4 GB|full/.test(msg) ? 507 : 500, { error: msg.slice(0, 200) })
     }
+  }
+
+  /**
+   * Another of your computers starting a line here (`POST /peer/open`), or reading back one it
+   * started (`GET /peer/lines/<id>`). No pairing: Tailscale says who's calling, and only your own
+   * devices may, and only when "Let my other computers start lines here" is on at this computer.
+   * Browsers can't: any `Origin` is refused, so no web page can start a line.
+   */
+  private async peerHttp(req: http.IncomingMessage, url: URL, res: http.ServerResponse): Promise<void> {
+    const reply = (code: number, body: object): void => {
+      req.resume()
+      res.writeHead(code, { ...this.headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
+    }
+    if (req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined) return reply(403, { error: 'Only another Switchboard can do this.' })
+    const caller = await this.tailnetCaller(req)
+    const refusal = ownDeviceRefusal(caller, await this.ownerLogin())
+    const owner = this.ownerPerson()
+    const here = os.hostname().replace(/\.local$/i, '')
+    const by = caller.kind === 'tailnet' ? (caller.node ?? caller.ip) : undefined
+    if (refusal || caller.kind !== 'tailnet' || !caller.login || !owner) {
+      if (req.method === 'POST') this.log('system', 'peer.denied', `A line from another computer was refused: ${refusal ?? 'no owner here'}`, { by })
+      return reply(403, { error: refusal ?? 'Nobody here can take lines yet.' })
+    }
+    if (!this.config.data.options.peerOpen) {
+      if (req.method === 'POST') this.log('system', 'peer.denied', `${by ?? 'Another computer'} asked to start a line, but your other computers can’t start lines here`, { by })
+      return reply(403, { error: `${here} doesn’t let your other computers start lines. On ${here}, turn on Settings → Setup → “Let my other computers start lines here”.` })
+    }
+    const login = caller.login
+    const read = /^\/peer\/lines\/([\w-]{1,40})$/.exec(url.pathname)
+    if (read) {
+      if (req.method !== 'GET') return reply(405, { error: 'Read it with GET.' })
+      const rec = this.peerLines.get(read[1]!, login)
+      const s = rec && this.sessions.get(rec.id)
+      if (!s) return reply(404, { error: `That line isn’t on ${here} anymore, or another computer didn’t open it.` })
+      const n = Math.min(5000, Math.max(1, Number(url.searchParams.get('n')) || 60))
+      return reply(200, { id: s.id, name: s.name, state: s.state, lines: s.textLines(n) })
+    }
+    if (url.pathname !== '/peer/open') return reply(404, { error: 'Not here.' })
+    if (req.method !== 'POST') return reply(405, { error: 'Start one with POST.' })
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) return reply(415, { error: 'Send JSON.' })
+    const r = checkPeerOpen(await this.readJson(req, 64 * 1024))
+    if (typeof r === 'string') return reply(400, { error: r })
+    try {
+      const profile = this.peerProfile(owner, r.agent)
+      const project = this.peerProject(owner, profile, r.project)
+      let p = profile
+      if (r.model || r.effort) {
+        const args = choiceArgs(this.agents.find((a) => a.id === profile.kind), { model: r.model, effort: r.effort })
+        if ('error' in args) return reply(400, { error: args.error })
+        p = { ...profile, args: withArgs(profile, args.args) }
+      }
+      if (p.remote) await this.lookAtServer(p.remote.url, 3000).catch(() => undefined)
+      // Paths from this computer's own Inbox, never anything the other one wrote.
+      const inbox = new Map(this.drops.list(owner.id).map((d) => [d.id, d]))
+      const files: { name: string; path: string }[] = []
+      for (const id of r.files ?? []) {
+        const file = this.drops.path(owner.id, id)
+        const item = inbox.get(id)
+        if (!file || !item) return reply(404, { error: `A file sent with it isn’t in ${here}’s Inbox anymore. Send it again.` })
+        files.push({ name: item.name ?? id, path: file })
+      }
+      const s = this.spawnLine(owner, p, { project, cols: 120, rows: 32, banner: `📨 Opened from ${r.by ? `@${r.by} on ` : ''}${r.from}.` })
+      // An agent inside WSL reads a Windows hub's files at /mnt/c/….
+      if (process.platform === 'win32' && this.sideOf(s) === 'wsl') for (const f of files) f.path = toWslPath(f.path)
+      if (r.name) {
+        const n = checkName(r.name, this.namesIn(owner.id, s.group, s.id))
+        if (!('error' in n)) {
+          s.name = n.name
+          s.emit('changed')
+        }
+      }
+      const prompt = peerPrompt(r, files)
+      s.whenSettled(() => s.typeWhenReady(prompt))
+      this.peerLines.note({ id: s.id, login, from: r.from, at: Date.now() })
+      this.log(owner.id, 'peer.open', `${r.from}${r.by ? ` (@${r.by})` : ''} started @${s.name} here: ${r.prompt.slice(0, 100)}`, { sessionId: s.id, by })
+      return reply(200, { id: s.id, name: s.name, agent: p.name, where: project.name })
+    } catch (e) {
+      return reply(e instanceof Problem ? 400 : 500, { error: (e as Error).message.slice(0, 400) })
+    }
+  }
+
+  /** The agent another computer asked for: by id, then kind (`claude`), then name; the default without one. */
+  private peerProfile(owner: PersonRecord, agent?: string): Profile {
+    if (!agent) return this.profileFor(owner.id)
+    const list = this.config.space(owner.id).profiles.filter((p) => p.enabled !== false)
+    const a = agent.toLowerCase()
+    return (
+      list.find((p) => p.id.toLowerCase() === a) ??
+      list.find((p) => p.kind.toLowerCase() === a) ??
+      list.find((p) => p.name.toLowerCase() === a) ??
+      fail(`There’s no agent called ${agent} on ${os.hostname().replace(/\.local$/i, '')}. Agents there: ${list.map((p) => p.id).join(', ') || 'none'}.`)
+    )
+  }
+
+  /** A project by name or folder, or General (also when none is named). */
+  private peerProject(owner: PersonRecord, profile: Profile, want?: string): Project {
+    const list = this.projectsOf(owner.id).list
+    if (!want) return this.specialPlace(owner, profile, 'general')
+    const q = want.trim().toLowerCase()
+    const named = list.find((p) => p.name.toLowerCase() === q) ?? list.find((p) => p.path.toLowerCase() === q || p.display.toLowerCase() === q)
+    if (named) return named
+    if (q === 'general') return this.specialPlace(owner, profile, 'general')
+    const some = list.slice(0, 12).map((p) => p.name)
+    return fail(`There’s no project called ${want} on ${os.hostname().replace(/\.local$/i, '')}.${some.length ? ` Projects there: ${some.join(', ')}${list.length > some.length ? ', …' : ''}.` : ''}`)
+  }
+
+  /**
+   * Another of your computers with Switchboard, to start a line on. Asleep: wake it (Wake-on-LAN,
+   * from here or through a machine on its network) and wait for it to be back, up to two minutes.
+   */
+  private async peerTarget(name: string, by: Client): Promise<{ name: string; url: string; woke: boolean }> {
+    const { machines, error } = await this.findMachines()
+    let m = findDevice(machines, name) ?? fail(error ?? `There’s no computer called ${name} on your tailnet.`)
+    let woke = false
+    if (!m!.online) {
+      try {
+        await this.wakeMachine(m!.name, by)
+      } catch (e) {
+        fail(`${m!.name} is offline, and it couldn’t be woken: ${(e as Error).message}`)
+      }
+      woke = true
+      const until = Date.now() + 120_000
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 5000))
+        const again = findDevice((await this.findMachines(true)).machines, m!.name)
+        if (again?.online && again.switchboard) {
+          m = again
+          break
+        }
+      }
+      if (!m!.online || !m!.switchboard) fail(`Sent ${m!.name} a wake-up, but it isn’t back on the tailnet with Switchboard after two minutes. Try again in a minute.`)
+    }
+    if (!m!.switchboard) fail(`${m!.name} isn’t running Switchboard (or one too old to be found). Start it there.`)
+    return { name: m!.name, url: m!.switchboard!.url, woke }
   }
 
   /** Where "Send to <name>" goes: its Switchboard, else Taildrop when it takes files that way. */
@@ -1537,7 +1684,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (req.method === 'GET') return this.json(res, 200, { nics: this.power.nics(), unlock: (await this.ownUnlock()) ?? undefined })
     if (req.method !== 'POST') return void res.writeHead(405, this.headers).end()
     const body = await this.readJson(req, 4096)
-    const name = typeof body?.name === 'string' ? body.name.slice(0, 60) : 'a machine'
+    const name = typeof body?.name === 'string' ? body.name.slice(0, 60) : 'That computer'
     const routes = wakeRoutes(cleanNics(body?.nics), this.power.nics())
     if (!routes.length) return this.json(res, 409, { error: `${name} isn’t on this computer’s network.` })
     try {
@@ -1690,7 +1837,7 @@ export class Hub extends EventEmitter<HubEvents> {
   private async wakeMachine(name: string, by: Client): Promise<string> {
     const target =
       this.bookEntry(name) ??
-      fail('Switchboard doesn’t know how to wake that machine yet. It learns while the machine is on with Switchboard running.')
+      fail('Switchboard can’t wake that computer yet. It learns how while the computer is on with Switchboard running.')
     const { machines } = await this.findMachines()
     const route = this.wakeRoute(target!, machines)
     if (route.local) {
@@ -1773,7 +1920,7 @@ export class Hub extends EventEmitter<HubEvents> {
   /** Unlock a Mac after a restart, from this computer or another of yours on its network. */
   private async unlockMachine(name: string, password: string, by: Client): Promise<string> {
     const target = this.bookEntry(name)
-    if (!target?.unlock) fail('Switchboard doesn’t know how to unlock that machine. It learns while the Mac is on with Switchboard running (macOS 26 or later, FileVault and Remote Login on).')
+    if (!target?.unlock) fail('Switchboard can’t unlock that Mac yet. It learns how while the Mac is on with Switchboard running (macOS 26 or later, FileVault and Remote Login on).')
     const { machines } = await this.findMachines(true)
     if (machines.find((m) => sameDevice(m.name, target!.name) || sameDevice(m.name, name))?.switchboard) fail(`${target!.name} is already running.`)
     const route = this.unlockRoute(target!, machines)
@@ -1887,10 +2034,11 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private tailnetCaller(req: http.IncomingMessage): ReturnType<typeof identify> {
-    return identify({ remoteAddress: req.socket.remoteAddress, headers: req.headers }, whois)
+    return identify({ remoteAddress: req.socket.remoteAddress, headers: req.headers }, this.opts.tailnetId?.whois ?? whois)
   }
 
   private async ownerLogin(): Promise<string | undefined> {
+    if (this.opts.tailnetId) return this.opts.tailnetId.owner()
     const known = (this.remote.tailnet as TailnetSelf | undefined)?.login
     if (known) return known
     if (Date.now() - this.owner.at > 5 * 60_000) {
@@ -2038,7 +2186,7 @@ export class Hub extends EventEmitter<HubEvents> {
     } catch {
       return this.json(res, 400, { error: 'That setup didn’t arrive in one piece.' })
     }
-    if (!validBundle(bundle)) return this.json(res, 400, { error: 'This Switchboard doesn’t understand that setup. Update both machines.' })
+    if (!validBundle(bundle)) return this.json(res, 400, { error: 'This Switchboard doesn’t understand that setup. Update both computers.' })
     res.writeHead(200, { ...this.headers, 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' })
     const line = (o: unknown): void => void res.write(JSON.stringify(o) + '\n')
     const from = String(bundle.from).slice(0, 60)
@@ -2435,7 +2583,7 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private requireLocal(c: Client): void {
-    if (c.remote) fail('Settings can only be changed on the hub machine.')
+    if (c.remote) fail('Settings can only be changed on the hub’s computer.')
   }
 
   private requireAdmin(c: Client): PersonRecord {
@@ -3098,6 +3246,41 @@ export class Hub extends EventEmitter<HubEvents> {
         this.log(me.id, 'ssh', on ? `Let agents use @${s!.name}, the terminal on ${ssh.host}` : `Closed @${s!.name}, the terminal on ${ssh.host}, to agents`, { sessionId: s!.id, by: c })
         return void s!.emit('changed')
       }
+      case 'peerOpen': {
+        const rid = num(m.rid, 0)
+        const admin = this.requireAdmin(c)
+        const target = await this.peerTarget(String(m.to ?? '').slice(0, 80), c)
+        const ids = Array.isArray(m.sendIds) ? m.sendIds.filter((x): x is string => typeof x === 'string').slice(0, PEER_FILES_MAX) : []
+        // Files first: each must be in that computer's Inbox before the line is told where it is.
+        const outcomes = await Promise.all(ids.map((id) => this.sends.outcome(id, 30 * 60_000)))
+        const missing = outcomes.find((o) => o.state !== 'sent' || !o.inboxId || !sameDevice(o.to ?? '', target.name))
+        if (missing) fail(missing.state === 'sent' ? `A file went somewhere other than ${target.name}, or not to its Switchboard.` : `A file didn’t reach ${target.name}: ${missing.error ?? missing.state}`)
+        const from = this.openedBy(admin, m.parent)
+        const req = checkPeerOpen({
+          prompt: m.prompt,
+          agent: m.agent,
+          project: m.project,
+          name: m.name,
+          model: m.model,
+          effort: m.effort,
+          files: outcomes.map((o) => o.inboxId),
+          from: this.machineName(),
+          by: from?.name
+        })
+        if (typeof req === 'string') fail(req)
+        const r = await openOnPeer(target.url, req as Exclude<typeof req, string>, { machine: target.name }).catch((e: Error) => fail(e.message))
+        this.log(admin.id, 'peer.open', `Started @${r!.name} on ${target.name}${ids.length ? ` with ${ids.length} file${ids.length === 1 ? '' : 's'}` : ''}: ${String(m.prompt).slice(0, 100)}`, { by: from ? `@${from.name}` : c })
+        return this.send(c, { t: 'peerOpened', rid, machine: target.name, id: r!.id, name: r!.name, agent: r!.agent, where: r!.where, ...(target.woke ? { woke: true } : {}) })
+      }
+      case 'peerRead': {
+        const rid = num(m.rid, 0)
+        this.requireAdmin(c)
+        const { machines, error } = await this.findMachines()
+        const t = findDevice(machines, String(m.to ?? '').slice(0, 80)) ?? fail(error ?? `There’s no computer called ${String(m.to)} on your tailnet.`)
+        if (!t!.online || !t!.switchboard) fail(`${t!.name} is ${t!.online ? 'not running Switchboard' : 'offline'}.`)
+        const r = await readPeerLine(t!.switchboard!.url, String(m.id ?? ''), num(m.lines, 60), { machine: t!.name }).catch((e: Error) => fail(e.message))
+        return this.send(c, { t: 'peerScreen', rid, machine: t!.name, id: r!.id, name: r!.name, state: r!.state, lines: r!.lines })
+      }
       case 'wake': {
         this.requireAdmin(c)
         return this.send(c, { t: 'done', rid: num(m.rid, 0), message: await this.wakeMachine(String(m.name ?? '').slice(0, 80), c) })
@@ -3118,7 +3301,7 @@ export class Hub extends EventEmitter<HubEvents> {
         }
         const self = this.remote.tailnet?.dnsName ?? ((await tailnetStatus()) as { dnsName?: string }).dnsName
         const u = typeof m.url === 'string' ? onTailnet(m.url, self) : null
-        if (!u || typeof m.token !== 'string') fail('That isn’t a machine on your tailnet.')
+        if (!u || typeof m.token !== 'string') fail('That isn’t a computer on your tailnet.')
         const there = u!.hostname.split('.')[0]
         let r: Response
         try {
@@ -3188,7 +3371,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         const self = this.remote.tailnet?.dnsName ?? ((await tailnetStatus()) as { dnsName?: string }).dnsName
         const u = typeof m.url === 'string' ? onTailnet(m.url, self) : null
-        if (!u) return this.send(c, { t: 'pairRemote', rid, error: 'That isn’t a machine on your tailnet.' })
+        if (!u) return this.send(c, { t: 'pairRemote', rid, error: 'That isn’t a computer on your tailnet.' })
         try {
           const r = await fetch(new URL('/pair', u), {
             method: 'POST',
@@ -3215,7 +3398,7 @@ export class Hub extends EventEmitter<HubEvents> {
         this.requireAdmin(c)
         const self = this.remote.tailnet?.dnsName ?? ((await tailnetStatus()) as { dnsName?: string }).dnsName
         const u = typeof m.url === 'string' ? onTailnet(m.url, self) : null
-        if (!u || typeof m.token !== 'string') return this.send(c, { t: 'sendSetup', rid, error: 'That isn’t a machine on your tailnet.' })
+        if (!u || typeof m.token !== 'string') return this.send(c, { t: 'sendSetup', rid, error: 'That isn’t a computer on your tailnet.' })
         const say = (text: string): void => this.send(c, { t: 'setupProgress', rid, text })
         say('Gathering your skills, plugins and MCP servers…')
         const name = this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname()
@@ -3256,7 +3439,7 @@ export class Hub extends EventEmitter<HubEvents> {
               }
             }
           }
-          return this.send(c, { t: 'sendSetup', rid, error: 'It stopped answering partway. Check that machine, then send again.' })
+          return this.send(c, { t: 'sendSetup', rid, error: 'It stopped answering partway. Check that computer, then send again.' })
         } catch {
           return this.send(c, { t: 'sendSetup', rid, error: 'Couldn’t reach it. Is it on and is Tailscale running there?' })
         }
@@ -3664,6 +3847,11 @@ export class Hub extends EventEmitter<HubEvents> {
           o.desktopControl = n.desktopControl
           this.log('system', 'desktop.control', n.desktopControl ? 'Let agents see and use the screen' : 'Turned off agent screen control', { by: c })
         }
+        if (typeof n.peerOpen === 'boolean') {
+          this.requireLocal(c)
+          o.peerOpen = n.peerOpen
+          this.log('system', 'peer.allow', n.peerOpen ? 'Let your other computers start lines here' : 'Turned off lines from your other computers', { by: c })
+        }
         if (typeof n.browserControl === 'boolean') {
           this.requireLocal(c)
           o.browserControl = n.browserControl
@@ -4011,6 +4199,8 @@ export class Hub extends EventEmitter<HubEvents> {
       let cwd = p.cwd ? expandHome(p.cwd) : undefined
       const viaWsl = runsInWsl(p, o.project)
       this.makeDirs(p.env, viaWsl)
+      // OpenCode 2 takes its model in its config, not as --model (merged with the MCP servers next).
+      if (def?.mcp === 'opencode' && (this.majorOf(def, viaWsl) ?? 1) >= 2) p = openCode2Launch(p)
       p = this.withMcp(p, s, viaWsl)
       if (o.project) {
         const l = projectLaunch(p, o.project, { wslPath: toWslPath(this.cliDir) })
@@ -4055,8 +4245,7 @@ export class Hub extends EventEmitter<HubEvents> {
     if (wsl) own.SWITCHBOARD_CLI = toWslPath(own.SWITCHBOARD_CLI!)
     const research = s.project?.id.startsWith('research:') ? researchServers(this.config.data.options.research) : []
     const tools = [...this.tools.forLine(agent.id, wsl), ...research.filter((r) => !this.tools.list.some((t) => t.id === r.name))]
-    const v = this.versions.get(`${agent.id}:${wsl ? 'wsl' : 'local'}`)
-    const major = v ? parseInt(v, 10) || undefined : undefined
+    const major = agent.mcp === 'opencode' ? this.majorOf(agent, wsl) : undefined
     const withServers = !!agent.mcp && this.config.data.options.mcp
     const l = !withServers ? { args: [] as string[], env: {} as Record<string, string> } : mcpLaunch({
       quiet,
@@ -4075,6 +4264,8 @@ export class Hub extends EventEmitter<HubEvents> {
       claude: { hookSeconds: this.config.data.options.approvals.minutes * 60 + 30, title: this.titleOf(s) }
     })
     l.args.push(...quietArgs)
+    // OpenCode 2 prints its help for a flag given twice: openCode2Launch may have added it already.
+    if (p.args.join(' ').split(/\s+/).includes('--standalone')) l.args = l.args.filter((a) => a !== '--standalone')
     if (bin === agent.command.toLowerCase()) return { ...p, args: [...l.args, ...p.args], env: { ...p.env, ...l.env } }
     // `wsl.exe … bash -lic "…; claude"`: add to the command inside the shell.
     const last = p.args.at(-1)
@@ -4681,6 +4872,9 @@ export class Hub extends EventEmitter<HubEvents> {
     }
     const def = this.agents.find((a) => a.id === s.base.kind)
     if (!def?.fork) fail(`${s.label} can’t copy a conversation. Duplicate it without the chat, or hand the work over with a brief.`)
+    // OpenCode 2's terminal app has no --fork (only `opencode run` has): it would print its help.
+    if (def!.mcp === 'opencode' && (this.majorOf(def!, process.platform === 'win32' && this.sideOf(s) === 'wsl') ?? 1) >= 2)
+      fail(`OpenCode 2 can’t start with a copy of a conversation. Duplicate @${s.name} without the chat, or hand the work over with a brief.`)
     const id = (await this.chatOf(s)) ?? fail(`Switchboard hasn’t found @${s.name}’s conversation yet. Send it a message first, then try again.`)
     const next = this.spawnLine(me, base, { ...opts, start: { fork: id! } })
     this.log(me.id, 'line.start', `@${next.name} started with a copy of @${s.name}’s conversation`, { sessionId: next.id })
@@ -5585,7 +5779,7 @@ export class Hub extends EventEmitter<HubEvents> {
       s.setAgentStep(rule === 'browser' ? `Waiting for your OK to use ${command.slice(0, 60)}` : rule === 'forget' ? 'Waiting for your OK to delete' : `Waiting for your OK: ${label.toLowerCase()}`)
       this.sendApprovals(s.personId)
       // What it wants gone is yours to read in Switchboard, not in a message to a phone or Telegram, so it's answered there too.
-      if (o?.quiet) return this.notify('attention', `✋ @${s.name} wants to ${o.quiet}${s.project ? ` (${s.project.name})` : ''}. Look at it in Switchboard, then allow or deny it.`, s)
+      if (o?.quiet) return this.notify('attention', `✋ @${s.name} wants to ${o.quiet}${s.project ? ` (${s.project.name})` : ''}. Open Switchboard to allow or deny it.`, s)
       this.notify('attention', `✋ @${s.name} ${asks}${s.project ? ` (${s.project.name})` : ''}:\n${command.slice(0, 600)}${o?.reason ? `\n${o.reason}` : ''}`, s, [
         [
           { text: 'Allow', data: `appr:${id}:y` },
@@ -5733,6 +5927,25 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   // ── Setup ───────────────────────────────────────────────────────────────────
+
+  /** Sides whose version a launch already waited for once, answered or not. */
+  private versionAsked = new Set<string>()
+
+  /**
+   * An agent's major version on one side, for a launch that depends on it (OpenCode 1 vs 2). A line
+   * that starts before the hub's own check has answered (lines restored at start) asks once,
+   * briefly; with no answer it starts as before, and the check fills it in for the next launch.
+   */
+  private majorOf(agent: AgentDef, wsl: boolean): number | undefined {
+    const key = `${agent.id}:${wsl ? 'wsl' : 'local'}`
+    if (!this.versions.has(key) && !this.versionAsked.has(key)) {
+      this.versionAsked.add(key)
+      const v = versionNow(agent.command, wsl, wsl ? 2500 : 3000)
+      if (v !== undefined) this.versions.set(key, v)
+    }
+    const v = this.versions.get(key)
+    return v ? parseInt(v, 10) || undefined : undefined
+  }
 
   /** Versions of CLIs whose MCP hand-over depends on them (OpenCode 1 vs 2). */
   private async probeVersions(): Promise<void> {
@@ -6401,7 +6614,14 @@ export class Hub extends EventEmitter<HubEvents> {
         return w?.({ data: typeof m.data === 'string' ? m.data : undefined, error: typeof m.error === 'string' ? m.error : undefined, meta })
       }
       case 'screenCursor':
-        if (this.screen && Number.isFinite(m.x) && Number.isFinite(m.y)) this.send(this.screen.viewer, { t: 'screenCursor', x: m.x, y: m.y })
+        if (this.screen && Number.isFinite(m.x) && Number.isFinite(m.y))
+          this.send(this.screen.viewer, {
+            t: 'screenCursor',
+            x: m.x,
+            y: m.y,
+            ...(isCursorShape(m.shape) ? { shape: m.shape } : {}),
+            ...(typeof m.hidden === 'boolean' ? { hidden: m.hidden } : {})
+          })
         return
       case 'screenState':
         if (!this.screen) return
@@ -7047,7 +7267,7 @@ export class Hub extends EventEmitter<HubEvents> {
       url = `https://${ts.dnsName}:${cfg.httpsPort}`
     } else {
       if (!ts.ip) {
-        this.remote = { enabled: false, mode, error: 'This machine has no tailnet IPv4 address.', tailnet: ts }
+        this.remote = { enabled: false, mode, error: 'This computer has no tailnet IPv4 address.', tailnet: ts }
         return this.broadcastHub()
       }
       const srv = http.createServer((req, res) => this.serveHttp(req, res))
@@ -7128,7 +7348,7 @@ export class Hub extends EventEmitter<HubEvents> {
     const publicRemote = { ...rest, tailnet: rest.tailnet && { ...rest.tailnet, login: undefined } }
     const admin = c.personId === this.config.admin.id
     return {
-      api: 20,
+      api: 21,
       mode: this.modes.mode,
       modeSetUp: this.modes.seen,
       // macOS adds its network suffix: "mac-studio.local".
@@ -7159,8 +7379,14 @@ export class Hub extends EventEmitter<HubEvents> {
       // Who's connected from elsewhere: only the managing profile, on this computer, sees it.
       devices: !c.remote && admin ? [...this.clients].filter((o) => o.remote).map((o) => ({ device: o.device, who: o.who, since: o.since })) : undefined,
       // The pairing code is for whoever sits at this computer, like the extension's popup.
-      browser: !c.remote && admin ? { ...this.browser.info(), folder: path.join(this.opts.resourcesDir, 'browser-extension') } : undefined
+      browser: !c.remote && admin ? this.browserInfo() : undefined
     }
+  }
+
+  /** The Chrome extension's state, with where its folder is and the path Chrome's Load unpacked takes (ext-folder.ts). */
+  private browserInfo(): NonNullable<HubInfo['browser']> {
+    const folder = extensionFolder(this.opts.resourcesDir)
+    return { ...this.browser.info(), folder, chromeFolder: chromeLoadPath(folder) }
   }
 
   private extVersionCache?: { at: number; v?: string }
@@ -7191,6 +7417,7 @@ export class Hub extends EventEmitter<HubEvents> {
       pauseIdleMinutes: o.pauseIdleMinutes,
       desktopControl: o.desktopControl,
       browserControl: o.browserControl,
+      peerOpen: o.peerOpen,
       handoffAt: o.handoffAt,
       approvals: { enabled: o.approvals.enabled, rules: o.approvals.rules, minutes: o.approvals.minutes },
       dailyBudget: o.dailyBudget,

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from './ui/motion'
 import { Copy, ExternalLink, QrCode as QrIcon } from 'lucide-react'
 import QRCode from 'qrcode'
 import { openLink } from '@/lib/browser'
 import { toast } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 /** A QR code for a link: dark on white with a quiet zone, so phones read it in either theme. */
 export function QrCode({ text, size = 168 }: { text: string; size?: number }) {
@@ -30,20 +32,20 @@ export function QrCode({ text, size = 168 }: { text: string; size?: number }) {
 export function QrCard({ url, title, hint }: { url: string; title?: string; hint?: string }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      {title && <div className="text-[0.8125rem] font-medium text-chalk">{title}</div>}
+      {title && <div className="text-ui font-medium text-chalk">{title}</div>}
       <QrCode text={url} />
-      <div className="max-w-[240px] truncate font-[family-name:var(--font-term)] text-[0.6875rem] text-smoke" title={url}>
+      <div className="max-w-[240px] truncate font-[family-name:var(--font-term)] text-tag text-smoke" title={url}>
         {url}
       </div>
-      {hint && <p className="max-w-[240px] text-[0.71875rem] leading-relaxed text-smoke">{hint}</p>}
+      {hint && <p className="max-w-[240px] text-meta leading-relaxed text-smoke">{hint}</p>}
       <div className="flex gap-1.5">
         <button
-          className="btn !h-7 !text-[0.75rem]"
-          onClick={() => void navigator.clipboard?.writeText(url).then(() => toast('Link copied'), () => toast('Couldn’t copy', 'error'))}
+          className="btn !h-7 !text-meta"
+          onClick={() => void navigator.clipboard?.writeText(url).then(() => toast('Link copied'), () => toast('Couldn’t copy the link', 'error'))}
         >
           <Copy size={12} /> Copy
         </button>
-        <button className="btn !h-7 !text-[0.75rem]" onClick={() => openLink(url)}>
+        <button className="btn !h-7 !text-meta" onClick={() => openLink(url)}>
           <ExternalLink size={12} /> Open
         </button>
       </div>
@@ -69,23 +71,27 @@ export function QrPopover({ url, title, hint, label }: { url: string; title?: st
   }, [open])
   return (
     <div className="relative" ref={box}>
-      <button className="icon-btn" aria-label={label ?? 'Show QR code'} title={label ?? 'Show QR code'} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <QrIcon size={14} />
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            data-pop
-            className="absolute top-full right-0 z-30 mt-1.5 rounded-[14px] bg-panel p-4 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
-            initial={{ opacity: 0, y: -4, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <QrCard url={url} title={title} hint={hint} />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <Tip label={label ?? 'Show QR code'}>
+        <button className="icon-btn" aria-label={label ?? 'Show QR code'} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <QrIcon size={14} />
+        </button>
+      </Tip>
+      <MotionGroup group="overlays">
+        <AnimatePresence>
+          {open && (
+            <m.div
+              data-pop
+              className="absolute top-full right-0 z-30 mt-1.5 rounded-[14px] bg-panel p-4 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
+              initial={{ opacity: 0, y: -4, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <QrCard url={url} title={title} hint={hint} />
+            </m.div>
+          )}
+        </AnimatePresence>
+      </MotionGroup>
     </div>
   )
 }

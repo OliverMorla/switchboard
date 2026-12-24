@@ -185,7 +185,7 @@ describe.skipIf(!pty)('hub end to end', () => {
 
     // Pairing another machine only goes to machines on the tailnet.
     c.send({ t: 'pairRemote', rid: 71, url: 'https://example.com', pin: '24681357' })
-    expect((await c.wait('pairRemote', (m) => m.rid === 71)).error).toMatch(/isn’t a machine on your tailnet/)
+    expect((await c.wait('pairRemote', (m) => m.rid === 71)).error).toMatch(/isn’t a computer on your tailnet/)
 
     c.send({ t: 'setPairPin', pin: null })
     await c.wait('hub', (m) => m.hub.pairPin === false)
@@ -324,7 +324,7 @@ describe.skipIf(!pty)('hub end to end', () => {
       await until(() => s.ports.includes(47981), 10000)
       for (const [rid, on] of [[130, true], [131, false]] as const) {
         far.send({ t: 'sharePort', rid, port: 47981, on })
-        expect((await far.wait('error', (m) => m.rid === rid)).message).toMatch(/on the hub machine/)
+        expect((await far.wait('error', (m) => m.rid === rid)).message).toMatch(/on the hub’s computer/)
       }
       expect(fs.existsSync(calls)).toBe(false)
       c.send({ t: 'sharePort', rid: 132, port: 47981, on: true })

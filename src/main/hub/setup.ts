@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import type { AgentDef, Profile, SetupState } from '../../shared/protocol'
 import { expandHome, which } from './env'
 import { shellQuote } from './mcp'
@@ -22,6 +22,28 @@ export function localVersion(cmd: string): Promise<string | null> {
       resolve(firstVersion(text) ?? (err ? 'installed' : 'installed'))
     })
   })
+}
+
+/**
+ * `<cmd> --version` now, waiting at most `ms`: for a launch whose arguments depend on it before the
+ * hub's own check has answered. Null: not installed. Undefined: no answer in time.
+ */
+export function versionNow(cmd: string, wsl: boolean, ms: number): string | null | undefined {
+  if (wsl && !/^[\w.-]+$/.test(cmd)) return undefined
+  const found = wsl ? 'wsl.exe' : which(cmd)
+  if (!found) return null
+  const shell = !wsl && isWin && /\.(cmd|bat)$/i.test(found)
+  const args = wsl ? ['-e', 'bash', '-lic', `command -v ${cmd} >/dev/null 2>&1 && ${cmd} --version 2>&1 | head -n1`] : ['--version']
+  try {
+    const out = execFileSync(shell ? `"${found}"` : found, args, { timeout: ms, windowsHide: true, shell, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    return firstVersion(out) ?? (wsl && !out.trim() ? null : 'installed')
+  } catch (e) {
+    const err = e as { code?: string; signal?: string; status?: number | null; stdout?: string; stderr?: string }
+    if (err.code === 'ETIMEDOUT' || err.signal) return undefined
+    // WSL: `command -v` failed, so it isn't installed there. Here: it ran, and said something.
+    if (wsl) return err.status === 1 && !String(err.stdout ?? '').trim() ? null : undefined
+    return firstVersion(`${err.stdout ?? ''}${err.stderr ?? ''}`) ?? 'installed'
+  }
 }
 
 /** Versions of several commands inside the default WSL distro, in one round trip. */

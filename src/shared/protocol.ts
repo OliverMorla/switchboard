@@ -3,6 +3,7 @@ import type { Encoding, Eol, FileEntry, FileRead, FileSaved } from './files'
 import type { RepoPage } from './repo'
 import type { SnipRequest, SnipResult } from './snip'
 import type { ProtectedWindow } from './win-integrity'
+import type { CursorShape } from './cursor'
 export type { ProtectedWindow, ProtectedKind } from './win-integrity'
 // Wire protocol between the hub (a background process) and every client
 // (the desktop window, a phone browser, another machine's app).
@@ -105,6 +106,8 @@ export interface HubOptionsInfo {
   desktopControl: boolean
   /** Agents may drive Chrome through Switchboard's own extension (switchboard_browser_* tools), on sites you allow. */
   browserControl: boolean
+  /** Your other computers (same Tailscale account) may start lines here, e.g. `sb open --on <this computer>`. */
+  peerOpen: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
   handoffAt: number
   /** Ask you, on any device, before a Claude Code line runs a risky command. */
@@ -1293,6 +1296,12 @@ export interface BrowserInfo {
   folder?: string
   /** The extension's version in that folder: a connected one older than this is due a Reload. */
   latest?: string
+  /** The folder as Chrome's Load unpacked takes it: the same, or its \\wsl.localhost path when the hub runs in WSL. */
+  chromeFolder?: string
+  /** Extensions loaded in Chrome and connected now that aren't paired with this hub: each waits for a code. */
+  waiting?: number
+  /** Chrome profiles on this computer that aren't paired; `has`: the extension is already loaded in it. */
+  unpaired?: { name: string; dir: string; email?: string; has: boolean }[]
 }
 
 export interface HubInfo {
@@ -1449,6 +1458,11 @@ export type ScreenInput =
   | { k: 'kb'; sc: number; ext?: boolean; down: boolean }
   /** Let go of every mouse button and key the viewer still holds down (after a dropped connection, or Reconnect). */
   | { k: 'release' }
+  /**
+   * Direct mouse mode: keep this computer's own pointer out of the picture while the viewer drives it
+   * (`hide`), or show it again. The viewer's own pointer takes its shape instead (see shared/cursor.ts).
+   */
+  | { k: 'cursor'; hide: boolean }
 
 /** How the remote screen is streamed. Chosen on the viewer, applied on the computer being shared. */
 export interface StreamSettings {
@@ -1582,6 +1596,14 @@ export type ClientMsg =
   | { t: 'chats'; rid: number; q?: string; deep?: boolean; projectId?: string; sessionId?: string }
   | { t: 'remoteProbe'; rid: number; url: string }
   | { t: 'machines'; rid: number; fresh?: boolean }
+  /**
+   * A line on another of your computers (hub API 21): its Switchboard starts it and types the
+   * prompt. `sendIds` are `sends` jobs to that computer whose files go with it (waited for first).
+   * Answered with `peerOpened`.
+   */
+  | { t: 'peerOpen'; rid: number; to: string; prompt: string; agent?: string; project?: string; name?: string; model?: string; effort?: string; sendIds?: string[]; parent?: LineProof }
+  /** The screen of a line opened with `peerOpen` (answered with `peerScreen`). */
+  | { t: 'peerRead'; rid: number; to: string; id: string; lines?: number }
   /** The computers this one's ssh config names, and a terminal on one of them (answered with `created`). Only from the hub's own computer. */
   | { t: 'sshHosts'; rid: number }
   /** Your Inbox of drops: what's in it, text to add, items to remove (hub API 14). Files go over HTTP (POST /drops). */
@@ -1800,8 +1822,11 @@ export type ClientMsg =
   | { t: 'screenDismissed'; closed?: number; error?: string }
   /** The computer's clipboard changed while shared: its text, or the files copied in Explorer (full paths). */
   | { t: 'screenClipOut'; text?: string; files?: string[] }
-  /** Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one). */
-  | { t: 'screenCursor'; x: number; y: number }
+  /**
+   * Where the pointer is on the shared monitor (fractions; outside 0–1 when it's on another one), its
+   * shape, and whether it's blanked for a Direct-mode viewer (sent by apps that can blank it).
+   */
+  | { t: 'screenCursor'; x: number; y: number; shape?: CursorShape; hidden?: boolean }
   /** A screenshot the hub asked for (`snipRun`), or the screens. */
   | { t: 'snipDone'; rid: number; result?: SnipResult; displays?: SnipScreen[] }
 
@@ -1875,6 +1900,8 @@ export type HubMsg =
   | { t: 'linesForgotten'; rid: number; count: number; lines: RemovedLine[] }
   | { t: 'machines'; rid: number; machines: MachineInfo[]; error?: string; warnings?: TailnetWarning[]; exit?: ExitState; homeRoutes?: HomeRoutesState }
   | { t: 'sshHosts'; rid: number; hosts: SshHost[] }
+  | { t: 'peerOpened'; rid: number; machine: string; id: string; name: string; agent: string; where: string; woke?: boolean }
+  | { t: 'peerScreen'; rid: number; machine: string; id: string; name: string; state: string; lines: string[] }
   | { t: 'toolSearch'; rid: number; items: KitItem[]; sides: KitSide[] }
   /** The whole Inbox, after any change (newest first); `added`, what just arrived. */
   | { t: 'drops'; rid?: number; items: DropItem[]; added?: DropItem }
@@ -1917,7 +1944,7 @@ export type HubMsg =
   /** The shared computer's clipboard: text, or files to download. */
   | { t: 'screenClip'; text?: string; files?: ClipFile[] }
   | { t: 'screenSignal'; s: StreamSignal }
-  | { t: 'screenCursor'; x: number; y: number }
+  | { t: 'screenCursor'; x: number; y: number; shape?: CursorShape; hidden?: boolean }
   | { t: 'setup'; rid: number; setup: SetupState }
   /** `needsPin`: nothing was done; the other machine asks for the PIN of its admin's profile. */
   | { t: 'done'; rid: number; message?: string; id?: string; held?: string; needsPin?: boolean }

@@ -5,6 +5,7 @@ import { hub } from '@/lib/client'
 import { useProjectList } from '@/lib/lines'
 import { toast, useProfiles, useStore } from '@/lib/store'
 import { Field, Section } from './ui'
+import { Tip } from './ui/tooltip'
 
 // One empty list, so the selector returns the same thing each time (a fresh [] re-renders forever).
 const NO_SCHEDULES: ScheduleInfo[] = []
@@ -45,10 +46,10 @@ export function SchedulesTab() {
   return (
     <Section
       title="Schedules"
-      hint="A prompt that opens a line by itself at a set time, in a project, with the agent you pick. Times are this computer’s. If the computer is off when one is due, it runs once at the next start and the line says it ran late."
+      hint="Opens a line at a set time and gives it your prompt. Times are this computer’s. If it’s off when one is due, it runs at the next start."
     >
       <div className="space-y-2">
-        {list.length === 0 && !adding && <p className="text-[0.8125rem] text-smoke">Nothing scheduled yet.</p>}
+        {list.length === 0 && !adding && <p className="text-ui text-smoke">Nothing scheduled yet.</p>}
         {list.map((s) => (
           <ScheduleRow key={s.id} s={s} />
         ))}
@@ -80,27 +81,33 @@ function ScheduleRow({ s }: { s: ScheduleInfo }) {
   return (
     <div className="flex items-start gap-3 rounded-[11px] bg-raise/60 px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
       <div className="min-w-0 flex-1">
-        <div className="text-[0.8125rem] text-chalk">
+        <div className="text-ui text-chalk">
           {scheduleWhen(s)} · {s.projectName ?? 'General'} · {agent?.name ?? s.profileId}
         </div>
-        <div className="mt-0.5 line-clamp-2 text-[0.78125rem] text-fog">{s.prompt}</div>
-        <div className="mt-1 text-[0.71875rem] text-smoke">
+        <div className="mt-0.5 line-clamp-2 text-ui text-fog">{s.prompt}</div>
+        <div className="mt-1 text-meta text-smoke">
           {status}
           {s.lastRunAt ? ` · last ran ${new Date(s.lastRunAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
         </div>
       </div>
       <div className="flex flex-none items-center gap-1">
-        <button className="icon-btn" aria-label="Run now" title="Run now" onClick={() => act('run')}>
-          <Zap size={14} />
-        </button>
-        {!s.done && (
-          <button className="icon-btn" aria-label={s.paused ? 'Resume schedule' : 'Pause schedule'} title={s.paused ? 'Resume' : 'Pause'} onClick={() => act(s.paused ? 'resume' : 'pause')}>
-            {s.paused ? <Play size={14} /> : <Pause size={14} />}
+        <Tip label="Run now">
+          <button className="icon-btn" aria-label="Run now" onClick={() => act('run')}>
+            <Zap size={14} />
           </button>
+        </Tip>
+        {!s.done && (
+          <Tip label={s.paused ? 'Resume' : 'Pause'}>
+            <button className="icon-btn" aria-label={s.paused ? 'Resume schedule' : 'Pause schedule'} onClick={() => act(s.paused ? 'resume' : 'pause')}>
+              {s.paused ? <Play size={14} /> : <Pause size={14} />}
+            </button>
+          </Tip>
         )}
-        <button className="icon-btn" aria-label="Delete schedule" title="Delete" onClick={() => act('delete')}>
-          <Trash2 size={14} />
-        </button>
+        <Tip label="Delete">
+          <button className="icon-btn" aria-label="Delete schedule" onClick={() => act('delete')}>
+            <Trash2 size={14} />
+          </button>
+        </Tip>
       </div>
     </div>
   )
@@ -140,7 +147,7 @@ export function ScheduleForm({ onDone }: { onDone: () => void }) {
       <Field label="Prompt">
         <textarea className="field !h-auto min-h-[88px] py-2 leading-relaxed" value={prompt} required placeholder="Run the tests and fix anything that fails." onChange={(e) => setPrompt(e.target.value)} />
       </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Project">
           <select className="field" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">General (no project)</option>
@@ -162,7 +169,7 @@ export function ScheduleForm({ onDone }: { onDone: () => void }) {
         </Field>
       </div>
       <fieldset>
-        <legend className="mb-1.5 text-[0.78125rem] text-fog">Repeat</legend>
+        <legend className="mb-1.5 text-ui text-fog">Repeat</legend>
         <div className="flex flex-wrap gap-1.5" role="radiogroup">
           {REPEATS.map((r) => (
             <label key={r.id} className={`btn !h-8 cursor-pointer has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 ${repeat === r.id ? 'btn-primary' : ''}`}>
@@ -172,7 +179,7 @@ export function ScheduleForm({ onDone }: { onDone: () => void }) {
           ))}
         </div>
       </fieldset>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Time">
           <input type="time" className="field" value={time} required onChange={(e) => setTime(e.target.value)} />
         </Field>

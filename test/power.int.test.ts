@@ -196,7 +196,7 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
     expect(await c.answer(310)).toMatchObject({ t: 'done', message: expect.stringMatching(/Sent a wake-up to nas from this computer/) })
     expect(packets).toContainEqual({ mac: 'aa:bb:cc:dd:ee:f0', broadcast: '192.168.1.255' })
     c.send({ t: 'wake', rid: 311, name: 'never-seen' })
-    expect(await c.answer(311)).toMatchObject({ t: 'error', message: expect.stringMatching(/learns while the machine is on/) })
+    expect(await c.answer(311)).toMatchObject({ t: 'error', message: expect.stringMatching(/learns how while the computer is on/) })
 
     // Another machine's Switchboard asking this one to send the packet for it (same LAN only).
     const url = `http://127.0.0.1:${hub.port}/wake`
@@ -244,7 +244,7 @@ describe.skipIf(!pty)('wake, restart and schedules', () => {
       { host: '192.168.1.60', user: 'ada' }
     ])
     c.send({ t: 'unlockMachine', rid: 332, name: 'nas', password: RIGHT })
-    expect(await c.answer(332)).toMatchObject({ t: 'error', message: expect.stringMatching(/doesn’t know how to unlock/) })
+    expect(await c.answer(332)).toMatchObject({ t: 'error', message: expect.stringMatching(/can’t unlock that Mac/) })
 
     // Another of your computers asking this one to do it (same home network only).
     const url = `http://127.0.0.1:${hub.port}/unlock`

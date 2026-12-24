@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { Activity as ActivityIcon, Bell, CalendarClock, ChevronLeft, Gauge, History as HistoryIcon, LogOut, Mic, MonitorSmartphone, Moon, RefreshCw, ScreenShare, Search, Settings as Cog, ShieldCheck, Smartphone, Sun, Undo2 } from 'lucide-react'
 import { hub } from '@/lib/client'
-import { deviceInfo } from '@/lib/device'
 import { useHasResources } from '@/lib/resources'
+import { openScreen } from '@/lib/screenWindow'
 import { useStore } from '@/lib/store'
 import { setTheme, useThemePref, type ThemePref } from '@/lib/theme'
 import { openActivity } from '../Activity'
@@ -40,7 +40,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
     <Sheet open={open} onClose={shut} title={usage ? computer : 'Menu'}>
       {usage ? (
         <div className="px-2">
-          <button className="-ml-2 mb-2 flex min-h-11 items-center gap-1 rounded-[12px] pr-4 text-[0.9375rem] text-fog active:bg-raise-2" onClick={() => setUsage(false)}>
+          <button className="-ml-2 mb-2 flex min-h-11 items-center gap-1 rounded-[12px] pr-4 text-body text-fog active:bg-raise-2" onClick={() => setUsage(false)}>
             <ChevronLeft size={20} aria-hidden /> Menu
           </button>
           <ResourceDetails large />
@@ -75,7 +75,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
                 </button>
               )}
               {!h.local && h.desktop && me?.admin && (
-                <SheetRow icon={<ScreenShare size={20} />} disabled={!online} onClick={go(() => hub.screenStart(deviceInfo()))}>
+                <SheetRow icon={<ScreenShare size={20} />} disabled={!online} onClick={go(openScreen)}>
                   See and control the screen
                 </SheetRow>
               )}
@@ -106,7 +106,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
               Notifications
             </SheetRow>
             <SheetRow icon={<Mic size={20} />} onClick={go(() => set({ settings: 'voice' }))}>
-              Voice and microphone
+              Voice
             </SheetRow>
             <SheetRow icon={<Cog size={20} />} onClick={go(() => set({ settings: 'terminal' }))}>
               All settings
@@ -118,7 +118,7 @@ export function MenuSheet({ open, onClose, onRefresh }: { open: boolean; onClose
               <Avatar p={me} size={28} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{me.name}</span>
-                <span className="block text-[0.875rem] text-smoke">Switch profile</span>
+                <span className="block text-body text-smoke">Switch profile</span>
               </span>
               <LogOut size={18} className="flex-none text-smoke" aria-hidden />
             </button>
@@ -144,7 +144,7 @@ function Tile({ icon, children, onClick }: { icon: ReactNode; children: ReactNod
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="pb-2">
-      <h3 className="truncate px-3 pt-2 pb-1 text-[0.875rem] text-smoke">{title}</h3>
+      <h3 className="truncate px-3 pt-2 pb-1 text-body text-smoke">{title}</h3>
       {children}
     </section>
   )
@@ -155,7 +155,7 @@ function Themes() {
   return (
     <div role="radiogroup" aria-label="Theme" className="mx-1 grid grid-cols-3 gap-1 rounded-[14px] bg-raise-2 p-1">
       {THEMES.map(([id, label, icon]) => (
-        <button key={id} role="radio" aria-checked={pref === id} className={`flex min-h-11 items-center justify-center gap-2 rounded-[10px] text-[0.9375rem] font-medium ${pref === id ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => setTheme(id)}>
+        <button key={id} role="radio" aria-checked={pref === id} className={`flex min-h-11 items-center justify-center gap-2 rounded-[10px] text-title font-medium ${pref === id ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => setTheme(id)}>
           {icon}
           {label}
         </button>

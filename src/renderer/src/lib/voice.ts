@@ -35,6 +35,12 @@ export interface Heard {
   onLevel?: (n: number) => void
   /** They stopped talking; the recording is being written down. */
   onWriting?: () => void
+  /** Record from this microphone, already open, and leave it open (the wake word's). */
+  stream?: MediaStream
+  /** How long a quiet ends it, ms. */
+  endMs?: number
+  /** How long to wait for any talking at all, ms. */
+  giveUpMs?: number
 }
 
 /** `code` says what would fix it. */
@@ -72,7 +78,7 @@ const NEEDS_SERVER = 'An iPhone can’t turn speech into text in a Home Screen a
 
 /** Listen until they stop talking. Call it from a tap the first time. */
 export function listen(o: Heard = {}): Listening {
-  if (!window.isSecureContext) return failed(new VoiceProblem('insecure', 'The microphone only works over HTTPS. Turn on “HTTPS through Tailscale” in Settings → Devices on your computer.'))
+  if (!window.isSecureContext) return failed(new VoiceProblem('insecure', 'The microphone only works over HTTPS. Turn on “Tailscale HTTPS” in Settings → Devices on your computer.'))
   const kind = earKind()
   if (kind === 'browser') return byBrowser(o)
   if (kind === 'record') return byRecording(o)
@@ -174,12 +180,13 @@ function byRecording(o: Heard): Listening {
     audioMode('play-and-record')
     let stream: MediaStream
     try {
-      stream = await openMic()
+      stream = o.stream ?? (await openMic())
     } catch (e) {
       throw new VoiceProblem((e as DOMException).name === 'NotAllowedError' ? 'denied' : 'failed', micProblem(e))
     }
+    const letGo = (): void => void (o.stream || stream.getTracks().forEach((t) => t.stop()))
     if (ended === false) {
-      stream.getTracks().forEach((t) => t.stop())
+      letGo()
       return ''
     }
     const ctx = context()
@@ -192,7 +199,7 @@ function byRecording(o: Heard): Listening {
     const rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32_000 } : undefined)
     const parts: Blob[] = []
     rec.ondataavailable = (e) => e.data.size && parts.push(e.data)
-    const ear = new Endpointer({ endMs: END_PAUSE_MS, giveUpMs: NOTHING_MS })
+    const ear = new Endpointer({ endMs: o.endMs ?? END_PAUSE_MS, giveUpMs: o.giveUpMs ?? NOTHING_MS })
     const buf = new Float32Array(meter.fftSize)
     let timer: ReturnType<typeof setInterval> | undefined
     const keep = await new Promise<boolean>((resolve) => {
@@ -220,7 +227,7 @@ function byRecording(o: Heard): Listening {
       rec.stop()
     })
     // Let go of the microphone: while it's held, an iPhone plays the answer quietly, or through the earpiece.
-    stream.getTracks().forEach((t) => t.stop())
+    letGo()
     source.disconnect()
     if (!keep) return ''
     o.onWriting?.()

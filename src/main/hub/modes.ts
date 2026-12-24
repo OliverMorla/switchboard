@@ -115,12 +115,12 @@ export function bestPlan(plans: ReturnType<typeof parsePlans>, cpu: string): { i
   const now = plans.find((p) => p.active)
   if (/\b(79[05]0|99[05]0)X3D/i.test(cpu)) {
     if (now?.id === BALANCED) return { note: 'Already on Balanced, which this processor needs: it keeps games on the half with the 3D cache.' }
-    return plans.some((p) => p.id === BALANCED) ? { id: BALANCED } : { note: 'This processor wants the Balanced plan, and it isn’t on this PC.' }
+    return plans.some((p) => p.id === BALANCED) ? { id: BALANCED } : { note: 'This processor needs the Balanced plan, and this computer doesn’t have it.' }
   }
   const fast = (p: { id: string; name: string }): boolean => p.id === HIGH || /ultimate|high perf/i.test(p.name)
   if (now && fast(now)) return { note: `Already on ${now.name}.` }
   const pick = plans.find((p) => p.id === HIGH) ?? plans.find(fast)
-  return pick ? { id: pick.id } : { note: 'This PC offers only its own plan, so it stays.' }
+  return pick ? { id: pick.id } : { note: 'This computer has only its own plan, so it stays.' }
 }
 
 /** A DWORD in `reg query`'s answer; null when it isn't there. */
@@ -580,7 +580,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
         } catch {
           /* none open */
         }
-        if (!list.length && !open.length) return { note: (await services(VENDOR_SERVICES)).length ? 'Already off.' : 'Neither is on this PC.' }
+        if (!list.length && !open.length) return { note: (await services(VENDOR_SERVICES)).length ? 'Already off.' : 'Neither is on this computer.' }
         return { saved: { services: list, apps: [...new Set(open.map((a) => a.name))], open, online: await sys.online() } }
       },
       admin: {
@@ -596,7 +596,7 @@ function steps(sys: Sys, lines: Lines, cpu: string): Step[] {
             if (await sys.online()) return undefined
             await sys.wait(2000)
           }
-          return 'Without NordVPN this PC lost the internet, so it’s back on. Turn off its kill switch in NordVPN’s settings to use this.'
+          return 'Without NordVPN this computer lost the internet, so it’s back on. Turn off its kill switch in NordVPN’s settings to use this.'
         },
         reopen: async (v: VendorSaved) => {
           // Parsec's service opens its app by itself; NordVPN's window has to be opened again.

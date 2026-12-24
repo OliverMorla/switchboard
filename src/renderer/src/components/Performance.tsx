@@ -7,10 +7,10 @@ import { changeMode, loadModes, MODE_NAME, useHasModes, useModes, useModesOn } f
 import { toast, useStore } from '@/lib/store'
 import { MODE_ICON } from './ModeSwitch'
 import { PauseIdleRow } from './SettingsMore'
-import { Row, Section, Switch } from './ui'
+import { Row, Section, Switch, Group } from './ui'
 
 const ABOUT: Record<PerfOn, string> = {
-  game: 'Clears the way for a game. It helps most when the processor or memory is what holds a game back, and does little when the graphics card already runs flat out.',
+  game: 'Clears the way for a game. Helps most when the processor or memory holds it back, and little when the graphics card already runs flat out.',
   focus: 'Coding and gaming at once. Agents keep working, behind the game, and what you don’t need closes: the browser, chat apps, NordVPN and Parsec.',
   work: 'For agents that run while you’re away. Lines that gaming mode paused carry on.',
   night: 'Cooler and quieter while you sleep. Agents keep working a little slower, the fans stay low, and you can still reach the computer from your phone.'
@@ -18,18 +18,18 @@ const ABOUT: Record<PerfOn, string> = {
 
 function Item({ item, which, busy }: { item: PerfItem; which: PerfOn; busy: boolean }) {
   return (
-    <li className="flex items-start gap-4">
+    <li className="flex items-center gap-4">
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] text-chalk">
+        <div className="flex flex-wrap items-center gap-x-2 text-ui font-medium text-chalk">
           {item.label}
           {item.admin && (
-            <span className="inline-flex items-center gap-1 text-[0.71875rem] text-fog">
+            <span className="inline-flex items-center gap-1 text-meta font-normal text-fog">
               <ShieldCheck size={12} aria-hidden /> asks for permission
             </span>
           )}
         </div>
-        <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">{item.hint}</p>
-        {item.on && item.note && <p className={`mt-1 text-[0.75rem] ${item.failed ? 'text-danger' : 'text-success'}`}>{item.note}</p>}
+        <p className="mt-0.5 max-w-[65ch] text-meta leading-relaxed text-fog">{item.hint}</p>
+        {item.on && item.note && <p className={`mt-1 text-meta ${item.failed ? 'text-danger' : 'text-success'}`}>{item.note}</p>}
       </div>
       <Switch label={item.label} on={item.on} disabled={busy} onChange={(v) => void changeMode({ which, items: { [item.id]: v } })} />
     </li>
@@ -45,15 +45,15 @@ function Apps({ state, which, busy }: { state: PerfState; which: 'game' | 'focus
   const toggle = (id: string, on: boolean): void => void changeMode({ which, apps: [...state.apps.filter((a) => (a.id === id ? on : ticked(a))).map((a) => a.id)] })
   return (
     <fieldset className="mt-7" disabled={busy}>
-      <legend className="text-[0.8125rem] text-chalk">Close these programs</legend>
-      <p className="mt-0.5 max-w-[460px] text-[0.75rem] leading-relaxed text-fog">Open now, largest first. The ones you tick close when {MODE_NAME[which].toLowerCase()} mode starts and open again afterwards. Any with unsaved work can still ask first; one that’s only in the tray is ended.</p>
-      <ul className="mt-3 grid gap-x-6 sm:grid-cols-2">
+      <legend className="text-title font-semibold tracking-[-0.01em] text-chalk">Close these programs</legend>
+      <p className="mt-0.5 max-w-[65ch] text-meta leading-relaxed text-fog">Open now, largest first. The ones you tick close when {MODE_NAME[which].toLowerCase()} mode starts and open again afterwards. Any with unsaved work can still ask first; one that’s only in the tray is ended.</p>
+      <ul className="mt-3 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
         {shown.map((a) => (
           <li key={a.id}>
-            <label className="flex min-h-9 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-[0.8125rem] text-chalk hover:bg-raise phone:min-h-11">
+            <label className="flex min-h-9 cursor-pointer items-center gap-3 rounded-[8px] px-2 text-ui text-chalk hover:bg-raise phone:min-h-11">
               <input type="checkbox" className="h-4 w-4 flex-none accent-[var(--color-flame)]" checked={ticked(a)} onChange={(e) => toggle(a.id, e.target.checked)} />
               <span className="min-w-0 flex-1 truncate">{a.name}</span>
-              <span className="flex-none text-[0.75rem] text-fog tabular-nums">{memText(a.mb)}</span>
+              <span className="flex-none text-meta text-fog tabular-nums">{memText(a.mb)}</span>
             </label>
           </li>
         ))}
@@ -80,7 +80,7 @@ function Modes() {
   const items = state?.[which] ?? []
   const asks = items.some((i) => i.admin && i.on)
   return (
-    <Section title="Modes" hint="Changes this computer until you switch back, restarts included. Every setting’s old value is kept and put back afterwards. Security, updates and sound are never touched, and networking only by focus mode closing NordVPN.">
+    <Section title="Modes" hint="Changes this computer until you switch back, even across restarts. Old settings are put back after. Security, updates and sound are never touched; networking only when focus mode closes NordVPN.">
       <div className="@container flex flex-wrap items-center gap-3">
         <div className="flex h-9 max-w-full rounded-[9px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]" role="group" aria-label="Mode to look at">
           {offered.map((m) => {
@@ -88,10 +88,10 @@ function Modes() {
             // On a phone four don't fit with their names: the others show only their icon (named for screen readers).
             const small = which !== m ? '@max-[440px]:sr-only' : ''
             return (
-              <button key={m} aria-pressed={which === m} title={MODE_NAME[m]} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-[0.8125rem] transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
+              <button key={m} aria-pressed={which === m} title={MODE_NAME[m]} className={`flex items-center gap-2 rounded-[7px] px-3.5 text-ui transition-colors ${which === m ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`} onClick={() => setWhich(m)}>
                 <Icon size={14} className={`flex-none ${mode === m ? 'text-flame' : ''}`} aria-hidden />
                 <span className={small}>{MODE_NAME[m]}</span>
-                {mode === m && <span className={`text-[0.75rem] font-normal text-success ${small}`}>On</span>}
+                {mode === m && <span className={`text-meta font-normal text-success-ink ${small}`}>On</span>}
               </button>
             )
           })}
@@ -100,11 +100,11 @@ function Modes() {
           {busy ? 'Switching…' : on ? `Turn off ${MODE_NAME[which].toLowerCase()} mode` : `Turn on ${MODE_NAME[which].toLowerCase()} mode`}
         </button>
       </div>
-      <p className="mt-3 max-w-[520px] text-[0.8125rem] leading-relaxed text-fog" aria-live="polite">
+      <p className="mt-3 max-w-[65ch] text-body text-pretty text-fog" aria-live="polite">
         {busy && asks ? `Waiting for the computer. If it asks for permission, allow it${remote ? ` on ${host}’s own screen` : ''}.` : ABOUT[which]}
       </p>
       {!!state?.left.length && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 text-[0.8125rem] text-danger" role="alert">
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-ui text-danger" role="alert">
           <span>Not put back yet: {state.left.join(', ')}.</span>
           <button className="btn" disabled={busy} onClick={() => void changeMode({ mode })}>
             Try again
@@ -119,11 +119,11 @@ function Modes() {
         </div>
       ) : (
         <>
-          <ul className="mt-6 flex flex-col gap-5">
+          <Group as="ul" className="mt-6">
             {items.map((i) => (
               <Item key={i.id} item={i} which={which} busy={busy} />
             ))}
-          </ul>
+          </Group>
           {(which === 'game' || which === 'focus') && <Apps key={which} state={state} which={which} busy={busy} />}
         </>
       )}
@@ -151,7 +151,7 @@ function Specs() {
             ))}
           </div>
         ) : specs === null ? (
-          <div className="flex items-center gap-3 text-[0.8125rem] text-fog">
+          <div className="flex items-center gap-3 text-ui text-fog">
             The computer didn’t answer.
             <button className="btn" onClick={load}>
               Try again
@@ -161,10 +161,10 @@ function Specs() {
           <>
             {specs.tips.length > 0 && (
               <div className="mb-7">
-                <h3 className="text-[0.8125rem] font-medium text-chalk">Worth a look yourself</h3>
+                <h3 className="text-ui font-medium text-chalk">Worth checking</h3>
                 <ul className="mt-2 flex flex-col gap-3">
                   {specs.tips.map((t) => (
-                    <li key={t.title} className="max-w-[560px] text-[0.8125rem] leading-relaxed text-fog">
+                    <li key={t.title} className="max-w-[560px] text-ui leading-relaxed text-fog">
                       <span className="text-chalk">{t.title}.</span> {t.text}
                     </li>
                   ))}
@@ -174,10 +174,10 @@ function Specs() {
             <div className="flex flex-col gap-6">
               {specs.groups.map((g) => (
                 <section key={g.title}>
-                  <h3 className="mb-1.5 text-[0.8125rem] font-medium text-chalk">{g.title}</h3>
-                  <dl className="text-[0.8125rem] leading-relaxed">
+                  <h3 className="mb-2 text-title font-semibold tracking-[-0.01em] text-chalk">{g.title}</h3>
+                  <dl className="text-ui leading-relaxed">
                     {g.rows.map((r, i) => (
-                      <div key={`${i}:${r.label}`} className="grid gap-x-5 border-t border-rail py-1.5 sm:grid-cols-[220px_minmax(0,1fr)]">
+                      <div key={`${i}:${r.label}`} className="grid grid-cols-1 gap-x-5 border-t border-rail py-1.5 sm:grid-cols-[220px_minmax(0,1fr)]">
                         <dt className="text-fog">{r.label}</dt>
                         <dd className="min-w-0 break-words text-chalk">{r.value}</dd>
                       </div>
@@ -208,8 +208,8 @@ function Specs() {
 function Room() {
   const [busy, setBusy] = useState(false)
   return (
-    <Section title="Memory and disk" hint="An agent keeps its memory while it waits for you, often half a gigabyte or more. Pausing gives it back and keeps the conversation.">
-      <div className="space-y-5">
+    <Section title="Memory and disk" hint="An agent keeps its memory while it waits for you, often half a gigabyte or more. Pausing gives it back and keeps the chat.">
+      <Group>
         <PauseIdleRow />
         <Row label="Pause idle lines now" hint="Every line with nothing running, except the one you’re looking at.">
           <button
@@ -231,7 +231,7 @@ function Room() {
             Open Privacy
           </button>
         </Row>
-      </div>
+      </Group>
     </Section>
   )
 }

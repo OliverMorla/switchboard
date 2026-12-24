@@ -56,7 +56,7 @@ export function PasskeySignIn({ person, onError }: { person: PersonInfo; onError
   }, [live])
 
   if (!has) return null
-  if (blocked) return <p className="mt-4 max-w-[300px] text-center text-[13px] leading-snug text-fog">{blocked}</p>
+  if (blocked) return <p className="mt-4 max-w-[300px] text-center text-ui leading-snug text-fog">{blocked}</p>
   if (!ready || offer?.error) return null
 
   const fresh = !!offer?.options && Date.now() - offer.at < FRESH_MS + 20_000
@@ -85,7 +85,7 @@ export function PasskeySignIn({ person, onError }: { person: PersonInfo; onError
   }
 
   return (
-    <button className="btn btn-primary mt-6 !h-12 w-full !rounded-[14px] !text-[16px]" onClick={() => void go()} disabled={busy} aria-busy={busy}>
+    <button className="btn btn-primary mt-6 !h-12 w-full !rounded-[14px] !text-body" onClick={() => void go()} disabled={busy} aria-busy={busy}>
       <PasskeyIcon name={name} size={20} />
       {name === 'passkey' ? 'Use passkey' : `Use ${name}`}
     </button>
@@ -159,7 +159,7 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
     setBusy(false)
     setPin('')
     if (!r) return
-    if (r.error || !r.options) return setSay(r.error ?? 'That didn’t work. Try again.')
+    if (r.error || !r.options) return setSay(r.error ?? 'Couldn’t check the PIN. Try again.')
     setOptions(r.options)
     setStep('confirm')
     setSay(`PIN checked. Now confirm with ${name === 'passkey' ? 'this device' : name}.`)
@@ -190,8 +190,8 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
   return (
     <div className="space-y-3">
       <div>
-        <div className="text-[13.5px] font-medium text-chalk">Face ID and passkeys</div>
-        <p className="mt-1 max-w-[520px] text-[12.5px] leading-relaxed text-fog">
+        <div className="text-body font-medium text-chalk">Face ID and passkeys</div>
+        <p className="mt-1 max-w-[65ch] text-body text-pretty text-fog">
           Open your profile with Face ID or Touch ID on your phone instead of typing the PIN. The PIN stays the way in if a device is lost.
         </p>
       </div>
@@ -202,8 +202,8 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
             <li key={k.id} className={`flex min-h-[56px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 ${i ? 'border-t border-rail/70' : ''}`}>
               <KeyRound size={16} className="flex-none text-fog" aria-hidden />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13.5px] text-chalk">{k.device}</div>
-                <div className="text-[12px] text-fog">
+                <div className="truncate text-body text-chalk">{k.device}</div>
+                <div className="text-meta text-fog">
                   Added {new Date(k.addedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
                   {' · '}
                   {k.usedAt ? `last used ${ago(k.usedAt) === 'now' ? 'just now' : `${ago(k.usedAt)} ago`}` : 'not used yet'}
@@ -216,15 +216,15 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
         </ul>
       )}
       {list.length > 0 && (
-        <p className="max-w-[520px] text-[12.5px] leading-relaxed text-fog">
-          Lost a phone? Remove its passkey here: that signs it out and stops its notifications. If it was also signed in with your PIN another way, change your PIN too. Reset pairing on the computer stops it connecting at all. Lines it started keep running after any of these: check your lines and stop any you didn’t start.
+        <p className="max-w-[65ch] text-body text-pretty text-fog">
+          Lost a phone? Remove its passkey here to sign it out and stop its notifications. If it also signed in with your PIN, change the PIN too. Reset pairing on the computer blocks it completely. Lines it started keep running either way, so check your lines and stop any you didn’t start.
         </p>
       )}
 
       {!me.hasPin ? (
-        <p className="text-[12.5px] text-fog">Set a PIN above first. It stays the way in if a device is lost.</p>
+        <p className="text-ui text-fog">Set a PIN above first. It stays the way in if a device is lost.</p>
       ) : blocked ? (
-        <p className="text-[12.5px] text-fog">{blocked}</p>
+        <p className="text-ui text-fog">{blocked}</p>
       ) : !ready ? null : step === 'idle' ? (
         <button className="btn !h-11" onClick={() => (setStep('pin'), setSay(''))}>
           <PasskeyIcon name={name} size={16} /> Add {name === 'passkey' ? 'a passkey' : name} on this device
@@ -237,7 +237,7 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
             if (/^\d{4,8}$/.test(pin) && !busy) void checkPin()
           }}
         >
-          <label htmlFor="passkey-pin" className="w-full text-[12.5px] font-medium text-fog">
+          <label htmlFor="passkey-pin" className="w-full text-ui font-medium text-fog">
             Your PIN, to confirm it’s you
           </label>
           <input
@@ -260,14 +260,14 @@ export function MyPasskeys({ me }: { me: PersonInfo }) {
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn btn-primary !h-11" onClick={() => void finish()} disabled={busy} aria-busy={busy}>
-            <PasskeyIcon name={name} size={16} /> {name === 'passkey' ? 'Make the passkey' : `Use ${name} to finish`}
+            <PasskeyIcon name={name} size={16} /> {name === 'passkey' ? 'Create passkey' : `Use ${name} to finish`}
           </button>
           <button className="btn btn-ghost !h-11" onClick={reset}>
             Cancel
           </button>
         </div>
       )}
-      <p className="min-h-5 text-[12.5px] text-chalk" role="status" aria-live="polite">
+      <p className="min-h-5 text-ui text-chalk" role="status" aria-live="polite">
         {say}
       </p>
     </div>

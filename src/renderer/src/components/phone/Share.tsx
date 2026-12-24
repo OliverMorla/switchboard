@@ -72,9 +72,9 @@ function What({ share }: { share: Shared }) {
   const shown = share.files.slice(0, 3)
   return (
     <div className="mb-3 flex flex-col gap-2 rounded-[16px] bg-raise-2 px-4 py-3">
-      {share.text && <p className="line-clamp-4 text-[0.9375rem] leading-[1.45] break-words whitespace-pre-wrap text-chalk">{share.text}</p>}
+      {share.text && <p className="line-clamp-4 text-body leading-[1.45] break-words whitespace-pre-wrap text-chalk">{share.text}</p>}
       {shown.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[0.9375rem] leading-[1.4] text-fog" aria-label="Files">
+        <ul className="flex flex-col gap-1 text-body leading-[1.4] text-fog" aria-label="Files">
           {shown.map((f, i) => (
             <li key={i} className="flex min-w-0 items-center gap-2">
               {f.type.startsWith('image/') ? <ImageIcon size={16} className="flex-none" aria-hidden /> : <FileText size={16} className="flex-none" aria-hidden />}
@@ -85,7 +85,7 @@ function What({ share }: { share: Shared }) {
         </ul>
       )}
       {share.dropped > 0 && (
-        <p className="text-[0.9375rem] leading-[1.4] text-fog">
+        <p className="text-body leading-[1.4] text-fog">
           {share.dropped === 1 ? 'One file was' : `${share.dropped} files were`} too big for this phone to keep. Send {share.dropped === 1 ? 'it' : 'them'} from the line with +.
         </p>
       )}

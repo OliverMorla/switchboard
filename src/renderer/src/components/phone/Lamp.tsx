@@ -14,7 +14,7 @@ export function VoiceLamp({ phase, level }: { phase: Phase; level: RefObject<num
   useEffect(() => {
     const c = ref.current!
     const g = c.getContext('2d')!
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'off'
+    const still = document.documentElement.dataset.motion === 'off'
     let frame = 0
     let size = 0
     let smooth = 0

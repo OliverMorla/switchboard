@@ -8,6 +8,7 @@ import { setView } from '@/lib/view'
 import { useStore } from '@/lib/store'
 import { Kbd } from './Kbd'
 import { Resizer } from './Resizer'
+import { Tip } from './ui/tooltip'
 
 const act = (op: 'back' | 'forward' | 'reload' | 'stop'): void => void desktop!.browser.act(op)
 
@@ -16,20 +17,21 @@ export function BrowserButton() {
   const open = useBrowser((s) => s.open)
   if (!hasPanel()) return null
   return (
-    <button
-      className="icon-btn no-drag flex-none"
-      aria-label="Browser panel"
-      aria-pressed={open}
-      data-on={open}
-      title={`${open ? 'Close' : 'Open'} the browser panel (${isMac ? '⌘⇧U' : 'Ctrl+Shift+U'})`}
-      onClick={() => {
-        if (open) return closePanel()
-        setView({ front: 'browser' })
-        setBrowser({ open: true })
-      }}
-    >
-      <AppWindow size={16} />
-    </button>
+    <Tip label={`${open ? 'Close' : 'Open'} the browser panel (${isMac ? '⌘⇧U' : 'Ctrl+Shift+U'})`}>
+      <button
+        className="icon-btn no-drag flex-none"
+        aria-label="Browser panel"
+        aria-pressed={open}
+        data-on={open}
+        onClick={() => {
+          if (open) return closePanel()
+          setView({ front: 'browser' })
+          setBrowser({ open: true })
+        }}
+      >
+        <AppWindow size={16} />
+      </button>
+    </Tip>
   )
 }
 
@@ -87,6 +89,7 @@ export function BrowserPanel({ width, max, alone }: { width: number; max: number
   )
 }
 
+// Tooltips go above the bar: below it is the page, a native view that would cover them.
 function Toolbar() {
   const page = useBrowser((s) => s.page)
   const unshared = useBrowser((s) => s.unshared)
@@ -107,20 +110,28 @@ function Toolbar() {
   }
   return (
     <div className="browser-bar">
-      <button className="icon-btn" aria-label="Back" title={`Back (${isMac ? '⌘[' : 'Alt+←'})`} disabled={!page?.back} onClick={() => act('back')}>
-        <ArrowLeft size={15} />
-      </button>
-      <button className="icon-btn" aria-label="Forward" title={`Forward (${isMac ? '⌘]' : 'Alt+→'})`} disabled={!page?.forward} onClick={() => act('forward')}>
-        <ArrowRight size={15} />
-      </button>
+      <Tip side="top" label={`Back (${isMac ? '⌘[' : 'Alt+←'})`}>
+        <button className="icon-btn" aria-label="Back" disabled={!page?.back} onClick={() => act('back')}>
+          <ArrowLeft size={15} />
+        </button>
+      </Tip>
+      <Tip side="top" label={`Forward (${isMac ? '⌘]' : 'Alt+→'})`}>
+        <button className="icon-btn" aria-label="Forward" disabled={!page?.forward} onClick={() => act('forward')}>
+          <ArrowRight size={15} />
+        </button>
+      </Tip>
       {page?.loading ? (
-        <button className="icon-btn" aria-label="Stop loading" title="Stop loading" onClick={() => act('stop')}>
-          <X size={15} />
-        </button>
+        <Tip side="top" label="Stop loading">
+          <button className="icon-btn" aria-label="Stop loading" onClick={() => act('stop')}>
+            <X size={15} />
+          </button>
+        </Tip>
       ) : (
-        <button className="icon-btn" aria-label="Reload" title={`Reload (${isMac ? '⌘R' : 'Ctrl+R'})`} disabled={!page} onClick={() => act('reload')}>
-          <RotateCw size={14} />
-        </button>
+        <Tip side="top" label={`Reload (${isMac ? '⌘R' : 'Ctrl+R'})`}>
+          <button className="icon-btn" aria-label="Reload" disabled={!page} onClick={() => act('reload')}>
+            <RotateCw size={14} />
+          </button>
+        </Tip>
       )}
       <form
         className="relative min-w-0 flex-1 px-1"
@@ -131,7 +142,7 @@ function Toolbar() {
       >
         <input
           id="browser-address"
-          className="field !h-7 !rounded-[7px] !px-2.5 !text-[12.5px]"
+          className="field !h-7 !rounded-[7px] !px-2.5 !text-ui"
           aria-label="Address"
           aria-invalid={wrong}
           aria-describedby={wrong ? 'browser-address-wrong' : undefined}
@@ -169,12 +180,16 @@ function Toolbar() {
           </p>
         )}
       </form>
-      <button className="icon-btn" aria-label="Open in your browser" title="Open in your browser" disabled={!webUrl(url)} onClick={() => openOutside(url)}>
-        <ExternalLink size={14} />
-      </button>
-      <button className="icon-btn" aria-label="Close browser panel" title="Close" onClick={closePanel}>
-        <X size={15} />
-      </button>
+      <Tip side="top" label="Open in your browser">
+        <button className="icon-btn" aria-label="Open in your browser" disabled={!webUrl(url)} onClick={() => openOutside(url)}>
+          <ExternalLink size={14} />
+        </button>
+      </Tip>
+      <Tip side="top" label="Close">
+        <button className="icon-btn" aria-label="Close browser panel" onClick={closePanel}>
+          <X size={15} />
+        </button>
+      </Tip>
       {page?.loading && <span className="browser-progress" aria-hidden />}
     </div>
   )
@@ -278,7 +293,7 @@ function Page({ dragging }: { dragging: boolean }) {
       >
         {still && <img src={still.src} alt="" draggable={false} className="max-w-none" style={{ width: still.w }} />}
         {!page.shown && (
-          <div className="grid h-full place-items-center p-6 text-center text-[13px] text-fog">
+          <div className="grid h-full place-items-center p-6 text-center text-ui text-fog">
             <p className="max-w-full break-words">Loading {shortUrl(page.url)}…</p>
           </div>
         )}
@@ -292,8 +307,8 @@ function Notice({ icon, title, children, actions }: { icon: React.ReactNode; tit
     <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto p-6">
       <div className="mx-auto w-full max-w-[340px]">
         <span className="text-smoke">{icon}</span>
-        <h2 className="mt-3 text-[15px] font-semibold tracking-[-0.01em] break-words text-balance">{title}</h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-fog">{children}</p>
+        <h2 className="mt-3 text-title font-semibold tracking-[-0.01em] break-words text-balance">{title}</h2>
+        <p className="mt-1.5 text-ui leading-relaxed text-fog">{children}</p>
         <div className="mt-5 flex flex-wrap gap-2">{actions}</div>
       </div>
     </div>
@@ -349,7 +364,7 @@ function Unshared({ port }: { port: number }) {
         </>
       }
     >
-      {`These lines run on ${host}, so localhost means that computer. To open it here, share port ${port} there, in Settings → Devices.`}
+      {`Your lines run on ${host}, so localhost is that computer. To open it here, share port ${port} in Settings → Devices there.`}
     </Notice>
   )
 }
@@ -367,9 +382,9 @@ function Empty() {
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto p-6">
       <div className="mx-auto w-full max-w-[340px]">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em]">{servers.length ? 'Open a dev server' : 'No page open'}</h2>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-fog">
-          {servers.length ? 'Running in your lines now.' : 'When a line starts a dev server, it shows up here. You can also type a port or an address above.'}
+        <h2 className="text-title font-semibold tracking-[-0.01em]">{servers.length ? 'Open a dev server' : 'No page open'}</h2>
+        <p className="mt-1.5 text-ui leading-relaxed text-fog">
+          {servers.length ? 'Running in your lines now.' : 'Dev servers your lines start show up here. Or type a port or address above.'}
         </p>
         {(servers.length > 0 || again) && (
           <ul className="mt-4 flex flex-col gap-1.5">
@@ -385,7 +400,7 @@ function Empty() {
             )}
           </ul>
         )}
-        <p className="mt-5 text-[12px] text-fog">
+        <p className="mt-5 text-meta text-fog">
           <Kbd s={{ a: 'browser' }} className="[&>span]:!text-fog" /> <span className="ml-1">opens this panel and takes you back to the line.</span>
         </p>
       </div>
@@ -395,12 +410,14 @@ function Empty() {
 
 function OpenRow({ url, hint }: { url: string; hint: string }) {
   return (
-    <button className="browser-open" onClick={() => showInPanel(url)} title={url}>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-chalk">{shortUrl(url)}</span>
-        <span className="block truncate text-[12px] text-fog">{hint}</span>
-      </span>
-      <ArrowUpRight size={15} className="flex-none text-fog" aria-hidden />
-    </button>
+    <Tip label={url}>
+      <button className="browser-open" onClick={() => showInPanel(url)}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-ui text-chalk">{shortUrl(url)}</span>
+          <span className="block truncate text-meta text-fog">{hint}</span>
+        </span>
+        <ArrowUpRight size={15} className="flex-none text-fog" aria-hidden />
+      </button>
+    </Tip>
   )
 }

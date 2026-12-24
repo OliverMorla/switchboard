@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { Check, ClipboardCopy, Download, FileUp, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import type { ClipFile, PasskeyPrompt, ProtectedWindow } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { toast } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -20,7 +21,7 @@ const size = (n: number): string =>
 export function SecureOverlay({ url, host, onClose }: { url?: string; host: string; onClose?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   return (
-    <motion.div className="absolute inset-0 z-[8] bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease }}>
+    <m.div className="absolute inset-0 z-[8] bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease }}>
       {onClose && (
         // Opened by hand for a window remote input can't reach: back to the stream at any time.
         <button className="btn absolute right-4 top-[calc(env(safe-area-inset-top)+64px)] z-[1] !h-9" onClick={onClose}>
@@ -41,12 +42,12 @@ export function SecureOverlay({ url, host, onClose }: { url?: string; host: stri
         <div className="grid h-full place-items-center p-8 text-center">
           <div className="max-w-[360px]">
             <ShieldAlert size={28} className="mx-auto mb-4 text-flame" aria-hidden />
-            <p className="text-[0.9375rem] text-chalk">{host} is showing a lock screen or an admin prompt</p>
-            <p className="mt-2 text-[0.8125rem] text-fog">The stream can’t show those. Turn on Sign-in screen access in Settings → Devices on {host} to answer them from here.</p>
+            <p className="text-body text-chalk">{host} is showing a lock screen or an admin prompt</p>
+            <p className="mt-2 text-ui text-fog">The stream can’t show those. Turn on Sign-in screen access in Settings → Devices on {host} to answer them from here.</p>
           </div>
         </div>
       )}
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -140,10 +141,10 @@ export function GuardedNotice({
         hostPage ? 'Answer it through Sign-in screen access, or at the computer.' : `Answer it at the computer. To answer windows like this from here, turn on Sign-in screen access in Settings → Devices on ${host}.`
       }`
   return (
-    <motion.div
+    <m.div
       ref={box}
       key={key}
-      className="glass-sheet pointer-events-auto flex max-w-[min(560px,calc(100vw-32px))] items-start gap-3 rounded-[14px] px-4 py-3 text-[0.8125rem]"
+      className="glass-sheet pointer-events-auto flex max-w-[min(560px,calc(100vw-32px))] items-start gap-3 rounded-[14px] px-4 py-3 text-ui"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }}
@@ -167,9 +168,11 @@ export function GuardedNotice({
               </button>
             )}
             {prompt && (
-              <button className={`btn !h-9${hostPage ? '' : ' btn-primary'}`} title="The page gets the same answer as Cancel; Windows may leave its dialog open" onClick={cancel}>
-                Stop the page’s request
-              </button>
+              <Tip label="The page gets the same answer as Cancel; Windows may leave its dialog open">
+                <button className={`btn !h-9${hostPage ? '' : ' btn-primary'}`} onClick={cancel}>
+                  Stop the page’s request
+                </button>
+              </Tip>
             )}
           </div>
         )}
@@ -177,7 +180,7 @@ export function GuardedNotice({
       <button className="glass-btn !h-8 !w-8 flex-none" aria-label="Dismiss" onClick={() => setHidden(key)}>
         <X size={14} />
       </button>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -231,9 +234,9 @@ export function ClipTray({ clip, host }: { clip?: { text?: string; files?: ClipF
   return (
     <AnimatePresence>
       {shown && (
-        <motion.div
+        <m.div
           key={shown.at}
-          className="glass-sheet pointer-events-auto flex max-w-[min(520px,calc(100vw-32px))] items-start gap-3 rounded-[14px] px-4 py-3 text-[0.8125rem]"
+          className="glass-sheet pointer-events-auto flex max-w-[min(520px,calc(100vw-32px))] items-start gap-3 rounded-[14px] px-4 py-3 text-ui"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }}
@@ -245,7 +248,7 @@ export function ClipTray({ clip, host }: { clip?: { text?: string; files?: ClipF
               {shown.copied ? <Check size={16} className="mt-0.5 flex-none text-success" aria-hidden /> : <ClipboardCopy size={16} className="mt-0.5 flex-none" aria-hidden />}
               <div className="min-w-0 flex-1">
                 <div className="font-medium">{shown.copied ? `Copied from ${host}` : `Copied on ${host}`}</div>
-                <div className="mono truncate text-[0.75rem] text-neutral-300">{shown.text.slice(0, 200)}</div>
+                <div className="mono truncate text-meta text-neutral-300">{shown.text.slice(0, 200)}</div>
               </div>
               {!shown.copied && (
                 <button className="btn !h-8 flex-none" onClick={copy}>
@@ -266,12 +269,12 @@ export function ClipTray({ clip, host }: { clip?: { text?: string; files?: ClipF
                       <a className="min-w-0 truncate text-white underline decoration-neutral-400 underline-offset-2 hover:decoration-white" href={hub.clipUrl(f.url)} download={f.name} target="_blank" rel="noreferrer">
                         {f.name}
                       </a>
-                      <span className="flex-none text-[0.75rem] text-neutral-300">{size(f.size)}</span>
+                      <span className="flex-none text-meta text-neutral-300">{size(f.size)}</span>
                     </li>
                   ))}
-                  {shown.files!.length > 5 && <li className="text-[0.75rem] text-neutral-300">and {shown.files!.length - 5} more</li>}
+                  {shown.files!.length > 5 && <li className="text-meta text-neutral-300">and {shown.files!.length - 5} more</li>}
                 </ul>
-                <div className="mt-1 text-[0.75rem] text-neutral-300">Links work for 10 minutes.</div>
+                <div className="mt-1 text-meta text-neutral-300">Links work for 10 minutes.</div>
               </div>
             </>
           )}
@@ -280,7 +283,7 @@ export function ClipTray({ clip, host }: { clip?: { text?: string; files?: ClipF
               <X size={14} />
             </button>
           )}
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   )
@@ -358,10 +361,10 @@ export function TransferTray({ transfers, dismiss }: { transfers: Transfer[]; di
   return (
     <AnimatePresence>
       {transfers.map((t) => (
-        <motion.div
+        <m.div
           key={t.id}
           layout
-          className="glass-sheet pointer-events-auto flex w-[min(420px,calc(100vw-32px))] items-center gap-3 rounded-[14px] px-4 py-3 text-[0.8125rem]"
+          className="glass-sheet pointer-events-auto flex w-[min(420px,calc(100vw-32px))] items-center gap-3 rounded-[14px] px-4 py-3 text-ui"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, transition: { duration: 0.14 } }}
@@ -384,7 +387,7 @@ export function TransferTray({ transfers, dismiss }: { transfers: Transfer[]; di
                 <div className="h-full rounded-full bg-[var(--color-flame)] transition-[width] duration-200" style={{ width: `${Math.max(2, t.done * 100)}%` }} />
               </div>
             ) : (
-              t.note && <div className="truncate text-[0.75rem] text-neutral-300">{t.note}</div>
+              t.note && <div className="truncate text-meta text-neutral-300">{t.note}</div>
             )}
           </div>
           {t.state !== 'sending' && (
@@ -392,7 +395,7 @@ export function TransferTray({ transfers, dismiss }: { transfers: Transfer[]; di
               <X size={14} />
             </button>
           )}
-        </motion.div>
+        </m.div>
       ))}
     </AnimatePresence>
   )
@@ -401,16 +404,16 @@ export function TransferTray({ transfers, dismiss }: { transfers: Transfer[]; di
 /** Shown while files are dragged over the screen. */
 export function DropHint({ host }: { host: string }) {
   return (
-    <motion.div
+    <m.div
       className="pointer-events-none absolute inset-3 z-[9] grid place-items-center rounded-[20px] border-2 border-dashed border-white/50 bg-black/55"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.14 }}
     >
-      <div className="glass flex items-center gap-2.5 rounded-full px-5 py-3 text-[0.875rem] font-medium">
+      <div className="glass flex items-center gap-2.5 rounded-full px-5 py-3 text-body font-medium">
         <FileUp size={17} aria-hidden /> Drop to send to {host}
       </div>
-    </motion.div>
+    </m.div>
   )
 }

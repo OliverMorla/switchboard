@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ShieldAlert } from 'lucide-react'
 import type { ApprovalInfo, ApprovalKind } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -59,7 +59,7 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
     hub.approve(a.id, to !== 'no', to === 'line' ? 'line' : undefined)
   }
   return (
-    <motion.section
+    <m.section
       layout
       aria-labelledby={`appr-${a.id}`}
       initial={{ opacity: 0, y: 16 }}
@@ -70,7 +70,7 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
     >
       <div className="flex items-start gap-3">
         <ShieldAlert size={18} className="mt-0.5 flex-none text-flame" aria-hidden />
-        <h2 id={`appr-${a.id}`} className="min-w-0 flex-1 text-[15px] leading-snug font-medium text-chalk">
+        <h2 id={`appr-${a.id}`} className="min-w-0 flex-1 text-title leading-snug font-medium text-chalk">
           <button className="hover:underline" onClick={() => showSession(a.sessionId)}>
             @{a.line}
           </button>{' '}
@@ -78,19 +78,19 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
           {a.project && <span className="font-normal text-fog"> in {a.project}</span>}
         </h2>
       </div>
-      <pre className="max-h-[7.5em] overflow-auto rounded-[9px] bg-raise-2 px-3 py-2.5 font-[family-name:var(--font-term)] text-[13px] leading-[1.5] break-all whitespace-pre-wrap text-chalk">
+      <pre className="max-h-[7.5em] overflow-auto rounded-[9px] bg-raise-2 px-3 py-2.5 font-[family-name:var(--font-term)] text-ui leading-[1.5] break-all whitespace-pre-wrap text-chalk">
         {a.command}
       </pre>
-      {a.rule === 'forget' && <p className="text-[13px] leading-relaxed text-fog">This can’t be undone.</p>}
+      {a.rule === 'forget' && <p className="text-ui leading-relaxed text-fog">This can’t be undone.</p>}
       {a.rule === 'browser' && (
-        <p className="text-[13px] leading-relaxed text-fog">
+        <p className="text-ui leading-relaxed text-fog">
           {a.reason && <span className="text-chalk">{a.reason} </span>}
           Allow lets @{a.line} read and use {a.reason?.includes('/') ? 'these pages' : 'this site'} in its own Chrome tab group until the line ends or you press Stop in Chrome.
           {a.wide && ' “All sites” does that for every site you’re signed in to, except your always-ask list.'}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className={`text-[13px] text-fog ${a.wide ? 'w-full' : 'mr-auto'}`}>No answer in {clock(left)} means no</span>
+        <span className={`text-ui text-fog ${a.wide ? 'w-full' : 'mr-auto'}`}>No answer in {clock(left)} means no</span>
         <button className="btn min-h-10 px-4" disabled={sent !== null} onClick={() => answer('no')}>
           {sent === 'no' ? 'Denying…' : 'Deny'}
         </button>
@@ -103,6 +103,6 @@ function Card({ a, left }: { a: ApprovalInfo; left: number }) {
           {sent === 'yes' ? 'Allowing…' : 'Allow'}
         </button>
       </div>
-    </motion.section>
+    </m.section>
   )
 }

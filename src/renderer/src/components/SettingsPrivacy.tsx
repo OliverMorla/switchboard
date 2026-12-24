@@ -4,7 +4,7 @@ import type { StorageRow } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { ago } from '@/lib/platform'
 import { useStore } from '@/lib/store'
-import { Row, Section, Switch } from './ui'
+import { Row, Section, Switch, Group } from './ui'
 
 const size = (b: number): string => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
 
@@ -16,19 +16,19 @@ export function PrivacyTab() {
   const agents = all.filter((a) => a.quiet || a.quietArgs)
   return (
     <>
-      <Section title="Telemetry" hint="Usage metrics, crash reports and feedback uploads are turned off for each line when it starts, without changing the agents’ own settings.">
-        <div className="flex flex-col gap-3">
+      <Section title="Telemetry" hint="Switchboard turns off usage metrics, crash reports and feedback uploads in each line it starts. The agents’ own settings don’t change.">
+        <Group>
           <Row label="Turn off the agents’ telemetry" hint="For new lines, and lines you restart.">
             <Switch label="Turn off the agents’ telemetry" on={quiet} disabled={!admin} onChange={(v) => hub.setOptions({ quiet: v })} />
           </Row>
-          <p className="text-[0.78125rem] leading-relaxed text-smoke">
-            {agents.length ? `Covers ${agents.map((a) => a.name).join(', ')}. ` : ''}Cursor and Antigravity keep this in your account with them, not on this computer. Gemini CLI reads it only from its own settings: add <code className="font-mono">{'"privacy": { "usageStatisticsEnabled": false }'}</code> to ~/.gemini/settings.json. In Claude Code this also turns off /feedback, which uploads the chat, and stops feature flags, so its own Remote Control may not be offered.
+          <p className="text-body text-pretty text-smoke">
+            {agents.length ? `Covers ${agents.map((a) => a.name).join(', ')}. ` : ''}Cursor and Antigravity keep this in your account with them, not on this computer. Gemini CLI reads it only from its own settings: add <code className="font-mono">{'"privacy": { "usageStatisticsEnabled": false }'}</code> to ~/.gemini/settings.json. In Claude Code this also turns off /feedback (which uploads the chat) and feature flags, so Remote Control may not be offered.
           </p>
-        </div>
+        </Group>
       </Section>
       <ChatsSection />
       <Section title="On the providers’ servers" hint="Deleting here removes the copies on this computer. It doesn’t delete what a provider keeps.">
-        <ul className="flex max-w-[560px] flex-col gap-4 text-[0.8125rem] leading-relaxed text-fog">
+        <ul className="flex max-w-[560px] flex-col gap-4 text-ui leading-relaxed text-fog">
           <li>
             <span className="text-chalk">Claude.</span> Anthropic keeps what Claude Code sends for 30 days, or 5 years if you let your chats help train its models. Turn that off in{' '}
             <a className="inline-flex items-center gap-1 text-chalk underline decoration-rail-2 underline-offset-2" href="https://claude.ai/settings/data-privacy-controls" target="_blank" rel="noreferrer">
@@ -41,7 +41,7 @@ export function PrivacyTab() {
             <a className="inline-flex items-center gap-1 text-chalk underline decoration-rail-2 underline-offset-2" href="https://help.openai.com/en/articles/7730893" target="_blank" rel="noreferrer">
               “Improve the model for everyone” setting <ExternalLink size={12} aria-hidden />
             </a>
-            . Deleting here uses Codex’s own <code className="font-[family-name:var(--font-term)] text-[0.75rem]">codex delete</code>.
+            . Deleting here uses Codex’s own <code className="font-[family-name:var(--font-term)] text-meta">codex delete</code>.
           </li>
         </ul>
       </Section>
@@ -67,10 +67,10 @@ function ChatsSection() {
   }
   const caches = rows?.reduce((n, r) => n + r.caches, 0) ?? 0
   return (
-    <Section title="Chats on this computer" hint="Each agent keeps its chats as files, and they add up. Chats open in a line, and any written in the last few minutes, are always kept. To delete a single chat or one project’s, use the bin beside it in past chats.">
+    <Section title="Chats on this computer" hint="Agents keep chats as files, and they add up. Chats open in a line or written in the last few minutes are always kept. To delete one chat or one project’s, use the bin beside it in past chats.">
       <div className="flex flex-col gap-5">
         {rows === null ? (
-          <div className="flex flex-col gap-5" aria-busy="true" aria-label="Measuring">
+          <div className="flex flex-col gap-5" aria-busy="true" aria-label="Measuring chats">
             {[0, 1].map((i) => (
               <div key={i} className="flex flex-col gap-2">
                 <div className="h-4 w-40 animate-pulse rounded bg-raise-2" />
@@ -79,7 +79,7 @@ function ChatsSection() {
             ))}
           </div>
         ) : rows.length === 0 ? (
-          <p className="text-[0.8125rem] text-fog">No Claude Code or Codex chats on this computer.</p>
+          <p className="text-ui text-fog">No Claude Code or Codex chats on this computer.</p>
         ) : (
           rows.map((r) => <ChatRow key={r.key} r={r} busy={busy} run={(days) => (setBusy(r.key), void hub.purgeChats(r.key, days).then(done))} />)
         )}
@@ -90,7 +90,7 @@ function ChatsSection() {
             </button>
           </Row>
         )}
-        <p className="text-[0.8125rem] text-chalk" role="status" aria-live="polite">
+        <p className="text-ui text-chalk" role="status" aria-live="polite">
           {note}
         </p>
       </div>
@@ -105,14 +105,14 @@ function ChatRow({ r, busy, run }: { r: StorageRow; busy: string | null; run: (d
   return (
     <div className="flex flex-col gap-2.5">
       <div>
-        <div className="text-[0.8125rem] text-chalk">{r.label}</div>
-        <div className="text-[0.78125rem] text-fog">{facts}</div>
+        <div className="text-ui text-chalk">{r.label}</div>
+        <div className="text-ui text-fog">{facts}</div>
       </div>
       {!r.canDelete ? (
-        <p className="text-[0.78125rem] leading-relaxed text-smoke">Codex isn’t installed here, so these can’t be deleted from Switchboard.</p>
+        <p className="text-body text-pretty text-smoke">Codex isn’t installed here, so these can’t be deleted from Switchboard.</p>
       ) : confirm ? (
         <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-danger-soft px-3 py-2.5">
-          <span className="min-w-0 flex-1 text-[0.8125rem] text-chalk">{days ? `Delete chats older than ${days} days?` : `Delete all ${r.count} chats and the prompt history?`} You can’t undo this or resume them.</span>
+          <span className="min-w-0 flex-1 text-ui text-chalk">{days ? `Delete chats older than ${days} days?` : `Delete all ${r.count} chats and the prompt history?`} You can’t undo this or resume them.</span>
           <button className="btn btn-ghost" onClick={() => setConfirm(false)}>
             Cancel
           </button>

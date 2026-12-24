@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { chatOfLine } from '@/lib/lineChat'
 import { useStore } from '@/lib/store'
 import { useTabTrap } from '@/lib/tabTrap'
@@ -14,7 +14,7 @@ export function DeleteLineChat() {
   return (
     <AnimatePresence>
       {chat && (
-        <motion.div
+        <m.div
           className="fixed inset-0 z-40 flex items-stretch justify-center bg-[var(--sb-overlay)] backdrop-blur-[2px] sm:items-start sm:p-8 sm:pt-[12vh]"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -24,7 +24,7 @@ export function DeleteLineChat() {
           <Box>
             <DeleteChat chat={{ ...chat, title: s.title }} close={close} />
           </Box>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   )
@@ -34,7 +34,7 @@ function Box({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useTabTrap(ref)
   return (
-    <motion.div
+    <m.div
       ref={ref}
       role="dialog"
       aria-modal="true"
@@ -46,6 +46,6 @@ function Box({ children }: { children: React.ReactNode }) {
       transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
     >
       {children}
-    </motion.div>
+    </m.div>
   )
 }

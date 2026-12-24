@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ScreenInput } from '../shared/protocol'
 import { INTEGRITY_CS, parseForeground, type ForegroundInfo } from '../shared/win-integrity'
+import { parseShapeLine, type CursorShape } from '../shared/cursor'
 import { spawnWinHelper, type WinHelper } from './winhelper'
 
 /**
@@ -46,6 +47,55 @@ public static class SbInput {
     }
   }
 }
+
+// The pointer for a Direct-mode viewer (shared/cursor.ts). Chromium draws the pointer into every
+// screen capture, so to keep it out of the picture Windows' own pointers are swapped for a blank one
+// while the viewer drives; SPI_SETCURSORS reloads the person's own scheme (size and colour included).
+public static class SbCursor {
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x; public int y; }
+  [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT pt; }
+  [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO ci);
+  [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr inst, IntPtr id);
+  [DllImport("user32.dll")] static extern IntPtr CreateCursor(IntPtr inst, int x, int y, int w, int h, byte[] and, byte[] xor);
+  [DllImport("user32.dll")] static extern bool SetSystemCursor(IntPtr cur, uint id);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint flags);
+  // OCR_* / IDC_*: arrow, I-beam, wait, cross, up, the four resizes, move, no, hand, app starting, help, pin, person.
+  static readonly uint[] Ids = { 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651, 32671, 32672 };
+  static readonly string[] Names = { "arrow", "text", "wait", "cross", "up", "nwse", "nesw", "ew", "ns", "move", "no", "hand", "progress", "help", "pin", "person" };
+  public static bool Hidden;
+  // Applied every time: Windows reloads the pointers itself on a DPI or theme change.
+  public static void Hide() {
+    var and = new byte[128]; for (int i = 0; i < and.Length; i++) and[i] = 0xFF;
+    var xor = new byte[128];
+    foreach (var id in Ids) { var c = CreateCursor(IntPtr.Zero, 0, 0, 32, 32, and, xor); if (c != IntPtr.Zero) SetSystemCursor(c, id); }
+    Hidden = true;
+  }
+  public static void Show() { SystemParametersInfo(0x57, 0, IntPtr.Zero, 0); Hidden = false; }
+  public static string Shape() {
+    var ci = new CURSORINFO(); ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+    if (!GetCursorInfo(ref ci)) return "arrow";
+    if ((ci.flags & 1) == 0) return "hidden";
+    for (int i = 0; i < Ids.Length; i++) if (ci.hCursor == LoadCursor(IntPtr.Zero, (IntPtr)Ids[i])) return Names[i];
+    return "custom";
+  }
+  static System.Threading.Timer timer;
+  static string last;
+  static readonly object gate = new object();
+  // Every 16 ms while on, a line when the shape changes: "shape text".
+  public static void Watch(bool on) {
+    lock (gate) {
+      if (timer != null) { timer.Dispose(); timer = null; }
+      last = null;
+      if (on) timer = new System.Threading.Timer(_ => {
+        var s = Shape();
+        lock (gate) { if (s == last) return; last = s; }
+        System.Console.Out.WriteLine("shape " + s);
+      }, null, 0, 16);
+    }
+  }
+  // stdin closed (the app quit or died): never leave the pointer blank.
+  public static void End() { Watch(false); if (Hidden) Show(); }
+}
 `
 
 const LOOP = `
@@ -65,9 +115,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'voice' { [SbInput]::Voice() }
       'sc' { [SbInput]::Scan([uint16]$p[1], $p[2] -eq '1', $p[3] -eq '1') }
       'text' { [SbInput]::Text([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1]))) }
+      'cursor' { if ($p[1] -eq '1') { [SbCursor]::Hide() } else { [SbCursor]::Show() } }
+      'watch' { [SbCursor]::Watch($p[1] -eq '1') }
     }
   } catch {}
 }
+[SbCursor]::End()
 `
 
 const VK: Record<string, number> = {
@@ -104,6 +157,8 @@ export function commandsFor(e: ScreenInput): string[] {
       return [] // needs the shared monitor's bounds: ScreenShare places it
     case 'release':
       return [] // ScreenShare knows what it pressed, and lets go of it
+    case 'cursor':
+      return [] // ScreenShare decides, with what it knows of other moves (setCursorHidden)
     case 'button': {
       const [d, u, data] = BUTTON[e.b] ?? BUTTON.left!
       return [`mouse 0 0 ${e.down ? d : u} ${data}`]
@@ -146,7 +201,8 @@ public static class Program {
     var inv = System.Globalization.CultureInfo.InvariantCulture;
     SbInput.SetProcessDPIAware();
     // A program without a console has no usable Console.Out until it's given one (as the apps helper does).
-    var o = new System.IO.StreamWriter(System.Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)); o.AutoFlush = true; System.Console.SetOut(o);
+    // Synchronized: the shape watcher writes from a timer thread too.
+    var o = new System.IO.StreamWriter(System.Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)); o.AutoFlush = true; System.Console.SetOut(System.IO.TextWriter.Synchronized(o));
     string line;
     while ((line = System.Console.In.ReadLine()) != null) {
       var p = line.Split(' ');
@@ -160,9 +216,12 @@ public static class Program {
           case "voice": SbInput.Voice(); break;
           case "sc": SbInput.Scan(ushort.Parse(p[1], inv), p[2] == "1", p[3] == "1"); break;
           case "text": SbInput.Text(System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String(p[1]))); break;
+          case "cursor": if (p[1] == "1") SbCursor.Hide(); else SbCursor.Show(); break;
+          case "watch": SbCursor.Watch(p[1] == "1"); break;
         }
       } catch {}
     }
+    SbCursor.End();
   }
 }
 `
@@ -174,10 +233,19 @@ let proc: ChildProcessWithoutNullStreams | null = null
 const probes = new Map<number, (f: ForegroundInfo | null) => void>()
 let probeId = 0
 const blockedListeners = new Set<() => void>()
+const shapeListeners = new Set<(s: CursorShape) => void>()
+/** What the helper was last told, so a new helper (the old one died) is told again. */
+let wantHidden = false
+let watching = false
 
-/** One line the helper wrote: `blocked` (Windows refused a pointer move) or `fg <n> <json>` (a probe's answer). */
+/**
+ * One line the helper wrote: `blocked` (Windows refused a pointer move), `shape <name>` (the
+ * pointer's shape changed) or `fg <n> <json>` (a probe's answer).
+ */
 export function helperLine(line: string): void {
   if (line === 'blocked') return void blockedListeners.forEach((f) => f())
+  const shape = parseShapeLine(line)
+  if (shape) return void shapeListeners.forEach((f) => f(shape))
   const m = /^fg (\d+) (.*)$/.exec(line)
   if (!m) return
   const w = probes.get(Number(m[1]))
@@ -190,6 +258,8 @@ function helper(): ChildProcessWithoutNullStreams | null {
   if (proc && proc.exitCode === null) return proc
   const p = spawnWinHelper(INPUT_HELPER)
   proc = p
+  if (wantHidden) p.stdin.write('cursor 1\n')
+  if (watching) p.stdin.write('watch 1\n')
   let buf = ''
   p.stdout.setEncoding('utf8')
   p.stdout.on('data', (d: string) => {
@@ -270,7 +340,43 @@ export function dictateAnywhere(): void {
   helper()?.stdin.write('voice\n')
 }
 
+/**
+ * Keep Windows' own pointers out of the picture (blank) or bring them back. The helper puts them back
+ * by itself when its input closes, so a crash of the app can't leave the pointer invisible.
+ */
+export function setCursorHidden(hide: boolean): void {
+  if (!inputSupported || (hide === wantHidden && proc)) return
+  wantHidden = hide
+  helper()?.stdin.write(`cursor ${hide ? 1 : 0}\n`)
+}
+
+/** Put the person's own pointers back, whatever this run did (after a crash that left them blank). */
+export function restoreCursor(): void {
+  if (!inputSupported) return
+  wantHidden = false
+  helper()?.stdin.write('cursor 0\n')
+}
+
+/** Hear about the pointer's shape while `on` (the helper looks every 16 ms and says when it changes). */
+export function watchCursorShape(on: boolean): void {
+  if (!inputSupported || on === watching) return
+  watching = on
+  helper()?.stdin.write(`watch ${on ? 1 : 0}\n`)
+}
+
+export function onCursorShape(f: (s: CursorShape) => void): () => void {
+  shapeListeners.add(f)
+  return () => shapeListeners.delete(f)
+}
+
 export function stopInput(): void {
-  proc?.kill()
+  const p = proc
   proc = null
+  if (!p) return
+  // Closing its input lets the helper put the pointer back and end by itself; the kill is the fallback.
+  if (wantHidden) p.stdin.write('cursor 0\n')
+  p.stdin.end()
+  const t = setTimeout(() => p.kill(), 1500)
+  t.unref?.()
+  p.once('exit', () => clearTimeout(t))
 }

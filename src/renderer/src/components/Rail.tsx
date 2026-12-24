@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { Activity as ActivityIcon, Check, ChevronDown, ChevronRight, ChevronsUpDown, Eye, ListFilter, FolderGit2, History as HistoryIcon, Inbox as InboxIcon, Keyboard, LogOut, MessageCircle, Telescope, Monitor, Pin, PinOff, Plus, Radio, Settings as Cog, Undo2, UserRound } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -24,6 +24,8 @@ import { LastWorked, openRemoved } from './Removed'
 import { ThemeToggle } from './ui'
 import { openActivity } from './Activity'
 import { ResourceHud } from './Resources'
+import { MotionGroup } from './ui/motion'
+import { Tip } from './ui/tooltip'
 
 export function Rail() {
   const ui = useStore((s) => s.ui)
@@ -35,7 +37,7 @@ export function Rail() {
 
       <div className="space-y-1 px-3 pt-1 pb-3">
         <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] font-medium text-chalk shadow-[inset_0_0_0_1px_var(--color-rail-2)] transition-colors hover:bg-raise"
+          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui font-medium text-chalk shadow-[inset_0_0_0_1px_var(--color-rail-2)] transition-colors hover:bg-raise"
           onClick={() => void openLine()}
         >
           <Plus size={15} className="text-flame" />
@@ -43,36 +45,38 @@ export function Rail() {
           <Kbd s={{ a: 'new' }} />
         </button>
         <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
+          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
           onClick={() => useStore.setState({ palette: 'projects' })}
         >
           <FolderGit2 size={15} className="text-smoke group-hover:text-fog" />
           <span className="min-w-0 flex-1 truncate text-left">Open a project</span>
           <Kbd s={{ a: 'projects' }} />
         </button>
-        <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
-          title="A line for questions and research that aren't about a project"
-          onClick={() => void openGeneral()}
-        >
-          <MessageCircle size={15} className="text-smoke group-hover:text-fog" />
-          <span className="min-w-0 flex-1 truncate text-left">General chat</span>
-          <Kbd s={{ a: 'general' }} />
-        </button>
-        <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
-          title="An agent researches a question with extra search tools and writes a report"
-          onClick={() => useStore.setState({ palette: 'research' })}
-        >
-          <Telescope size={15} className="text-smoke group-hover:text-fog" />
-          <span className="min-w-0 flex-1 truncate text-left">Research</span>
-          <Kbd s={{ a: 'research' }} />
-        </button>
+        <Tip label="A line for questions outside a project">
+          <button
+            className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
+            onClick={() => void openGeneral()}
+          >
+            <MessageCircle size={15} className="text-smoke group-hover:text-fog" />
+            <span className="min-w-0 flex-1 truncate text-left">General chat</span>
+            <Kbd s={{ a: 'general' }} />
+          </button>
+        </Tip>
+        <Tip label="An agent researches a question and writes a report">
+          <button
+            className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
+            onClick={() => useStore.setState({ palette: 'research' })}
+          >
+            <Telescope size={15} className="text-smoke group-hover:text-fog" />
+            <span className="min-w-0 flex-1 truncate text-left">Research</span>
+            <Kbd s={{ a: 'research' }} />
+          </button>
+        </Tip>
         <InboxButton />
         {railTools && (
           <>
         <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
+          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
           onClick={() => useStore.setState({ history: '' })}
         >
           <HistoryIcon size={15} className="text-smoke group-hover:text-fog" />
@@ -80,7 +84,7 @@ export function Rail() {
           <Kbd s={{ a: 'history' }} />
         </button>
         <button
-          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
+          className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
           onClick={openActivity}
         >
           <ActivityIcon size={15} className="text-smoke group-hover:text-fog" />
@@ -90,9 +94,11 @@ export function Rail() {
         )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 pb-4" aria-label="Lines">
-        <Lines />
-        {ui.machines && <Machines />}
+      <nav className="flex-1 overflow-y-auto px-2 pb-4" aria-label="Lines" data-mg="lists">
+        <MotionGroup group="lists">
+          <Lines />
+          {ui.machines && <Machines />}
+        </MotionGroup>
       </nav>
 
       <ResourceHud />
@@ -107,20 +113,21 @@ function InboxButton() {
   const fresh = useNewDrops()
   if (!on) return null
   return (
-    <button
-      className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-[13px] text-fog transition-colors hover:bg-raise hover:text-chalk"
-      title="Text, links, photos and files sent between your devices"
-      onClick={openDrops}
-    >
-      <InboxIcon size={15} className="text-smoke group-hover:text-fog" />
-      <span className="min-w-0 flex-1 truncate text-left">Inbox</span>
-      {fresh > 0 && (
-        <span className="grid h-5 min-w-5 place-items-center rounded-full bg-flame px-1.5 text-[11px] font-semibold text-on-flame tabular-nums">
-          {fresh}
-          <span className="sr-only"> new</span>
-        </span>
-      )}
-    </button>
+    <Tip label="Text, links, photos and files sent between your devices">
+      <button
+        className="group flex h-9 w-full items-center gap-2.5 rounded-[9px] px-3 text-ui text-fog transition-colors hover:bg-raise hover:text-chalk"
+        onClick={openDrops}
+      >
+        <InboxIcon size={15} className="text-smoke group-hover:text-fog" />
+        <span className="min-w-0 flex-1 truncate text-left">Inbox</span>
+        {fresh > 0 && (
+          <span className="grid h-5 min-w-5 place-items-center rounded-full bg-flame px-1.5 text-tag font-semibold text-on-flame tabular-nums">
+            {fresh}
+            <span className="sr-only"> new</span>
+          </span>
+        )}
+      </button>
+    </Tip>
   )
 }
 
@@ -157,7 +164,7 @@ function Lines() {
           </div>
         </div>
       )}
-      {total === 0 && <p className="px-3 pt-2 text-[12.5px] leading-relaxed text-smoke">No lines yet. Open one to see it here.</p>}
+      {total === 0 && <p className="px-3 pt-2 text-ui leading-relaxed text-smoke">No lines yet. Start one above.</p>}
       {total === 0 && keeps && online && <LastWorked />}
       {sections.map((g) =>
         grouped || g.key === PINNED ? (
@@ -172,7 +179,7 @@ function Lines() {
         )
       )}
       {hidden > 0 && (
-        <button className="mx-1 mb-3 flex h-8 items-center gap-2 rounded-[8px] px-2 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-fog" onClick={() => setRailView({ ended: true })}>
+        <button className="mx-1 mb-3 flex h-8 items-center gap-2 rounded-[8px] px-2 text-meta text-smoke transition-colors hover:bg-raise hover:text-fog" onClick={() => setRailView({ ended: true })}>
           <Eye size={13} aria-hidden /> Show {hidden} ended line{hidden === 1 ? '' : 's'}
         </button>
       )}
@@ -185,18 +192,19 @@ function ViewMenu({ view }: { view: RailView }) {
   const keeps = useKeepsRemoved()
   return (
     <div className="relative">
-      <button
-        className="flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-chalk aria-expanded:bg-raise aria-expanded:text-chalk"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Group and sort lines. Grouped by ${GROUP_LABEL[view.group].toLowerCase()}, sorted by ${SORT_LABEL[view.sort].toLowerCase()}`}
-        title="Group and sort lines"
-        onClick={() => setOpen(!open)}
-      >
-        <ListFilter size={13} aria-hidden />
-        {view.group === 'none' ? SORT_LABEL[view.sort] : `By ${GROUP_LABEL[view.group].toLowerCase()}`}
-        <ChevronDown size={12} aria-hidden />
-      </button>
+      <Tip label="Group and sort lines">
+        <button
+          className="flex h-7 items-center gap-1 rounded-[7px] px-2 text-meta text-smoke transition-colors hover:bg-raise hover:text-chalk aria-expanded:bg-raise aria-expanded:text-chalk"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={`Group and sort lines. Grouped by ${GROUP_LABEL[view.group].toLowerCase()}, sorted by ${SORT_LABEL[view.sort].toLowerCase()}`}
+          onClick={() => setOpen(!open)}
+        >
+          <ListFilter size={13} aria-hidden />
+          {view.group === 'none' ? SORT_LABEL[view.sort] : `By ${GROUP_LABEL[view.group].toLowerCase()}`}
+          <ChevronDown size={12} aria-hidden />
+        </button>
+      </Tip>
       <Menu open={open} onClose={() => setOpen(false)} className="w-[220px]">
         <MenuHeading>Group by</MenuHeading>
         {(Object.keys(GROUP_LABEL) as RailGroup[]).map((g) => (
@@ -242,35 +250,37 @@ function Section({ g, open, numbers, inGroup }: { g: RailSection; open: boolean;
   const id = `rail-${g.key.replace(/[^a-z0-9]+/gi, '-')}`
   const target = g.target
   return (
-    <motion.section layout="position" transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }} className="mb-2" aria-labelledby={`${id}-h`}>
+    <m.section layout="position" transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }} className="mb-2" aria-labelledby={`${id}-h`}>
       <div className="group/h flex items-center rounded-[8px] pr-1 transition-colors hover:bg-raise">
-        <button
-          id={`${id}-h`}
-          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] pl-1.5 text-left text-[12.5px] font-medium text-fog hover:text-chalk"
-          aria-expanded={open}
-          aria-controls={id}
-          title={g.title}
-          onClick={() => toggleRailGroup(g.key)}
-        >
-          <ChevronRight size={13} aria-hidden className={`flex-none text-smoke transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
-          {g.key === PINNED && <Pin size={12} aria-hidden className="flex-none text-smoke" />}
-          <span className="truncate">{g.label}</span>
-          {g.side && <SideTag side={g.side} />}
-          <span className="flex-none text-[11.5px] font-normal text-smoke" aria-label={`${g.items.length} line${g.items.length === 1 ? '' : 's'}${live < g.items.length ? `, ${live} running` : ''}`}>
-            {g.items.length}
-          </span>
-          {attention > 0 && !open && <span className="size-1.5 flex-none rounded-full bg-flame" role="img" aria-label={`${attention} need${attention === 1 ? 's' : ''} you`} />}
-        </button>
+        <Tip label={[g.title, g.side && SIDE_LABEL[g.side].long].filter(Boolean).join('\n')}>
+          <button
+            id={`${id}-h`}
+            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] pl-1.5 text-left text-ui font-medium text-fog hover:text-chalk"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => toggleRailGroup(g.key)}
+          >
+            <ChevronRight size={13} aria-hidden className={`flex-none text-smoke transition-transform duration-200 ${open ? 'rotate-90' : ''}`} />
+            {g.key === PINNED && <Pin size={12} aria-hidden className="flex-none text-smoke" />}
+            <span className="truncate">{g.label}</span>
+            {g.side && <SideTag side={g.side} tip={false} />}
+            <span className="flex-none text-meta font-normal text-smoke" aria-label={`${g.items.length} line${g.items.length === 1 ? '' : 's'}${live < g.items.length ? `, ${live} running` : ''}`}>
+              {g.items.length}
+            </span>
+            {attention > 0 && !open && <span className="size-1.5 flex-none rounded-full bg-flame" role="img" aria-label={`${attention} need${attention === 1 ? 's' : ''} you`} />}
+          </button>
+        </Tip>
         <GroupMemory label={g.label} items={g.items} />
         {target && (
-          <button
-            className="grid size-7 flex-none place-items-center rounded-[7px] text-smoke opacity-0 transition-[opacity,color] group-hover/h:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100"
-            aria-label={`New line in ${g.label}`}
-            title={`New line in ${g.label}`}
-            onClick={() => void openIn(target)}
-          >
-            <Plus size={14} />
-          </button>
+          <Tip label={`New line in ${g.label}`}>
+            <button
+              className="grid size-7 flex-none place-items-center rounded-[7px] text-smoke opacity-0 transition-[opacity,color] group-hover/h:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100"
+              aria-label={`New line in ${g.label}`}
+              onClick={() => void openIn(target)}
+            >
+              <Plus size={14} />
+            </button>
+          </Tip>
         )}
       </div>
       <div id={id}>
@@ -278,7 +288,7 @@ function Section({ g, open, numbers, inGroup }: { g: RailSection; open: boolean;
           {open && <Rows g={g} numbers={numbers} inGroup={inGroup} />}
         </AnimatePresence>
       </div>
-    </motion.section>
+    </m.section>
   )
 }
 
@@ -326,13 +336,15 @@ function Rows({ g, numbers, inGroup }: { g: RailSection; numbers: Map<string, nu
 }
 
 /** WSL or Win: where a line (or a project group's lines) runs, on a Windows hub. */
-function SideTag({ side }: { side: Side }) {
+function SideTag({ side, tip = true }: { side: Side; /** Off inside a control with a tooltip of its own (which then says it). */ tip?: boolean }) {
   const l = SIDE_LABEL[side]
   return (
-    <span className="tag flex-none !h-4 !px-1.5" title={l.long}>
-      <span aria-hidden>{l.tag}</span>
-      <span className="sr-only">, {l.long.toLowerCase()}</span>
-    </span>
+    <Tip label={tip && l.long}>
+      <span className="tag flex-none !h-4 !px-1.5">
+        <span aria-hidden>{l.tag}</span>
+        <span className="sr-only">, {l.long.toLowerCase()}</span>
+      </span>
+    </Tip>
   )
 }
 
@@ -392,7 +404,7 @@ const LineRow = memo(function LineRow({
 
   return (
     // The row is one button; the helper count sits beside it (not inside), so neither hides the other.
-    <motion.div
+    <m.div
       layout
       initial={{ opacity: 0, x: -6 }}
       animate={{ opacity: 1, x: 0 }}
@@ -460,7 +472,7 @@ const LineRow = memo(function LineRow({
             autoFocus
             defaultValue={editing === 'title' ? s.title : s.name}
             aria-label={editing === 'title' ? 'Line title' : 'Call sign'}
-            className="field !h-7 !px-2 !text-[12.5px]"
+            className="field !h-7 !px-2 !text-ui"
             onFocus={(e) => e.currentTarget.select()}
             onClick={(e) => e.stopPropagation()}
             onBlur={(e) => commit(e.currentTarget.value)}
@@ -473,10 +485,10 @@ const LineRow = memo(function LineRow({
         ) : (
           <>
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className={`truncate text-[13px] ${active || visible ? 'text-chalk' : 'text-chalk/85'} font-medium`}>{s.title}</span>
+              <span className={`truncate text-ui ${active || visible ? 'text-chalk' : 'text-chalk/85'} font-medium`}>{s.title}</span>
               {s.side && s.side !== groupSide && <SideTag side={s.side} />}
             </span>
-            <span className={`block truncate text-[11.5px] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>
+            <span className={`block truncate text-meta ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>
               <span className="text-fog">@{s.name}</span>
               {place && place !== s.title && <span> · {place}</span>}
               {s.parent && !nested && <span className="text-fog"> · for @{s.parent.name}</span>}
@@ -494,29 +506,31 @@ const LineRow = memo(function LineRow({
     </div>
         {canPin && !editing && (
           // Beside the row, not inside it: the row is a button itself. Shows on hover, where the shortcut hint was.
-          <button
-            className="pin-btn absolute top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[6px] text-smoke hover:text-chalk"
-            style={{ right: kids > 0 ? 48 : 10 }}
-            aria-label={s.pinned ? `Unpin @${s.name}` : `Pin @${s.name} to the top`}
-            title={s.pinned ? 'Unpin' : 'Pin to top'}
-            onClick={(e) => (e.stopPropagation(), setPinned(s, !s.pinned))}
-          >
-            {s.pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-          </button>
+          <Tip label={s.pinned ? 'Unpin' : 'Pin to top'}>
+            <button
+              className="pin-btn absolute top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-[6px] text-smoke hover:text-chalk"
+              style={{ right: kids > 0 ? 48 : 10 }}
+              aria-label={s.pinned ? `Unpin @${s.name}` : `Pin @${s.name} to the top`}
+              onClick={(e) => (e.stopPropagation(), setPinned(s, !s.pinned))}
+            >
+              {s.pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+            </button>
+          </Tip>
         )}
         {kids > 0 && !editing && (
-          <button
-            className="absolute top-1/2 right-[10px] flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-[6px] px-1.5 text-[11.5px] text-smoke transition-colors hover:bg-raise-2 hover:text-chalk"
-            aria-expanded={!folded}
-            aria-label={`${folded ? 'Show' : 'Hide'} ${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`}
-            title={`${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`}
-            onClick={(e) => (e.stopPropagation(), toggleRailGroup(kidsKey(s.id)))}
-          >
-            <ChevronRight size={12} aria-hidden className={`transition-transform duration-200 ${folded ? '' : 'rotate-90'}`} />
-            {kids}
-          </button>
+          <Tip label={`${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`}>
+            <button
+              className="absolute top-1/2 right-[10px] flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-[6px] px-1.5 text-meta text-smoke transition-colors hover:bg-raise-2 hover:text-chalk"
+              aria-expanded={!folded}
+              aria-label={`${folded ? 'Show' : 'Hide'} ${kids} line${kids === 1 ? '' : 's'} @${s.name} opened`}
+              onClick={(e) => (e.stopPropagation(), toggleRailGroup(kidsKey(s.id)))}
+            >
+              <ChevronRight size={12} aria-hidden className={`transition-transform duration-200 ${folded ? '' : 'rotate-90'}`} />
+              {kids}
+            </button>
+          </Tip>
         )}
-    </motion.div>
+    </m.div>
   )
 })
 
@@ -537,15 +551,16 @@ function HubHeader() {
   return (
     <div className="drag flex h-[var(--titlebar)] flex-none items-center pr-2 pl-[calc(var(--traffic,0px)+14px)]">
       <div className="no-drag relative min-w-0">
-        <button
-          title={host || hubName || undefined}
-          className={`flex max-w-full items-center gap-2.5 rounded-[8px] py-1 pr-2 pl-1.5 ${multi ? 'hover:bg-raise' : 'cursor-default'}`}
-          onClick={() => multi && setOpen((v) => !v)}
-        >
-          <BrandMark conn={conn} />
-          <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em]">{host || hubName || 'Switchboard'}</span>
-          {multi && <ChevronDown size={13} className="flex-none text-smoke" />}
-        </button>
+        <Tip label={host || hubName || undefined}>
+          <button
+            className={`flex max-w-full items-center gap-2.5 rounded-[8px] py-1 pr-2 pl-1.5 ${multi ? 'hover:bg-raise' : 'cursor-default'}`}
+            onClick={() => multi && setOpen((v) => !v)}
+          >
+            <BrandMark conn={conn} />
+            <span className="min-w-0 truncate text-body font-semibold tracking-[-0.01em]">{host || hubName || 'Switchboard'}</span>
+            {multi && <ChevronDown size={13} className="flex-none text-smoke" />}
+          </button>
+        </Tip>
         {multi && (
           <Menu open={open} onClose={() => setOpen(false)} align="left">
             <MenuItem icon={<Monitor size={14} />} onClick={() => void switchTo('local')}>
@@ -593,20 +608,24 @@ function RailFooter() {
           style={{ background: on ? 'var(--color-success)' : 'var(--color-smoke)', boxShadow: on ? '0 0 6px var(--color-success)' : 'none' }}
         />
         <span className="min-w-0">
-          <span className="block truncate text-[12.5px] text-chalk">{!local ? 'Connected remotely' : on ? 'Reachable on tailnet' : 'This device only'}</span>
-          <span className="block truncate text-[11px] text-smoke">
+          <span className="block truncate text-ui text-chalk">{!local ? 'Connected remotely' : on ? 'On your tailnet' : 'This computer only'}</span>
+          <span className="block truncate text-tag text-smoke">
             {local ? (on ? `${remoteClients} other device${remoteClients === 1 ? '' : 's'} connected` : 'Connect your phone or Mac') : 'Via Tailscale'}
           </span>
         </span>
       </button>
       <ProfileButton />
       <ThemeToggle />
-      <button className="icon-btn" aria-label="Keyboard shortcuts" title={`Keyboard shortcuts (F1 or ${keys({ a: 'help' }).join(' ')})`} onClick={() => useStore.setState({ help: true })}>
-        <Keyboard size={16} />
-      </button>
-      <button className="icon-btn" aria-label="Settings" title="Settings" onClick={() => useStore.setState({ settings: 'lines' })}>
-        <Cog size={16} />
-      </button>
+      <Tip label={`Keyboard shortcuts (F1 or ${keys({ a: 'help' }).join(' ')})`}>
+        <button className="icon-btn" aria-label="Keyboard shortcuts" onClick={() => useStore.setState({ help: true })}>
+          <Keyboard size={16} />
+        </button>
+      </Tip>
+      <Tip label="Settings">
+        <button className="icon-btn" aria-label="Settings" onClick={() => useStore.setState({ settings: 'lines' })}>
+          <Cog size={16} />
+        </button>
+      </Tip>
     </div>
   )
 }
@@ -619,15 +638,17 @@ function ProfileButton() {
   if (!me) return null
   return (
     <div className="relative">
-      <button className="icon-btn" aria-label={`Signed in as ${me.name}`} title={me.name} aria-haspopup="menu" onClick={() => setOpen((v) => !v)}>
-        <Avatar p={me} size={20} />
-      </button>
+      <Tip label={me.name}>
+        <button className="icon-btn" aria-label={`Signed in as ${me.name}`} aria-haspopup="menu" onClick={() => setOpen((v) => !v)}>
+          <Avatar p={me} size={20} />
+        </button>
+      </Tip>
       <Menu open={open} onClose={() => setOpen(false)} up className="w-[220px]">
         <div className="flex items-center gap-2.5 px-2.5 pt-2 pb-2">
           <Avatar p={me} size={26} />
           <div className="min-w-0">
-            <div className="truncate text-[13px] text-chalk">{me.name}</div>
-            <div className="text-[11.5px] text-smoke">{me.admin ? 'Manages this computer' : 'Profile'}</div>
+            <div className="truncate text-ui text-chalk">{me.name}</div>
+            <div className="text-meta text-smoke">{me.admin ? 'Manages this computer' : 'Profile'}</div>
           </div>
         </div>
         <MenuDivider />

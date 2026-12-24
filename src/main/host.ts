@@ -71,14 +71,14 @@ export function hostDismiss(port = hostPublic()?.port ?? HOST_PORT): Promise<{ f
       res.on('end', () => {
         try {
           const j = JSON.parse(body) as { ok?: boolean; found?: number; closed?: number; reason?: string; error?: string }
-          if (res.statusCode !== 200 || !j.ok) return resolve({ error: j.error === 'helper' ? 'Sign-in screen access isn’t ready on this PC.' : 'Sign-in screen access didn’t answer in time.' })
+          if (res.statusCode !== 200 || !j.ok) return resolve({ error: j.error === 'helper' ? 'Sign-in screen access isn’t ready on this computer.' : 'Sign-in screen access didn’t answer in time.' })
           resolve({ found: Number(j.found) || 0, closed: Number(j.closed) || 0, ...(j.reason ? { reason: String(j.reason) } : {}) })
         } catch {
           resolve({ error: res.statusCode === 404 ? 'Update Sign-in screen access in Settings → Devices to close Windows’ dialogs from here.' : 'Sign-in screen access didn’t answer.' })
         }
       })
     })
-    req.on('error', () => resolve({ error: 'Sign-in screen access isn’t running on this PC.' }))
+    req.on('error', () => resolve({ error: 'Sign-in screen access isn’t running on this computer.' }))
     req.on('timeout', () => (req.destroy(), resolve({ error: 'Sign-in screen access didn’t answer in time.' })))
   })
 }
@@ -163,7 +163,7 @@ export async function hostInstall(o: {
     return { ok: false, error: 'Turn on remote access through Tailscale first (Settings → Devices).' }
   const ts = await tailnetStatus()
   if ('error' in ts) return { ok: false, error: ts.error }
-  if (!ts.login) return { ok: false, error: 'Tailscale doesn’t say which account this PC belongs to, so it couldn’t limit access to you.' }
+  if (!ts.login) return { ok: false, error: 'Tailscale doesn’t say which account this computer is on, so access can’t be limited to you.' }
   // Where the page may be shown inside Switchboard: its own pages on the tailnet, and the desktop app.
   const ancestors = ["'self'", 'file:', `https://${ts.dnsName}:*`, ...(ts.ip ? [`http://${ts.ip}:*`] : [])].join(' ')
   const config = path.join(os.tmpdir(), `sb-host-cfg-${crypto.randomBytes(6).toString('hex')}.json`)

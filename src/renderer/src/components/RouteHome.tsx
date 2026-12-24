@@ -29,18 +29,18 @@ export function RouteHome({ exit, onChanged }: { exit: ExitState; onChanged: () 
     <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-[10px] bg-raise px-3 py-2.5">
       <div className="flex items-center gap-2">
         <House size={14} aria-hidden className={on ? 'text-chalk' : 'text-fog'} />
-        <span id="route-home" className="flex-1 text-[0.8125rem] text-chalk">
+        <span id="route-home" className="flex-1 text-ui text-chalk">
           Route through home
         </span>
         <Switch on={on} disabled={busy} label="Route through home" onChange={(v) => void flip(v)} />
       </div>
-      <p className={`text-[0.75rem] leading-snug ${text.bad ? 'text-danger' : 'text-fog'}`} role="status">
+      <p className={`text-meta leading-snug ${text.bad ? 'text-danger' : 'text-fog'}`} role="status">
         {busy ? (on ? 'Stopping…' : 'Starting…') : text.text}
       </p>
       {choices.length > 1 && (
-        <label className="flex items-center gap-2 text-[0.75rem] text-fog">
+        <label className="flex items-center gap-2 text-meta text-fog">
           Prefer
-          <select className="field !h-7 min-w-0 flex-1 !py-0 text-[0.75rem]" value={exit.prefer ?? ''} disabled={busy} onChange={(e) => void (on ? flip(true, e.target.value || undefined) : hub.routeHome(false, e.target.value || undefined).then(onChanged))}>
+          <select className="field !h-7 min-w-0 flex-1 !py-0 text-meta" value={exit.prefer ?? ''} disabled={busy} onChange={(e) => void (on ? flip(true, e.target.value || undefined) : hub.routeHome(false, e.target.value || undefined).then(onChanged))}>
             <option value="">Whichever is on</option>
             {choices.map((n) => (
               <option key={n.name} value={n.name}>
@@ -75,10 +75,10 @@ export function HomeRoutes({ state, onChanged }: { state: HomeRoutesState; onCha
     <div className="mx-3 mb-2 flex flex-col gap-1.5 rounded-[10px] bg-raise px-3 py-2.5">
       <div className="flex items-center gap-2">
         <Network size={14} aria-hidden className={state.enabled ? 'text-chalk' : 'text-fog'} />
-        <span className="flex-1 text-[0.8125rem] text-chalk">Home network when away</span>
+        <span className="flex-1 text-ui text-chalk">Home network when away</span>
         <Switch on={state.enabled} disabled={busy} label="Home network when away" onChange={(v) => void flip(v)} />
       </div>
-      <p className={`text-[0.75rem] leading-snug ${text.bad ? 'text-flame-ink' : 'text-fog'}`} role="status">
+      <p className={`text-meta leading-snug ${text.bad ? 'text-flame-ink' : 'text-fog'}`} role="status">
         {busy ? 'Checking where this computer is…' : text.text}
       </p>
     </div>

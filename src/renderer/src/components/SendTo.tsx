@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { Laptop, Monitor, Paperclip, RotateCw, Server, Smartphone, X } from 'lucide-react'
 import type { MachineInfo, SendJob } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { sizeText } from '@/lib/drops'
 import { sendTargets, sendJobText, type SendTargetInfo } from '@/lib/sends'
 import { toast, useStore } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 const close = (): void => useStore.setState({ sendTo: null })
 
@@ -73,14 +74,14 @@ function Dialog({ files: given, dropIds, to }: { files?: File[]; dropIds?: strin
   const what = dropIds?.length ? `${dropIds.length === 1 ? 'This file' : `${dropIds.length} files`} from the Inbox` : files.length ? (files.length === 1 ? `${files[0]!.name}, ${sizeText(files[0]!.size)}` : `${files.length} files, ${sizeText(files.reduce((n, f) => n + f.size, 0))}`) : 'Choose what to send first.'
 
   return (
-    <motion.div
+    <m.div
       className="fixed inset-0 z-40 flex items-start justify-center bg-[var(--sb-overlay)] p-4 pt-[10vh] phone:p-0"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.12 } }}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <motion.div
+      <m.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="sendto-title"
@@ -92,10 +93,10 @@ function Dialog({ files: given, dropIds, to }: { files?: File[]; dropIds?: strin
       >
         <header className="flex flex-none items-start gap-3 pt-5 pr-3 pb-3 pl-6">
           <div className="min-w-0 flex-1">
-            <h2 id="sendto-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em] text-balance phone:text-[1.25rem]">
+            <h2 id="sendto-title" className="text-h2 font-semibold tracking-[-0.015em] text-balance">
               {to ? `Send to ${to}` : 'Send to another device'}
             </h2>
-            <p className="mt-1 truncate text-[0.8125rem] text-fog phone:text-[0.9375rem]">{what}</p>
+            <p className="mt-1 truncate text-ui text-fog">{what}</p>
           </div>
           <button autoFocus className="icon-btn" aria-label="Close" onClick={close}>
             <X size={16} />
@@ -111,11 +112,11 @@ function Dialog({ files: given, dropIds, to }: { files?: File[]; dropIds?: strin
         )}
         <div className="min-h-[120px] flex-1 overflow-y-auto px-3 pb-4">
           {!targets ? (
-            <p className="px-3 py-4 text-[0.875rem] text-fog" aria-busy="true">
-              Looking on your tailnet…
+            <p className="px-3 py-4 text-body text-fog" aria-busy="true">
+              Finding your devices…
             </p>
           ) : !targets.length ? (
-            <p className="px-3 py-4 text-[0.875rem] leading-relaxed text-fog">{error ?? 'None of your other devices can take files. Install Switchboard on them, or turn on Send Files (Taildrop) in the Tailscale admin console.'}</p>
+            <p className="px-3 py-4 text-body leading-relaxed text-fog">{error ?? 'None of your other devices can take files. Install Switchboard on them, or turn on Send Files (Taildrop) in the Tailscale admin console.'}</p>
           ) : (
             <ul className="flex flex-col gap-0.5" aria-label="Your devices">
               {targets.map((t) => {
@@ -130,8 +131,8 @@ function Dialog({ files: given, dropIds, to }: { files?: File[]; dropIds?: strin
                     >
                       <Icon size={17} className={t.online ? 'text-fog' : 'text-smoke'} aria-hidden />
                       <span className="min-w-0 flex-1">
-                        <span className={`block truncate text-[0.875rem] ${t.online ? 'text-chalk' : 'text-fog'}`}>{t.name}</span>
-                        <span className="block truncate text-[0.75rem] text-fog">{t.online ? t.lands : 'Offline'}</span>
+                        <span className={`block truncate text-body ${t.online ? 'text-chalk' : 'text-fog'}`}>{t.name}</span>
+                        <span className="block truncate text-meta text-fog">{t.online ? t.lands : 'Offline'}</span>
                       </span>
                     </button>
                   </li>
@@ -140,11 +141,11 @@ function Dialog({ files: given, dropIds, to }: { files?: File[]; dropIds?: strin
             </ul>
           )}
         </div>
-        <p className="flex-none border-t border-rail px-6 py-3 text-[0.78125rem] text-fog phone:pb-[calc(12px+env(safe-area-inset-bottom))]" role="status">
-          {busy ?? 'Only your own devices, over Tailscale. Big files pick up where they stopped if the connection drops.'}
+        <p className="flex-none border-t border-rail px-6 py-3 text-ui text-fog phone:pb-[calc(12px+env(safe-area-inset-bottom))]" role="status">
+          {busy ?? 'Only your own devices, over Tailscale. Big files resume if the connection drops.'}
         </p>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   )
 }
 
@@ -166,11 +167,11 @@ export function SendsList({ compact }: { compact?: boolean }) {
   return (
     <section className="mb-2 rounded-[12px] bg-raise px-3 py-2.5" aria-labelledby="sends-h">
       <div className="mb-1.5 flex items-center">
-        <h3 id="sends-h" className="flex-1 text-[0.78125rem] font-medium text-fog">
+        <h3 id="sends-h" className="flex-1 text-ui font-medium text-fog">
           Sent to your devices
         </h3>
         {!!finished.length && (
-          <button className="text-[0.75rem] text-fog hover:text-chalk" onClick={() => finished.forEach((j) => hub.sendDismiss(j.id))}>
+          <button className="text-meta text-fog hover:text-chalk" onClick={() => finished.forEach((j) => hub.sendDismiss(j.id))}>
             Clear finished
           </button>
         )}
@@ -188,7 +189,7 @@ function JobRow({ j, compact }: { j: SendJob; compact?: boolean }) {
   return (
     <li className="flex items-center gap-2">
       <div className="min-w-0 flex-1">
-        <p className={`truncate ${compact ? 'text-[0.75rem]' : 'text-[0.8125rem]'} text-chalk`} title={`${j.name} to ${j.to}`}>
+        <p className={`truncate ${compact ? 'text-meta' : 'text-ui'} text-chalk`} title={`${j.name} to ${j.to}`}>
           {j.name} <span className="text-fog">to {j.to}</span>
         </p>
         {active && (
@@ -196,24 +197,28 @@ function JobRow({ j, compact }: { j: SendJob; compact?: boolean }) {
             <div className={`h-full rounded-full ${j.state === 'retrying' ? 'bg-flame' : 'bg-chalk'} ${known ? '' : 'w-1/3 motion-safe:animate-pulse'}`} style={known ? { width: `${pct}%` } : undefined} />
           </div>
         )}
-        <p className={`mt-0.5 truncate text-[0.71875rem] ${j.state === 'failed' ? 'text-danger' : 'text-fog'}`} title={j.error ?? j.why}>
+        <p className={`mt-0.5 truncate text-meta ${j.state === 'failed' ? 'text-danger' : 'text-fog'}`} title={j.error ?? j.why}>
           {sendJobText(j)}
         </p>
       </div>
       {active ? (
-        <button className="btn btn-ghost !h-7 !px-2 text-[0.75rem]" onClick={() => hub.sendCancel(j.id)}>
+        <button className="btn btn-ghost !h-7 !px-2 text-meta" onClick={() => hub.sendCancel(j.id)}>
           Cancel
         </button>
       ) : (
         <>
           {(j.state === 'failed' || j.state === 'cancelled') && (
-            <button className="icon-btn !h-7 !w-7" aria-label={`Resume sending ${j.name}`} title="Resume" onClick={() => hub.sendResume(j.id)}>
-              <RotateCw size={13} />
-            </button>
+            <Tip label="Resume">
+              <button className="icon-btn !h-7 !w-7" aria-label={`Resume sending ${j.name}`} onClick={() => hub.sendResume(j.id)}>
+                <RotateCw size={13} />
+              </button>
+            </Tip>
           )}
-          <button className="icon-btn !h-7 !w-7" aria-label={`Dismiss ${j.name}`} title="Dismiss" onClick={() => hub.sendDismiss(j.id)}>
-            <X size={13} />
-          </button>
+          <Tip label="Dismiss">
+            <button className="icon-btn !h-7 !w-7" aria-label={`Dismiss ${j.name}`} onClick={() => hub.sendDismiss(j.id)}>
+              <X size={13} />
+            </button>
+          </Tip>
         </>
       )}
     </li>

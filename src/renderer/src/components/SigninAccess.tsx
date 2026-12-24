@@ -4,7 +4,7 @@ import type { HostState } from '@shared/protocol'
 import type { HostResult } from '../../../preload/index'
 import { desktop } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
-import { Row } from './ui'
+import { Row, Group } from './ui'
 
 /**
  * Sign-in screen access (Switchboard Host, Windows): the PC's sign-in screen, lock screen and admin
@@ -48,17 +48,17 @@ export function SigninAccess() {
 
   return (
     <div className="mt-7">
-      <div className="mb-1 text-[12.5px] font-medium text-fog">Sign-in screen access</div>
-      <p className="mb-3 max-w-[560px] text-[12px] text-fog">
-        See and type on this PC’s sign-in screen, lock screen and admin prompts from your devices, even right after a restart when nobody is signed in. Only devices on your
-        Tailscale account can try, and they need a PIN of its own.
+      <div className="mb-1 text-ui font-medium text-fog">Sign-in screen access</div>
+      <p className="mb-3 max-w-[65ch] text-meta text-fog">
+        Use this computer’s sign-in screen, lock screen and admin prompts from your other devices, even right after a restart. Only devices on your
+        Tailscale account can try, and they need a separate PIN.
       </p>
 
-      <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
+      <Group>
         {!state.installed ? (
           <Row
             label="Reach the sign-in screen"
-            hint={routeOk ? 'Off. Turning it on installs a small Windows service and asks Windows for permission.' : 'Turn on remote access through Tailscale (Serve or Direct) above first.'}
+            hint={routeOk ? 'Off. Turning it on installs a small Windows service and asks Windows for permission.' : 'First turn on access above, with Tailscale HTTPS or Tailnet address.'}
           >
             {form !== 'on' && (
               <button className="btn" disabled={!routeOk} onClick={() => (setForm('on'), setResult(null))}>
@@ -94,9 +94,9 @@ export function SigninAccess() {
             </Row>
             {signin && (
               <div>
-                <div className="text-[12.5px] text-fog">If the PC restarts while you’re away, open this on your phone:</div>
+                <div className="text-ui text-fog">If this computer restarts while you’re away, open this on your phone:</div>
                 <div className="mt-2 flex gap-2">
-                  <code className="field mono flex items-center truncate !text-[11.5px] text-fog">{signin}</code>
+                  <code className="field mono block min-w-0 flex-1 truncate !text-meta leading-[34px] text-fog" title={signin}>{signin}</code>
                   <button className="btn flex-none" onClick={copy}>
                     {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy link'}
                   </button>
@@ -107,7 +107,7 @@ export function SigninAccess() {
         )}
 
         {state.installed && state.unattended === false && (
-          <p className="flex items-start gap-2 text-[12.5px] text-fog">
+          <p className="flex items-start gap-2 text-ui text-fog">
             <TriangleAlert size={15} className="mt-0.5 flex-none text-flame" aria-hidden />
             Tailscale disconnects when nobody is signed in, so the sign-in page can’t be reached after a restart. In Tailscale’s menu, turn on Preferences → Run unattended.
           </p>
@@ -116,18 +116,18 @@ export function SigninAccess() {
         {form && <PinForm mode={form} busy={busy} unattended={state.unattended} onCancel={() => setForm(null)} onSubmit={(o) => void run(desktop!.host.install(o), form === 'on' ? 'Sign-in screen access is on' : 'PIN changed')} />}
 
         {result && !result.ok && (
-          <p className="text-[12.5px] text-danger" role="alert">
+          <p className="text-ui text-danger" role="alert">
             {result.error}
           </p>
         )}
         {result?.ok && !!result.warnings?.length && (
-          <ul className="list-disc space-y-1 pl-5 text-[12px] text-fog" role="status">
+          <ul className="list-disc space-y-1 pl-5 text-meta text-fog" role="status">
             {result.warnings.map((w) => (
               <li key={w}>{w}</li>
             ))}
           </ul>
         )}
-      </div>
+      </Group>
     </div>
   )
 }
@@ -160,14 +160,14 @@ function PinForm({
         if (valid && match && !busy) onSubmit({ pin, unattended: mode === 'on' && keepUp, keepDevices: false })
       }}
     >
-      <div className="text-[13px] text-chalk">{mode === 'on' ? 'Choose a PIN for the sign-in page' : 'Choose a new PIN'}</div>
-      <p className="text-[12px] text-fog">
+      <div className="text-ui text-chalk">{mode === 'on' ? 'Choose a PIN for the sign-in page' : 'Choose a new PIN'}</div>
+      <p className="text-meta text-fog">
         {mode === 'on'
           ? 'You type it on your phone before the sign-in screen appears. Use a different one from your Windows password.'
           : 'Devices that remembered the old PIN will be asked for the new one.'}
       </p>
       <div className="flex flex-wrap gap-2">
-        <label className="grid gap-1 text-[12px] text-fog">
+        <label className="grid gap-1 text-meta text-fog">
           PIN
           <input
             className="field mono !w-44 tracking-[0.25em]"
@@ -181,7 +181,7 @@ function PinForm({
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
           />
         </label>
-        <label className="grid gap-1 text-[12px] text-fog">
+        <label className="grid gap-1 text-meta text-fog">
           Again
           <input
             className="field mono !w-44 tracking-[0.25em]"
@@ -195,16 +195,16 @@ function PinForm({
         </label>
       </div>
       {mode === 'on' && unattended !== true && (
-        <label className="flex items-start gap-2.5 text-[12.5px] text-fog">
+        <label className="flex items-start gap-2.5 text-ui text-fog">
           <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-flame)]" checked={keepUp} onChange={(e) => setKeepUp(e.target.checked)} />
           <span>
             Keep Tailscale connected before sign-in
-            <span className="block text-[12px] text-fog">Turns on Tailscale’s “Run unattended”. Without it, nothing can reach this PC until someone signs in.</span>
+            <span className="block text-meta text-fog">Turns on Tailscale’s “Run unattended”. Without it, nothing can reach this computer until someone signs in.</span>
           </span>
         </label>
       )}
       {problem && (
-        <p className="text-[12.5px] text-danger" role="alert">
+        <p className="text-ui text-danger" role="alert">
           {problem}
         </p>
       )}
@@ -216,7 +216,7 @@ function PinForm({
           Cancel
         </button>
         {busy && (
-          <span className="text-[12px] text-fog" role="status">
+          <span className="text-meta text-fog" role="status">
             Approve the Windows permission prompt to continue.
           </span>
         )}

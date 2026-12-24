@@ -5,7 +5,8 @@ import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notificatio
 import type { DesktopLink } from './link'
 import type { PadSupport, ScreenDisplay, ScreenInput, ShotMeta, StreamStart } from '../shared/protocol'
 import { cleanSignal, isPadState, isScreenInput } from '../shared/stream'
-import { inputSupported, moveCursorTo, onInputBlocked, probeForeground, sendInput, warmInput } from './input'
+import { inputSupported, moveCursorTo, onCursorShape, onInputBlocked, probeForeground, restoreCursor, sendInput, setCursorHidden, warmInput, watchCursorShape } from './input'
+import { movedByOther, type CursorShape } from '../shared/cursor'
 import { protectedWindow, type ProtectedWindow } from '../shared/win-integrity'
 import { padSupport, Pads } from './gamepad'
 import { hostDismiss, hostLive, hostPublic } from './host'
@@ -26,6 +27,21 @@ export class ScreenShare {
   /** Reports where the pointer is, so the phone can draw it without waiting for a frame. */
   private cursorTimer?: NodeJS.Timeout
   private lastCursor = ''
+  /** The capture source being sent, so the capture can start again on the same monitor. */
+  private sourceId = ''
+  /**
+   * Direct mouse mode (shared/cursor.ts): the viewer wants this computer's pointer out of the picture
+   * while it drives (`hideWanted`); `hidden` is whether it is blank now. Something else moving the
+   * pointer (someone at this desk, an app) shows it again until the viewer's next move.
+   */
+  private hideWanted = false
+  private hidden = false
+  /** Where the viewer last put the pointer (screen points) and when, to tell its moves from others'. */
+  private put: { x: number; y: number; t: number } | null = null
+  private shape: CursorShape = 'arrow'
+  private refreshTimer?: NodeJS.Timeout
+  /** Written while the pointer is blank, so a start after a crash puts the person's pointer back. */
+  private readonly blankMark: string
   /** Controllers on the viewer, as virtual Xbox pads here. */
   private pads = new Pads()
   private padState: PadSupport = 'unsupported'
@@ -43,6 +59,16 @@ export class ScreenShare {
     private paths: { preload: string; load: (w: BrowserWindow) => Promise<void> },
     private onChange: () => void
   ) {
+    this.blankMark = path.join(path.dirname(prefsFile), 'pointer-blank')
+    if (fs.existsSync(this.blankMark)) {
+      restoreCursor()
+      fs.rmSync(this.blankMark, { force: true })
+    }
+    onCursorShape((shape) => {
+      this.shape = shape
+      this.lastCursor = ''
+      this.reportCursor()
+    })
     link.on('screenStart', (d, stream) => void this.start(d, stream))
     link.on('screenSignal', (sig) => this.win?.webContents.send('cap:signal', sig))
     link.on('screenStop', (byViewer) => this.stop(false, byViewer))
@@ -253,6 +279,12 @@ export class ScreenShare {
     if (!this.win || !inputSupported) return
     if (e.k === 'to') return this.pointTo(e.x, e.y)
     if (e.k === 'release') return this.release()
+    if (e.k === 'cursor') {
+      this.hideWanted = e.hide
+      return e.hide ? this.blank() : this.unblank()
+    }
+    // Raw movement (Captured mode) isn't a spot to compare against.
+    if (e.k === 'move') this.put = null
     if (e.k === 'button') e.down ? this.held.buttons.add(e.b) : this.held.buttons.delete(e.b)
     if (e.k === 'kb') {
       const id = `${e.sc}:${e.ext ? 1 : 0}`
@@ -355,8 +387,10 @@ export class ScreenShare {
     if (stale()) return void (win.isDestroyed() || win.destroy())
     this.locked = false
     win.showInactive()
+    this.sourceId = source.id
     win.webContents.send('cap:start', { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform })
     warmInput()
+    watchCursorShape(true)
     this.lastCursor = ''
     clearInterval(this.cursorTimer)
     this.cursorTimer = setInterval(() => this.reportCursor(), 33)
@@ -372,6 +406,7 @@ export class ScreenShare {
     const d = screen.getAllDisplays().find((x) => String(x.id) === id)
     if (!source || !d || !this.win) return
     this.display = id
+    this.sourceId = source.id
     this.win.webContents.send('cap:switch', { sourceId: source.id, size: sizeOf(id) })
     // Only when the pointer is on another monitor: one already here stays put, so whoever is using it
     // (here, or through another remote tool like Parsec) isn't interrupted.
@@ -382,6 +417,7 @@ export class ScreenShare {
       const mid = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 }
       const phys = process.platform === 'win32' ? screen.dipToScreenPoint(mid) : mid
       moveCursorTo(phys.x, phys.y)
+      this.put = { ...mid, t: Date.now() }
     }
     this.announce()
   }
@@ -398,18 +434,66 @@ export class ScreenShare {
     const dip = { x: d.bounds.x + c(fx) * d.bounds.width, y: d.bounds.y + c(fy) * d.bounds.height }
     const phys = process.platform === 'win32' ? screen.dipToScreenPoint(dip) : dip
     moveCursorTo(phys.x, phys.y)
+    this.put = { ...dip, t: Date.now() }
+    // The viewer is driving again: back out of the picture.
+    if (this.hideWanted && !this.hidden) this.blank()
+  }
+
+  /** Windows' pointers blank, so the picture has none and the viewer's own pointer is the only one. */
+  private blank(): void {
+    if (!inputSupported || !this.win) return
+    if (!this.put) this.put = { ...screen.getCursorScreenPoint(), t: Date.now() }
+    if (this.hidden) return
+    this.hidden = true
+    setCursorHidden(true)
+    try {
+      fs.writeFileSync(this.blankMark, String(Date.now()))
+    } catch {
+      /* the folder is gone: the helper still puts the pointer back when it ends */
+    }
+    this.refreshCapture()
+    this.sayCursor()
+  }
+
+  private unblank(): void {
+    if (!this.hidden) return
+    this.hidden = false
+    setCursorHidden(false)
+    fs.rmSync(this.blankMark, { force: true })
+    this.refreshCapture()
+    this.sayCursor()
+  }
+
+  /**
+   * Capture again on the same monitor. Chromium keeps the pointer's picture for as long as its handle
+   * stays the same (WebRTC's MouseCursorMonitorWin), and blanking changes the picture, not the handle:
+   * a new capture reads it afresh. Once per change, a moment after it, so a quick back and forth costs one.
+   */
+  private refreshCapture(): void {
+    clearTimeout(this.refreshTimer)
+    this.refreshTimer = setTimeout(() => {
+      if (this.win && this.sourceId) this.win.webContents.send('cap:switch', { sourceId: this.sourceId, size: sizeOf(this.display) })
+    }, 60)
+  }
+
+  /** The next look sends the pointer whether or not it moved (its state changed). */
+  private sayCursor(): void {
+    this.lastCursor = ''
+    this.reportCursor()
   }
 
   private reportCursor(): void {
     const d = this.shared()
     if (!this.win || !d) return
     const p = screen.getCursorScreenPoint()
+    // Someone or something else moved it: show it, here and in the picture.
+    if (this.hidden && movedByOther({ at: p, put: this.put, now: Date.now() })) return this.unblank()
     const x = Math.round(((p.x - d.bounds.x) / d.bounds.width) * 1e4) / 1e4
     const y = Math.round(((p.y - d.bounds.y) / d.bounds.height) * 1e4) / 1e4
-    const key = `${x},${y}`
+    const key = `${x},${y},${this.shape},${this.hidden}`
     if (key === this.lastCursor) return
     this.lastCursor = key
-    this.link.send({ t: 'screenCursor', x, y })
+    this.link.send({ t: 'screenCursor', x, y, shape: this.shape, hidden: this.hidden })
   }
 
   /** `tellHub`: Stop pressed here. `byViewer`: Stop pressed on the viewer. Either way the next start asks again. */
@@ -423,6 +507,11 @@ export class ScreenShare {
     }
     clearInterval(this.cursorTimer)
     clearInterval(this.watchTimer)
+    this.hideWanted = false
+    this.unblank()
+    clearTimeout(this.refreshTimer)
+    this.put = null
+    watchCursorShape(false)
     this.guarded = null
     this.pads.reset()
     const w = this.win

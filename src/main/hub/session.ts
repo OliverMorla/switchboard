@@ -306,7 +306,7 @@ export class Session extends EventEmitter<SessionEvents> {
       this.state = 'exited'
       this.exitCode = 127
       this.emitOut(
-        `\r\n\x1b[38;2;232;135;93m  ${l.profile.command} isn't installed on this machine, or isn't on PATH.\x1b[0m\r\n` +
+        `\r\n\x1b[38;2;232;135;93m  ${l.profile.command} isn't installed on this computer, or isn't on PATH.\x1b[0m\r\n` +
           `\x1b[2m  Edit this line in Settings → Lines.\x1b[0m\r\n`
       )
       this.emit('changed')

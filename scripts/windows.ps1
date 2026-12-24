@@ -15,7 +15,7 @@ $dst = Join-Path $env:LOCALAPPDATA $Dest
 
 New-Item -ItemType Directory -Force $dst | Out-Null
 # /MIR keeps the mirror exact; excluded folders are neither copied nor deleted.
-robocopy $src $dst /MIR /XD node_modules out dist .git /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $src $dst /MIR /XD node_modules out dist .git .worktrees /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "Copying the source failed (robocopy exit $LASTEXITCODE)." }
 
 Push-Location $dst

@@ -8,9 +8,11 @@ import { toast, useStore } from '@/lib/store'
 import { BrowserModes } from './BrowserModes'
 import { AlwaysAsk, BrowserSites } from './BrowserSites'
 import { PauseIdleRow } from './SettingsMore'
-import { Row, Section, Switch } from './ui'
+import { AutoResumeRow, BrowserControlRow, DesktopControlRow, MaxLiveRow, PeerOpenRow } from './SettingRows'
+import { Row, Section, Switch, Group } from './ui'
 import { FindProjects } from './FindProjects'
-import { openGuide } from './SetupGuide'
+import { newer, openChromeSetup, openGuide } from '@/lib/guide'
+import { Tip } from './ui/tooltip'
 
 /**
  * Everything a new person needs to get going: the basics (Node, Git, Tailscale), each agent
@@ -54,15 +56,15 @@ export function SetupTab() {
   return (
     <Section
       title="Setup"
-      hint="Install the agents you want, sign in to each with your own account, and Switchboard connects them so they can hand work to each other. Installs open in a line so you can see and answer them."
+      hint="Install your agents and sign in to each. Installs run in a line, so you can watch and answer them."
     >
       <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <div className="min-w-[220px] flex-1">
-          <div className="text-[13px] font-medium text-chalk">Setup guide</div>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-fog">Six short steps: look, defaults, sidebar, alerts, microphone and this computer.</p>
+          <div className="text-ui font-medium text-chalk">Setup guide</div>
+          <p className="mt-0.5 text-meta leading-relaxed text-fog">The choices most people change, one step each. Skip any, and run it again anytime.</p>
         </div>
         <button className="btn btn-primary" onClick={() => openGuide()}>
-          Start
+          Run setup
         </button>
       </div>
 
@@ -71,61 +73,65 @@ export function SetupTab() {
           <RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> {busy ? 'Checking…' : 'Check again'}
         </button>
         {st && admin && updatable('local').length + updatable('wsl').length > 0 && (
-          <button className="btn flex-none whitespace-nowrap" onClick={() => void updateAll()} title="Runs each installed agent's update in a line you can watch">
-            <ArrowUpCircle size={14} /> Update all agents
-          </button>
+          <Tip label="Update every installed agent, in a line you can watch">
+            <button className="btn flex-none whitespace-nowrap" onClick={() => void updateAll()}>
+              <ArrowUpCircle size={14} /> Update all agents
+            </button>
+          </Tip>
         )}
-        {st && <span className="text-[12px] text-smoke">{missing ? `${st.agents.length - missing} of ${st.agents.length} agents installed` : 'Every agent is installed'}</span>}
+        {st && <span className="text-meta text-smoke">{missing ? `${st.agents.length - missing} of ${st.agents.length} agents installed` : 'Every agent is installed'}</span>}
       </div>
 
       {!st ? (
-        <div className="flex items-center gap-2 py-10 text-[13px] text-fog">
+        <div className="flex items-center gap-2 py-10 text-ui text-fog">
           <Loader2 size={15} className="animate-spin" /> Looking for installed tools{info?.platform === 'win32' ? ' (and in WSL)' : ''}…
         </div>
       ) : (
         <div className="space-y-8">
-          <Group title="Basics" hint="Agents install through these. Tailscale is what lets your phone and other computers reach this one.">
+          <Part title="Basics" hint="Agents install through these. Tailscale lets your phone and other computers reach this one.">
             {st.basics.map((b) => (
               <ToolRow key={b.id} name={b.name} local={b.local} wsl={b.wsl} wslAvailable={st.wslAvailable}>
                 {(!b.local || (st.wslAvailable && b.wsl === null && b.id !== 'tailscale')) && (
                   <>
                     {!b.local && b.install && <InstallBtn onClick={() => void run('basic', b.id, 'local')} label={st.wslAvailable ? 'Windows' : undefined} />}
                     {st.wslAvailable && b.wsl === null && b.id !== 'tailscale' && <InstallBtn onClick={() => void run('basic', b.id, 'wsl')} label="WSL" />}
-                    <button className="icon-btn" title="Website" onClick={() => openOutside(b.url)}>
-                      <ExternalLink size={14} />
-                    </button>
+                    <Tip label="Website">
+                      <button className="icon-btn" aria-label="Website" onClick={() => openOutside(b.url)}>
+                        <ExternalLink size={14} />
+                      </button>
+                    </Tip>
                   </>
                 )}
               </ToolRow>
             ))}
-          </Group>
+          </Part>
 
-          <Group title="Agents" hint="Each one signs in with its own account, through its own sign-in. Switchboard never sees or stores your logins.">
+          <Part title="Agents" hint="Each signs in with its own account. Switchboard never sees or stores your logins.">
             {st.agents.map((a) => (
               <AgentRow key={a.id} a={a} wslAvailable={st.wslAvailable} platform={st.platform} run={run} onAccount={() => void scan()} />
             ))}
-          </Group>
+          </Part>
 
-          <Group title="Projects" hint="Find the projects already on this computer, wherever they are, and pick the ones to open lines in. You can do this later in Settings → Projects.">
+          <Part title="Projects" hint="Find the projects on this computer and pick the ones to open lines in. Or do it later in Settings → Projects.">
             <FindProjects />
-          </Group>
+          </Part>
 
-          <Group title="Working together" hint="How agents reach each other. Typing @codex in a Claude line, or asking Claude to “hand this to codex”, goes through here.">
-            <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-              <Row label="Connect agents to each other" hint="Gives Claude, Codex, OpenCode and Gemini lines Switchboard's tools (message, ask, hand off) for that launch only. Your own agent configs aren't touched.">
+          <Part title="Working together" hint="How agents reach each other, like typing @codex in a Claude line.">
+      <Group>
+              <Row label="Connect agents to each other" hint="Lets Claude, Codex, OpenCode and Gemini lines message, ask and hand off to each other. Your own agent configs aren't changed.">
                 <Switch on={!!o?.mcp} disabled={!admin} onChange={(v) => hub.setOptions({ mcp: v })} />
               </Row>
-              <Row label="Catch @agent in a line" hint="Type “@codex fix the test” at the start of any agent's prompt and press Enter: it goes to codex with this line's recent context, instead of to the agent you're in.">
+              <Row label="Catch @agent in a line" hint="Start a prompt with “@codex fix the test” and it goes to codex, with this line's recent context.">
                 <Switch on={!!o?.catchMentions} disabled={!admin} onChange={(v) => hub.setOptions({ catchMentions: v })} />
               </Row>
-              <Row label="Hand over when quota runs out" hint="Continue in the next account or agent without asking. Off: you get a one-tap button instead.">
+              <Row label="Hand over when quota runs out" hint="Move on to the next account or agent without asking. Off: you get a button instead.">
                 <Switch on={!!o?.autoContinue} disabled={!admin} onChange={(v) => hub.setOptions({ autoContinue: v })} />
               </Row>
-              <Row label="…already when it's close" hint="Also hand over (or offer to) when an agent warns it's at 85–95% of its limit, so work never stops mid-step.">
+              <Row label="…or when it's close" hint="Also hand over (or offer to) when an agent warns it's at 85–95% of its limit, so work doesn't stop mid-step.">
                 <Switch on={!!o?.handoffOnWarn} disabled={!admin} onChange={(v) => hub.setOptions({ handoffOnWarn: v })} />
               </Row>
-            </div>
-          </Group>
+            </Group>
+          </Part>
 
           <ComputerUse st={st} admin={admin} onChange={() => void scan()} />
 
@@ -134,39 +140,24 @@ export function SetupTab() {
           <LocalModels st={st} onChange={() => void scan()} />
           <RemoteModels />
 
-          <Group title="Performance" hint="Lines you're not looking at cost almost nothing: their screens aren't drawn and output is batched. A cap keeps a small PC responsive.">
-            <div className="space-y-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-              <Row label="Start lines again after a restart" hint="Off: lines that were running come back paused, and each one starts when you open it or a message reaches it. On: they all start again, one at a time. Off is lighter on a computer that just booted.">
-                <Switch on={o?.autoResume ?? false} disabled={!admin} onChange={(v) => hub.setOptions({ autoResume: v })} />
-              </Row>
+          <Part title="Performance" hint="Lines you're not looking at cost almost nothing: their screens aren't drawn and output is batched. A cap keeps a small PC responsive.">
+      <Group>
+              <AutoResumeRow />
               <PauseIdleRow />
-              <Row label="Most lines running at once" hint={o?.maxLive ? `${o.maxLive} lines; new ones wait until you end one.` : 'No limit.'}>
-                <select
-                  className="field !h-8 !w-32"
-                  value={o?.maxLive ?? 0}
-                  disabled={!admin}
-                  onChange={(e) => hub.setOptions({ maxLive: Number(e.target.value) })}
-                >
-                  {[0, 4, 6, 8, 12, 16].map((n) => (
-                    <option key={n} value={n}>
-                      {n ? n : 'No limit'}
-                    </option>
-                  ))}
-                </select>
-              </Row>
-            </div>
-          </Group>
+              <MaxLiveRow />
+            </Group>
+          </Part>
         </div>
       )}
     </Section>
   )
 }
 
-function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-[13px] font-medium text-chalk">{title}</div>
-      {hint && <p className="mb-3 max-w-[560px] text-[12px] leading-relaxed text-smoke">{hint}</p>}
+      <h3 className="text-title font-semibold tracking-[-0.01em] text-chalk">{title}</h3>
+      {hint && <p className="mt-1 mb-4 max-w-[65ch] text-meta text-pretty text-fog">{hint}</p>}
       <div className="space-y-2">{children}</div>
     </div>
   )
@@ -175,7 +166,7 @@ function Group({ title, hint, children }: { title: string; hint?: string; childr
 function Found({ v, where }: { v: string | null | undefined; where?: string }) {
   if (v === undefined) return null
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success-ink' : 'bg-raise-2 text-smoke'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-tag ${v ? 'bg-success/12 text-success-ink' : 'bg-raise-2 text-smoke'}`}>
       {v ? <Check size={11} /> : null}
       {v ? (where ?? 'Installed') : where ? `${where} · not installed` : 'Not installed'}
       {v ? <span className="font-[family-name:var(--font-term)]">{v}</span> : null}
@@ -187,7 +178,7 @@ function Found({ v, where }: { v: string | null | undefined; where?: string }) {
 function SignedIn({ v, where }: { v: boolean | null | undefined; where?: string }) {
   if (v === undefined || v === null) return null
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${v ? 'bg-success/12 text-success-ink' : 'bg-flame/12 text-flame-ink'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-tag ${v ? 'bg-success/12 text-success-ink' : 'bg-flame/12 text-flame-ink'}`}>
       {v ? <Check size={11} /> : null}
       {v ? 'Signed in' : 'Not signed in'}
       {where ? ` · ${where}` : ''}
@@ -198,7 +189,7 @@ function SignedIn({ v, where }: { v: boolean | null | undefined; where?: string 
 function ToolRow({ name, local, wsl, wslAvailable, children }: { name: string; local: string | null; wsl?: string | null; wslAvailable: boolean; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-2.5 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-      <span className="min-w-[110px] text-[13px] text-chalk">{name}</span>
+      <span className="min-w-[110px] text-ui text-chalk">{name}</span>
       <div className="flex flex-1 flex-wrap gap-1.5">
         <Found v={local} where={wslAvailable ? 'Windows' : undefined} />
         {wslAvailable && <Found v={wsl} where="WSL" />}
@@ -254,10 +245,10 @@ function AgentRow({
       <div className="flex flex-wrap items-center gap-3">
         <span className="agent-dot h-2 w-2 flex-none rounded-full" style={{ background: a.color }} />
         <div className="min-w-[140px] flex-1">
-          <div className="text-[13px] text-chalk">
-            {a.name} <span className="text-[11.5px] text-smoke">@{a.id}</span>
+          <div className="text-ui text-chalk">
+            {a.name} <span className="text-meta text-smoke">@{a.id}</span>
           </div>
-          {a.strengths?.length ? <div className="text-[11.5px] text-smoke">{a.strengths.join(' · ')}</div> : null}
+          {a.strengths?.length ? <div className="text-meta text-smoke">{a.strengths.join(' · ')}</div> : null}
         </div>
         <div className="flex flex-wrap gap-1.5">
           <Found v={a.local} where={wslAvailable ? 'Windows' : undefined} />
@@ -270,14 +261,18 @@ function AgentRow({
         {!a.local && canWin && <InstallBtn onClick={() => void run('install', a.id, 'local')} label={wslAvailable ? 'Windows' : undefined} />}
         {wslAvailable && a.wsl === null && a.install?.linux && <InstallBtn onClick={() => void run('install', a.id, 'wsl')} label="WSL" />}
         {a.local && canUpdate(a, 'local', platform) && (
-          <button className="btn !h-8" onClick={() => void run('update', a.id, 'local')} title={`Get the newest ${a.name}${a.update ? ` (${a.update})` : ' (runs its installer again)'}`}>
-            <ArrowUpCircle size={13} /> Update{wslAvailable ? ' (Windows)' : ''}
-          </button>
+          <Tip label={`Update ${a.name}${a.update ? ` (${a.update})` : ' (runs its installer again)'}`}>
+            <button className="btn !h-8" onClick={() => void run('update', a.id, 'local')}>
+              <ArrowUpCircle size={13} /> Update{wslAvailable ? ' (Windows)' : ''}
+            </button>
+          </Tip>
         )}
         {wslAvailable && a.wsl && canUpdate(a, 'wsl', platform) && (
-          <button className="btn !h-8" onClick={() => void run('update', a.id, 'wsl')} title={`Get the newest ${a.name} in WSL`}>
-            <ArrowUpCircle size={13} /> Update (WSL)
-          </button>
+          <Tip label={`Update ${a.name} in WSL`}>
+            <button className="btn !h-8" onClick={() => void run('update', a.id, 'wsl')}>
+              <ArrowUpCircle size={13} /> Update (WSL)
+            </button>
+          </Tip>
         )}
         {installed && (
           <button className="btn !h-8" onClick={() => void run('login', a.id, where)}>
@@ -285,27 +280,31 @@ function AgentRow({
           </button>
         )}
         {installed && a.configEnv && (
-          <button className="btn btn-ghost !h-8" onClick={() => void addAccount()} title="A second account with its own sign-in, used first when this one runs out of quota">
-            <UserPlus size={13} /> Add account
-          </button>
+          <Tip label="A second account, used when this one runs out of quota">
+            <button className="btn btn-ghost !h-8" onClick={() => void addAccount()}>
+              <UserPlus size={13} /> Add account
+            </button>
+          </Tip>
         )}
         {a.install?.url && (
-          <button className="icon-btn" title="Docs" onClick={() => openOutside(a.install!.url!)}>
-            <ExternalLink size={14} />
-          </button>
+          <Tip label="Docs">
+            <button className="icon-btn" aria-label="Docs" onClick={() => openOutside(a.install!.url!)}>
+              <ExternalLink size={14} />
+            </button>
+          </Tip>
         )}
         {a.accounts.map((acc) => (
-          <button
-            key={acc.profileId}
-            className="chip"
-            title={acc.signedIn === false ? 'Not signed in yet. Click to sign in.' : acc.signedIn ? 'Signed in. Click to sign in again.' : 'Sign in to this account'}
-            onClick={() => void run('login', a.id, where, acc.profileId)}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${acc.signedIn ? 'bg-success' : acc.signedIn === false ? 'bg-flame' : 'bg-smoke'}`} />
-            {acc.name}
-          </button>
+          <Tip key={acc.profileId} label={acc.signedIn === false ? 'Not signed in yet. Click to sign in.' : acc.signedIn ? 'Signed in. Click to sign in again.' : 'Sign in to this account'}>
+            <button
+              className="chip"
+              onClick={() => void run('login', a.id, where, acc.profileId)}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${acc.signedIn ? 'bg-success' : acc.signedIn === false ? 'bg-flame' : 'bg-smoke'}`} />
+              {acc.name}
+            </button>
+          </Tip>
         ))}
-        {installed && !a.mcp && <span className="text-[11px] text-smoke">Reaches other agents through the sb command</span>}
+        {installed && !a.mcp && <span className="text-tag text-smoke">Reaches other agents through the sb command</span>}
       </div>
     </div>
   )
@@ -317,7 +316,7 @@ const CHROME_PRESETS: { id: string; name: string; command: string; args: string[
     name: 'Your Chrome (Playwright extension)',
     command: 'npx',
     args: ['-y', '@playwright/mcp@latest', '--extension'],
-    hint: 'Drives the tabs in the Chrome or Edge you already use, signed in, not a separate bot browser. Install the Playwright MCP Bridge extension in that profile and approve the first connection.',
+    hint: 'Uses the Chrome or Edge you’re signed in to, not a separate browser. Install the Playwright MCP Bridge extension there and approve the first connection.',
     link: { label: 'Get the extension', url: 'https://chromewebstore.google.com/detail/playwright-mcp-bridge/mmlmfjhmonkocbjadbfplnigmagldckm' }
   },
   {
@@ -325,7 +324,7 @@ const CHROME_PRESETS: { id: string; name: string; command: string; args: string[
     name: 'Your Chrome (DevTools auto-connect)',
     command: 'npx',
     args: ['-y', 'chrome-devtools-mcp@latest', '--autoConnect', '--no-usage-statistics'],
-    hint: 'Google’s own: connects to your running Chrome 144+ after you turn on remote debugging at chrome://inspect/#remote-debugging. Chrome asks you to allow each connection. Good for debugging pages (console, network, performance).',
+    hint: 'Google’s own, for Chrome 144+. Turn on remote debugging at chrome://inspect/#remote-debugging; Chrome asks before each connection. Good for debugging pages.',
     link: { label: 'How to turn it on', url: 'https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect' }
   }
 ]
@@ -340,9 +339,9 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
     setTimeout(onChange, 300)
   }
   return (
-    <Group
+    <Part
       title="Your browser and screen"
-      hint="Let agents use the Chrome you’re already signed in to, and see and click on your screen like a person would. Any agent can, through the same tools."
+      hint="Let agents use your signed-in Chrome, and see and click on your screen. Any agent can, through the same tools."
     >
       {CHROME_PRESETS.map((p) => {
         const on = st.tools.some((t) => t.id === p.id)
@@ -350,41 +349,25 @@ function ComputerUse({ st, admin, onChange }: { st: SetupState; admin: boolean; 
           <div key={p.id} className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
             <Globe size={14} className="text-fog" />
             <div className="min-w-[200px] flex-1">
-              <div className="text-[13px] text-chalk">{p.name}</div>
-              <div className="text-[11.5px] leading-relaxed text-smoke">{p.hint}</div>
+              <div className="text-ui text-chalk">{p.name}</div>
+              <div className="text-meta leading-relaxed text-smoke">{p.hint}</div>
             </div>
             <button className="btn btn-ghost !h-8" onClick={() => openOutside(p.link.url)}>
               <ExternalLink size={13} /> {p.link.label}
             </button>
             <button className="btn !h-8" disabled={!admin || on} onClick={() => add(p)}>
-              {on ? <Check size={13} /> : <Plus size={13} />} {on ? 'Shared' : 'Give to all agents'}
+              {on ? <Check size={13} /> : <Plus size={13} />} {on ? 'Shared' : 'Share with all agents'}
             </button>
           </div>
         )
       })}
-      <div className="rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-        <Row
-          label="Let agents see and use the screen"
-          hint={
-            st.platform === 'win32'
-              ? 'Agents use apps in the background through their controls (switchboard_app_*): no mouse, keys or window brought to the front, so you keep working. For apps that show nothing to them, a screenshot and clicks at a spot, which do take over. Every action is in Activity; Stop all ends it.'
-              : 'Screenshots work here; clicking and typing work on Windows hubs for now.'
-          }
-        >
-          <Switch on={!!info?.options.desktopControl} disabled={!admin} onChange={(v) => hub.setOptions({ desktopControl: v })} />
-        </Row>
-      </div>
+      <Group>
+        <DesktopControlRow />
+        <PeerOpenRow />
+      </Group>
       {info?.browser && <ChromeExtension admin={admin} />}
-    </Group>
+    </Part>
   )
-}
-
-/** `a` is a later version than `b` (0.6.1 > 0.6.0 > 0.5.12). */
-const newer = (a: string, b: string): boolean => {
-  const x = a.split('.').map(Number)
-  const y = b.split('.').map(Number)
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
-  return false
 }
 
 const clock = (ms: number): string => {
@@ -417,13 +400,8 @@ function ChromeExtension({ admin }: { admin: boolean }) {
   }
   return (
     <div className="flex flex-col gap-4 rounded-[12px] bg-raise/60 p-4 shadow-[inset_0_0_0_1px_var(--color-rail)]">
-      <Row
-        label="Let agents use Chrome"
-        hint="With the Switchboard extension, agents read and use pages in their own tab group of the Chrome you’re signed in to, also while it’s minimized. You allow each site once per line, or all of them below; a bar on the page says who is driving and has a Stop button, and every action is in Activity."
-      >
-        <Switch label="Let agents use Chrome" on={!!info?.options.browserControl} disabled={!admin} onChange={(v) => hub.setOptions({ browserControl: v })} />
-      </Row>
-      <p className="flex items-center gap-2 text-[13px] text-fog" role="status">
+      <BrowserControlRow />
+      <p className="flex items-center gap-2 text-ui text-fog" role="status">
         <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${b.connected ? 'bg-success' : 'bg-rail-2'}`} />
         {b.connected
           ? `Connected: ${new Intl.ListFormat(undefined, { type: 'conjunction' }).format(b.browsers.filter((x) => x.connected).map((x) => x.name))}`
@@ -432,17 +410,12 @@ function ChromeExtension({ admin }: { admin: boolean }) {
             : 'No browser paired yet.'}
       </p>
       {!b.browsers.length && (
-        <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px] leading-relaxed text-fog">
-          <li>In Chrome, open chrome://extensions and turn on Developer mode.</li>
-          <li className="min-w-0">
-            Choose Load unpacked and pick this folder:{' '}
-            <span className="font-[family-name:var(--font-term)] text-[12px] break-all text-chalk">{b.folder}</span>{' '}
-            <button className="btn btn-ghost !h-7 !px-2 align-middle" onClick={copy}>
-              {copied ? <Check size={13} /> : null} {copied ? 'Copied' : 'Copy'}
-            </button>
-          </li>
-          <li>Press Pair a browser, then type the code into the extension’s popup.</li>
-        </ol>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="min-w-0 flex-[1_1_16rem] text-ui leading-relaxed text-fog">Three steps in Chrome: open its extensions page, load the folder, then type a code.</span>
+          <button className="btn btn-primary !h-8" disabled={!admin} onClick={openChromeSetup}>
+            Install the extension
+          </button>
+        </div>
       )}
       {b.browsers.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label="Paired browsers">
@@ -451,18 +424,18 @@ function ChromeExtension({ admin }: { admin: boolean }) {
               <div className="flex items-center gap-3">
                 <Globe size={14} className="flex-none text-fog" aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] text-chalk">
+                  <div className="truncate text-ui text-chalk">
                     {x.name}
                     {x.email ? <span className="text-fog"> · {x.email}</span> : null}
                   </div>
-                  <div className="text-[12px] text-fog">
+                  <div className="text-meta text-fog">
                     {x.connected ? 'Connected' : 'Not connected'}, paired {new Date(x.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
                     {x.dir ? ` · ${x.dir}` : ''}
                     {x.connected && x.ext ? ` · extension ${x.ext}` : ''}
                   </div>
-                  {!x.connected && x.reason ? <div className="text-[12px] text-fog">{x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}.</div> : null}
+                  {!x.connected && x.reason ? <div className="text-meta text-fog">{x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}.</div> : null}
                   {x.connected && x.ext && b.latest && newer(b.latest, x.ext) ? (
-                    <div className="text-[12px] text-chalk" role="status">
+                    <div className="text-meta text-chalk" role="status">
                       {newer(x.ext, '0.6.0')
                         ? `Updating to extension ${b.latest}: it loads by itself once no agent is using this profile.`
                         : `Extension ${b.latest} is ready. In Chrome, open chrome://extensions and press Reload on Switchboard once; from then on it updates by itself.`}
@@ -481,14 +454,14 @@ function ChromeExtension({ admin }: { admin: boolean }) {
       )}
       {b.browsers.length > 0 && b.folder && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] text-fog">Extension folder{b.latest ? ` (version ${b.latest})` : ''}: Chrome loads Switchboard’s extension from here, and Switchboard’s updates replace it.</span>
+          <span className="text-ui text-fog">Extension folder{b.latest ? ` (version ${b.latest})` : ''}: Chrome loads Switchboard’s extension from here, and Switchboard’s updates replace it.</span>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 font-[family-name:var(--font-term)] text-[12px] break-all text-chalk">{b.folder}</span>
+            <span className="min-w-0 font-[family-name:var(--font-term)] text-meta break-all text-chalk">{b.folder}</span>
             <button className="btn btn-ghost !h-7 !px-2" onClick={copy}>
               {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
             </button>
             {opensHere() && (
-              <button className="btn btn-ghost !h-7 !px-2" onClick={() => void desktop!.openPath(b.folder!)}>
+              <button className="btn btn-ghost !h-7 !px-2" onClick={() => void desktop!.chromeExtension('reveal').then((e) => e && toast(e, 'error'))}>
                 <FolderOpen size={13} /> Open folder
               </button>
             )}
@@ -499,10 +472,10 @@ function ChromeExtension({ admin }: { admin: boolean }) {
       <div aria-live="polite">
         {pairing ? (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-[10px] bg-raise-2/60 px-4 py-3">
-            <span className="font-[family-name:var(--font-term)] text-[28px] leading-none font-medium tracking-[0.18em] text-chalk" aria-label={`Pairing code ${pairing.code.split('').join(' ')}`}>
+            <span className="font-[family-name:var(--font-term)] text-display leading-none font-medium tracking-[0.18em] text-chalk" aria-label={`Pairing code ${pairing.code.split('').join(' ')}`}>
               {pairing.code}
             </span>
-            <span className="min-w-[180px] flex-1 text-[13px] leading-snug text-fog">Type this code into the Switchboard extension’s popup in Chrome. It works for {clock(pairing.until - now)}.</span>
+            <span className="min-w-[180px] flex-1 text-ui leading-snug text-fog">Type this code into the Switchboard extension’s popup in Chrome. It works for {clock(pairing.until - now)}.</span>
             <button className="btn !h-8" onClick={() => hub.browserPair('cancel')}>
               Cancel
             </button>
@@ -525,16 +498,16 @@ function SharedTools({ st, admin, onChange }: { st: SetupState; admin: boolean; 
     setTimeout(onChange, 300)
   }
   return (
-    <Group
+    <Part
       title="Shared tools"
-      hint="MCP servers every agent can use, like image generation through Codex or video through Google. Pick which agents get each one; an agent that already has it in its own config doesn't need a second copy."
+      hint="MCP servers every agent can use, like image or video generation. Pick which agents get each one."
     >
       {st.tools.map((t) => (
         <div key={t.id} className="rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <div className="flex items-center gap-2">
-            <Share2 size={13} className="text-flame" />
-            <span className="text-[13px] text-chalk">{t.name}</span>
-            <span className="truncate font-[family-name:var(--font-term)] text-[11px] text-smoke">
+            <Share2 size={13} className="flex-none text-flame" />
+            <span className="flex-none text-ui text-chalk">{t.name}</span>
+            <span className="min-w-0 truncate font-[family-name:var(--font-term)] text-tag text-fog" title={`${t.command} ${t.args.join(' ')}`}>
               {t.command} {t.args.join(' ')}
               {t.where === 'wsl' ? ' (WSL)' : ''}
             </span>
@@ -561,8 +534,8 @@ function SharedTools({ st, admin, onChange }: { st: SetupState; admin: boolean; 
       {st.suggestions.map((t) => (
         <div key={t.id} className="flex flex-wrap items-center gap-3 rounded-[11px] border border-dashed border-rail-2 px-4 py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] text-chalk">{t.name}</div>
-            <div className="truncate font-[family-name:var(--font-term)] text-[11px] text-smoke">
+            <div className="text-ui text-chalk">{t.name}</div>
+            <div className="truncate font-[family-name:var(--font-term)] text-tag text-smoke">
               Found in Claude Code{t.where === 'wsl' ? ' (WSL)' : ''} · {t.command} {t.args.join(' ')}
             </div>
           </div>
@@ -583,11 +556,11 @@ function SharedTools({ st, admin, onChange }: { st: SetupState; admin: boolean; 
         </div>
       ))}
       {!st.tools.length && !st.suggestions.length && (
-        <p className="text-[12.5px] text-smoke">
+        <p className="text-ui text-smoke">
           No shared tools yet. Add an MCP server to Claude Code (<code className="font-[family-name:var(--font-term)] text-fog">claude mcp add …</code>), then press Check again to share it with the others.
         </p>
       )}
-    </Group>
+    </Part>
   )
 }
 
@@ -600,15 +573,15 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
     onChange()
   }
   return (
-    <Group
+    <Part
       title="Local models"
-      hint="Open-weight models on your own GPU, through OpenCode: private, no quota, and fewer refusals. OpenCode finds LM Studio and Ollama on their usual ports; pick the model with /models in an OpenCode line."
+      hint="Open-weight models on your own GPU, through OpenCode: private, no quota, fewer refusals. Pick one with /models in an OpenCode line."
     >
       <div className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <Cpu size={14} className="text-fog" />
         <div className="min-w-[160px] flex-1">
-          <div className="text-[13px] text-chalk">LM Studio</div>
-          <div className="text-[11.5px] text-smoke">
+          <div className="text-ui text-chalk">LM Studio</div>
+          <div className="text-meta text-smoke">
             {!lm.installed ? 'Not installed. Easiest way to browse, download and run models.' : lm.running ? `Serving ${lm.models.length} model${lm.models.length === 1 ? '' : 's'} at ${lm.url}` : 'Installed, server off. Models only load while it runs.'}
           </div>
         </div>
@@ -629,8 +602,8 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
       <div className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
         <Cpu size={14} className="text-fog" />
         <div className="min-w-[160px] flex-1">
-          <div className="text-[13px] text-chalk">Ollama</div>
-          <div className="text-[11.5px] text-smoke">
+          <div className="text-ui text-chalk">Ollama</div>
+          <div className="text-meta text-smoke">
             {!ol.installed ? 'Not installed. Lighter: no window, unloads idle models on its own.' : ol.running ? `Running, ${ol.models.length} model${ol.models.length === 1 ? '' : 's'}` : 'Installed, not running.'}
           </div>
         </div>
@@ -643,16 +616,16 @@ function LocalModels({ st, onChange }: { st: SetupState; onChange: () => void })
       {(lm.models.length > 0 || ol.models.length > 0) && (
         <div className="flex flex-wrap gap-1.5 pl-1">
           {[...lm.models.map((m) => `lmstudio/${m}`), ...ol.models.map((m) => `ollama/${m}`)].slice(0, 12).map((m) => (
-            <span key={m} className="chip font-[family-name:var(--font-term)] !text-[11px]">
+            <span key={m} className="chip font-[family-name:var(--font-term)] !text-tag">
               {m}
             </span>
           ))}
         </div>
       )}
       {st.wslAvailable && (lm.running || ol.running) && (
-        <p className="text-[11.5px] leading-relaxed text-smoke">OpenCode inside WSL reaches these only with WSL’s mirrored networking on (networkingMode=mirrored in .wslconfig), or by serving on your local network.</p>
+        <p className="text-meta leading-relaxed text-smoke">OpenCode inside WSL reaches these only with WSL’s mirrored networking on (networkingMode=mirrored in .wslconfig), or by serving on your local network.</p>
       )}
-    </Group>
+    </Part>
   )
 }
 
@@ -727,9 +700,9 @@ function RemoteModels() {
     )
 
   return (
-    <Group
-      title="Models on other machines"
-      hint="Use a model that runs on another computer on your tailnet, like LM Studio on a Mac Studio or Ollama on a desktop that’s always on. Add one and the rest of that server’s models are listed too, each as an agent other agents can ask for reviews or hand work to. Share the server on your tailnet first (tailscale serve), never on the internet."
+    <Part
+      title="Models on other computers"
+      hint="Use a model running on another computer on your tailnet, like LM Studio on a Mac Studio. Add one and the rest of that server’s models show up too, each as an agent others can ask or hand work to. Share the server on your tailnet only (tailscale serve), never on the internet."
     >
       {remotes.map((p) => {
         const all = served[p.remote!.url]
@@ -740,10 +713,10 @@ function RemoteModels() {
         <div key={p.id} className="flex flex-wrap items-center gap-3 rounded-[11px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail)]">
           <Server size={14} className="text-fog" />
           <div className="min-w-[160px] flex-1">
-            <div className="text-[13px] text-chalk">
+            <div className="text-ui text-chalk">
               {p.name} <span className="text-fog">@{p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}</span>
             </div>
-            <div className="truncate font-[family-name:var(--font-term)] text-[11.5px] text-smoke" title={p.remote!.url}>
+            <div className="truncate font-[family-name:var(--font-term)] text-meta text-smoke" title={p.remote!.url}>
               {p.remote!.title ?? p.remote!.model} · {p.remote!.label ?? p.remote!.url}
               {p.remote!.context ? ` · ${Math.round(p.remote!.context / 1024)}k context` : ''}
               {loading === p.id ? ' · loading…' : now?.loaded ? ' · loaded' : now?.loaded === false ? ' · not loaded' : all && !now ? ' · not there anymore' : ''}
@@ -758,12 +731,14 @@ function RemoteModels() {
               <Play size={13} /> Open
             </button>
           )}
-          <button className="icon-btn" aria-label={`Remove ${p.name}`} title="Remove" disabled={!me?.admin} onClick={() => remove(p.id)}>
-            <Trash2 size={14} />
-          </button>
+          <Tip label="Remove">
+            <button className="icon-btn" aria-label={`Remove ${p.name}`} disabled={!me?.admin} onClick={() => remove(p.id)}>
+              <Trash2 size={14} />
+            </button>
+          </Tip>
           {swap === p.id && (
             <div className="flex w-full flex-wrap items-center gap-2 border-t border-rail pt-3" role="alert">
-              <p className="min-w-[200px] flex-1 text-[12.5px] leading-relaxed text-fog">
+              <p className="min-w-[200px] flex-1 text-body text-pretty text-fog">
                 This unloads {out.map((m) => m.name).join(' and ')} on {p.remote!.label ?? 'that computer'} first, for everything that uses it
                 {using.length ? `, ${using.map((s) => `@${s.name}`).join(' and ')} included` : ''}. Loading takes a minute or so.
               </p>
@@ -794,8 +769,8 @@ function RemoteModels() {
           </button>
         </div>
         {probe && (
-          <div className="grid gap-2 sm:grid-cols-[1fr_140px_130px_auto] sm:items-end">
-            <label className="space-y-1 text-[11.5px] text-smoke">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_140px_130px_auto] sm:items-end">
+            <label className="space-y-1 text-meta text-smoke">
               <span>Model on {probe.label ?? 'that server'}</span>
               <select className="field w-full" value={model} onChange={(e) => (setModel(e.target.value), setContext(probe.models.find((m) => m.id === e.target.value)?.context ?? context))}>
                 {probe.models.map((m) => (
@@ -806,11 +781,11 @@ function RemoteModels() {
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-[11.5px] text-smoke">
+            <label className="space-y-1 text-meta text-smoke">
               <span>Call sign</span>
               <input className="field w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="qwen" />
             </label>
-            <label className="space-y-1 text-[11.5px] text-smoke">
+            <label className="space-y-1 text-meta text-smoke">
               <span>Context</span>
               <select className="field w-full" value={context} onChange={(e) => setContext(Number(e.target.value))}>
                 {[16384, 32768, 65536, 131072, 262144].map((n) => (
@@ -825,8 +800,8 @@ function RemoteModels() {
             </button>
           </div>
         )}
-        {probe && <p className="text-[11.5px] leading-relaxed text-smoke">Context should match what the server loads the model with; more than that and long chats get cut off there.</p>}
+        {probe && <p className="text-meta leading-relaxed text-smoke">Context should match what the server loads the model with; more than that and long chats get cut off there.</p>}
       </div>
-    </Group>
+    </Part>
   )
 }

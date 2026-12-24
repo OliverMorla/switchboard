@@ -145,14 +145,14 @@ export type HomeRoutesDecision =
 export function decideHomeRoutes(i: HomeRoutesInput): HomeRoutesDecision {
   if (!i.enabled) return { do: 'none', why: 'Off.' }
   if (i.router) return { do: 'none', why: 'This computer shares a network with the others, so its setting is left alone.' }
-  if (!i.subnets.length) return { do: 'none', why: 'None of your machines shares a network through Tailscale.' }
+  if (!i.subnets.length) return { do: 'none', why: 'None of your devices shares a network through Tailscale.' }
   if (i.current === undefined) return { do: 'none', why: 'Couldn’t read Tailscale’s setting.' }
   if (i.lastSet !== undefined && i.current !== i.lastSet) return { do: 'release', why: `Changed in Tailscale by hand (now ${i.current ? 'on' : 'off'}), so Switchboard stopped switching it.` }
   // Same addresses as home but another gateway: a café or hotel that happens to use them.
   const sameNetwork = !!i.here && !(i.homeGatewayMac && i.gatewayMac && i.homeGatewayMac !== i.gatewayMac)
   const atHome = sameNetwork
   const want = !atHome
-  const why = atHome ? `At home on ${i.here!.subnet}: home routes off, so this computer talks to your machines directly.` : i.here ? `On a network that uses ${i.here.subnet} but isn’t home (another router): home routes on.` : 'Away from home: home routes on, so your home network is reachable.'
+  const why = atHome ? `At home on ${i.here!.subnet}: home routes off, so this computer talks to your devices directly.` : i.here ? `On a network that uses ${i.here.subnet} but isn’t home (another router): home routes on.` : 'Away from home: home routes on, so your home network is reachable.'
   const remember = atHome && !i.homeGatewayMac && i.gatewayMac ? i.gatewayMac : undefined
   if (i.current === want) return { do: 'none', why, atHome, ...(remember ? { remember } : {}) }
   return { do: 'set', value: want, why, atHome, ...(remember ? { remember } : {}) }

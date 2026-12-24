@@ -5,6 +5,7 @@ import { earKind } from '@/lib/voice'
 import { MicPicker } from './MicPicker'
 import { VoiceOptions } from './phone/VoiceOptions'
 import { Section } from './ui'
+import { WakeSettings } from './Wake'
 
 /** Settings → Voice: how replies sound here, and the server that turns recordings into text. */
 export function VoiceTab() {
@@ -20,7 +21,7 @@ export function VoiceTab() {
   const save = (): void => {
     hub.setOptions({ voice: { ...(moved && { url: url.trim() }), ...(model.trim() !== v.model && { model: model.trim() }), ...(key && { key: key.trim() }) } })
     setKey('')
-    toast('Saved.')
+    toast('Saved')
   }
   return (
     <>
@@ -29,7 +30,8 @@ export function VoiceTab() {
           <MicPicker />
         </div>
       </Section>
-      <Section title="Reading aloud" hint="How voice mode and “Read aloud” sound on this device, with the voices it already has.">
+      <WakeSettings />
+      <Section title="Reading aloud" hint="How voice mode and “Read aloud” sound on this device, using its own voices.">
         <div className="max-w-[420px]">
           <VoiceOptions />
         </div>
@@ -57,20 +59,20 @@ export function VoiceTab() {
             <Field id="voice-url" label="Server" value={url} onChange={setUrl} placeholder="https://api.openai.com/v1" />
             <Field id="voice-key" label="API key" type="password" value={key} onChange={setKey} placeholder={v.hasKey && !moved ? 'Saved. Type to replace it' : 'Not needed for your own server'} />
             <Field id="voice-model" label="Model" value={model} onChange={setModel} placeholder="gpt-transcribe" />
-            <p className="text-[0.875rem] leading-relaxed text-smoke">Recordings go from this computer to that server, which may charge for them. The key stays on this computer.</p>
+            <p className="text-body leading-relaxed text-smoke">Recordings go from this computer to that server, which may charge for them. The key stays on this computer.</p>
             <div className="flex flex-wrap items-center gap-3">
-              <button className="btn btn-primary !h-11 !px-5 !text-[0.9375rem]" disabled={!changed}>
+              <button className="btn btn-primary !h-11 !px-5 !text-body" disabled={!changed}>
                 Save
               </button>
               {v.hasKey && (
-                <button type="button" className="btn !h-11 !px-5 !text-[0.9375rem]" onClick={() => hub.setOptions({ voice: { key: '' } })}>
+                <button type="button" className="btn !h-11 !px-5 !text-body" onClick={() => hub.setOptions({ voice: { key: '' } })}>
                   Remove key
                 </button>
               )}
             </div>
           </form>
         ) : (
-          <p className="mt-3 text-[0.9375rem] text-fog">{v.ready ? 'A server is set up.' : 'No server is set up. Ask whoever manages this computer.'}</p>
+          <p className="mt-3 text-body text-fog">{v.ready ? 'A server is set up.' : 'No server is set up. Ask whoever manages this computer.'}</p>
         )}
       </Section>
     </>
@@ -80,10 +82,10 @@ export function VoiceTab() {
 function Field({ id, label, value, onChange, ...rest }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: string }) {
   return (
     <div>
-      <label htmlFor={id} className="mb-2 block text-[0.875rem] text-smoke">
+      <label htmlFor={id} className="mb-2 block text-body text-smoke">
         {label}
       </label>
-      <input id={id} className="field !h-11 !text-[1rem]" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
+      <input id={id} className="field !h-11 !text-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} {...rest} />
     </div>
   )
 }

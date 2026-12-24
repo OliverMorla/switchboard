@@ -2,19 +2,19 @@ import type { BrowserBlocked, BrowserInfo, BrowserMode } from '@shared/protocol'
 import { hub } from '@/lib/client'
 
 const MODES: { id: BrowserMode; name: string; hint: string }[] = [
-  { id: 'auto', name: 'Automatic', hint: 'Direct wherever Chrome allows it, page scripts where another extension blocks it. The agent is told which one ran.' },
-  { id: 'direct', name: 'Direct only', hint: 'Real clicks and keys, like your own, and screenshots while Chrome is minimized. Where another extension blocks it, the agent stops and tells you which one.' },
-  { id: 'compatible', name: 'Compatible only', hint: 'Page scripts, with no debugging bar, next to any extension. Sites can tell it isn’t a person, and screenshots need the tab on screen.' }
+  { id: 'auto', name: 'Automatic', hint: 'Direct where Chrome allows it, page scripts where another extension blocks it.' },
+  { id: 'direct', name: 'Direct only', hint: 'Real clicks and keys, like your own, and screenshots with Chrome minimized. Stops where another extension blocks it, and says which.' },
+  { id: 'compatible', name: 'Compatible only', hint: 'Page scripts, next to any extension, with no debugging bar. Sites can tell it isn’t a person, and screenshots need the tab on screen.' }
 ]
 
 /** How a connected browser takes agents' clicks and keys, and what is keeping Direct out of it. */
 export function BrowserModes({ browser, disabled }: { browser: BrowserInfo['browsers'][number]; disabled: boolean }) {
   if (!browser.connected) return null
-  if (!browser.mode) return <p className="text-[12px] leading-relaxed text-fog">To choose how agents click and type here, press Reload on the Switchboard extension in chrome://extensions.</p>
+  if (!browser.mode) return <p className="text-meta leading-relaxed text-fog">Reload the Switchboard extension in chrome://extensions to choose how agents click and type.</p>
   return (
     <div className="flex flex-col gap-3">
       <fieldset disabled={disabled} className="flex flex-col gap-1">
-        <legend className="mb-1 text-[13px] font-medium text-chalk">How agents click and type</legend>
+        <legend className="mb-1 text-title font-semibold tracking-[-0.01em] text-chalk">How agents click and type</legend>
         {MODES.map((m) => (
           <label key={m.id} className="flex cursor-pointer items-start gap-3 rounded-[8px] px-2 py-1.5 transition-colors hover:bg-raise-2/60 has-[input:disabled]:cursor-default">
             <input
@@ -26,8 +26,8 @@ export function BrowserModes({ browser, disabled }: { browser: BrowserInfo['brow
               aria-describedby={`browser-mode-${browser.id}-${m.id}`}
             />
             <span className="min-w-0">
-              <span className="block text-[13px] text-chalk">{m.name}</span>
-              <span id={`browser-mode-${browser.id}-${m.id}`} className="block text-[12px] leading-relaxed text-fog">
+              <span className="block text-ui text-chalk">{m.name}</span>
+              <span id={`browser-mode-${browser.id}-${m.id}`} className="block text-meta leading-relaxed text-fog">
                 {m.hint}
               </span>
             </span>
@@ -42,12 +42,12 @@ export function BrowserModes({ browser, disabled }: { browser: BrowserInfo['brow
 function Blocked({ blocked }: { blocked: BrowserBlocked }) {
   const names = blocked.by.map((b) => b.name ?? `ID ${b.id}`)
   return (
-    <div className="flex flex-col gap-1 rounded-[8px] bg-raise-2/60 px-3 py-2.5 text-[12px] leading-relaxed text-fog" role="status">
-      <p className="text-[13px] text-chalk">
+    <div className="flex flex-col gap-1 rounded-[8px] bg-raise-2/60 px-3 py-2.5 text-meta leading-relaxed text-fog" role="status">
+      <p className="text-ui text-chalk">
         {names.length ? new Intl.ListFormat('en', { type: 'conjunction' }).format(names) : 'Another extension'} blocked Direct{blocked.site ? ` on ${blocked.site.replace(/^https?:\/\//, '')}` : ''}
       </p>
       <p>
-        Chrome doesn’t allow real input on a page that holds another extension’s frame. To allow it, open chrome://extensions, choose Details for {names.length > 1 ? 'each one' : 'it'}, and set Site access to “On click” or “On specific sites”. Then reload the page.
+        Chrome blocks real input on pages with another extension’s frame. To fix it, in chrome://extensions open Details for {names.length > 1 ? 'each one' : 'it'}, set Site access to “On click” or “On specific sites”, then reload the page.
       </p>
     </div>
   )

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ArrowUp, FileText, Mic, Plus, RotateCw, Square, X } from 'lucide-react'
 import type { SessionInfo } from '@shared/protocol'
 import { isImageName } from '@shared/say'
@@ -90,7 +90,7 @@ export function Composer({ s }: { s: SessionInfo }) {
   const attach = (list: Iterable<File>): void => {
     const room = MAX_FILES - files.length
     const all = [...list]
-    if (all.length > room) toast(`Up to ${MAX_FILES} files go with one message.`)
+    if (all.length > room) toast(`Up to ${MAX_FILES} files per message.`)
     const next = all.slice(0, room).map((file): Attachment => {
       const image = file.type.startsWith('image/') || isImageName(file.name)
       return { key: ++key, file, image, url: image ? URL.createObjectURL(file) : undefined, done: 0 }
@@ -142,11 +142,11 @@ export function Composer({ s }: { s: SessionInfo }) {
       <div className="composer split:flex split:flex-wrap split:items-end">
         <AnimatePresence initial={false}>
           {files.length > 0 && (
-            <motion.ul className="no-scrollbar flex gap-2 overflow-x-auto px-3 pt-3 split:w-full" aria-label="Attached files" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+            <m.ul className="no-scrollbar flex gap-2 overflow-x-auto px-3 pt-3 split:w-full" aria-label="Attached files" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
               {files.map((f) => (
                 <Attached key={f.key} f={f} onDrop={() => drop(f)} onRetry={() => void upload(f)} />
               ))}
-            </motion.ul>
+            </m.ul>
           )}
         </AnimatePresence>
         <div className="split:min-w-0 split:flex-1">
@@ -174,7 +174,7 @@ export function Composer({ s }: { s: SessionInfo }) {
           />
         </div>
         <div className="flex items-center gap-1 px-1.5 pt-1 pb-1.5">
-          <button className="tap" aria-label="Attach photos or files" onClick={() => pick.current?.click()}>
+          <button className="tap" aria-label="Attach files" onClick={() => pick.current?.click()}>
             <Plus size={22} />
           </button>
           <input
@@ -215,7 +215,7 @@ function Attached({ f, onDrop, onRetry }: { f: Attachment; onDrop: () => void; o
       {f.url && !broken ? (
         <img src={f.url} alt={name} className="size-[72px] rounded-[14px] bg-raise-2 object-cover" onError={() => setBroken(true)} />
       ) : (
-        <span className="flex h-[72px] w-[168px] items-center gap-2.5 rounded-[14px] bg-raise-2 pr-9 pl-3.5 text-[0.875rem] leading-tight">
+        <span className="flex h-[72px] w-[168px] items-center gap-2.5 rounded-[14px] bg-raise-2 pr-9 pl-3.5 text-body leading-tight">
           <FileText size={18} className="flex-none text-smoke" aria-hidden />
           <span className="line-clamp-2 min-w-0 break-all">{name}</span>
         </span>

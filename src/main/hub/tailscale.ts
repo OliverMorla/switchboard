@@ -27,12 +27,62 @@ export function cliEnv(platform: NodeJS.Platform = process.platform, env: NodeJS
   return platform === 'darwin' ? { ...env, TAILSCALE_BE_CLI: '1' } : env
 }
 
-function run(args: string[], timeout = 15000): Promise<{ ok: boolean; out: string }> {
+/** The open-source `tailscaled` daemon's socket on macOS (Homebrew or the standalone CLI install). */
+export const DAEMON_SOCKET = '/var/run/tailscaled.socket'
+
+/**
+ * A Mac can have both the Tailscale app and the open-source `tailscaled` daemon. The CLI talks to the
+ * app by default, so when the app is signed out but the daemon is the one connected (it is then what
+ * puts this Mac on the tailnet), every call must name the daemon's socket. Only then: an app that's
+ * running wins, and so does anything doubtful.
+ */
+export function useDaemonSocket(app: string | undefined, daemon: string | undefined): boolean {
+  return app !== 'Running' && daemon === 'Running'
+}
+
+let socketPick: { at: number; use: boolean } | undefined
+let socketProbe: Promise<boolean> | undefined
+
+const backendState = (bin: string, extra: string[]): Promise<string | undefined> =>
+  new Promise((resolve) =>
+    execFile(bin, [...extra, 'status', '--json'], { timeout: 6000, windowsHide: true, env: cliEnv() }, (_e, stdout) => {
+      try {
+        resolve((JSON.parse(String(stdout)) as { BackendState?: string }).BackendState)
+      } catch {
+        resolve(undefined)
+      }
+    })
+  )
+
+/** `--socket=…` when this Mac's connected Tailscale is the daemon, not the app (checked every 5 minutes). */
+async function socketArgs(bin: string): Promise<string[]> {
+  if (process.platform !== 'darwin' || process.env.SB_TAILSCALE || !fs.existsSync(DAEMON_SOCKET)) return []
+  if (!socketPick || Date.now() - socketPick.at > 5 * 60_000) {
+    socketProbe ??= (async () => {
+      const app = await backendState(bin, [])
+      const use = useDaemonSocket(app, app === 'Running' ? undefined : await backendState(bin, [`--socket=${DAEMON_SOCKET}`]))
+      socketPick = { at: Date.now(), use }
+      return use
+    })().finally(() => (socketProbe = undefined))
+    await socketProbe
+  }
+  return socketPick?.use ? [`--socket=${DAEMON_SOCKET}`] : []
+}
+
+/** The same, for a command that can't wait: what was last found (a call to `run` finds it first). */
+const knownSocketArgs = (): string[] => (socketPick?.use ? [`--socket=${DAEMON_SOCKET}`] : [])
+
+/**
+ * `out` is everything the CLI said, for messages; `json` is stdout alone, for parsing, since the CLI
+ * also writes warnings to stderr (a Mac's daemon one release apart says "client version … != …").
+ */
+async function run(args: string[], timeout = 15000): Promise<{ ok: boolean; out: string; json: string }> {
   const bin = binary()
-  if (!bin) return Promise.resolve({ ok: false, out: 'Tailscale is not installed on this machine.' })
+  if (!bin) return { ok: false, out: 'Tailscale isn’t installed on this computer.', json: '' }
+  const sock = await socketArgs(bin)
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout, windowsHide: true, env: cliEnv() }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: `${stdout ?? ''}${stderr ?? ''}`.trim() || (err?.message ?? '') })
+    execFile(bin, [...sock, ...args], { timeout, windowsHide: true, env: cliEnv() }, (err, stdout, stderr) => {
+      resolve({ ok: !err, out: `${stdout ?? ''}${stderr ?? ''}`.trim() || (err?.message ?? ''), json: String(stdout ?? '') })
     })
   })
 }
@@ -94,7 +144,7 @@ export async function tailnetStatus(): Promise<TailnetSelf | TailnetProblem> {
     return { error: r.out.split('\n')[0] || 'Tailscale isn’t running.' }
   }
   try {
-    const j = JSON.parse(r.out)
+    const j = JSON.parse(r.json)
     if (j.BackendState && j.BackendState !== 'Running') return stateProblem(String(j.BackendState))
     const self = j.Self ?? {}
     return {
@@ -157,7 +207,7 @@ export function tailscaleSignIn(step: 'login' | 'up', done: (ok: boolean) => voi
     const answer = (r: { ok: boolean; url?: string; error?: string }): void => {
       if (!answered) (answered = true), resolve(r)
     }
-    const p = spawn(bin, [step], { windowsHide: true, env: cliEnv() })
+    const p = spawn(bin, [...knownSocketArgs(), step], { windowsHide: true, env: cliEnv() })
     const kill = setTimeout(() => p.kill(), 5 * 60_000)
     const read = (d: Buffer): void => {
       out += d.toString()
@@ -185,7 +235,7 @@ export async function whois(ip: string): Promise<WhoisInfo | undefined> {
   const r = await run(['whois', '--json', ip], 5000)
   if (!r.ok) return undefined
   try {
-    return parseWhois(JSON.parse(r.out))
+    return parseWhois(JSON.parse(r.json))
   } catch {
     return undefined
   }
@@ -217,7 +267,7 @@ export function taildropSend(files: string[], target: string, o: { signal?: Abor
   if (!/^[\w.:-]{1,253}$/.test(target)) return Promise.resolve({ ok: false, error: 'That isn’t a device on your tailnet.' })
   return new Promise((resolve) => {
     let out = ''
-    const p = spawn(bin, ['file', 'cp', '--update-interval=1s', ...files.map((f) => cliPath(bin, f)), `${target}:`], { windowsHide: true, env: cliEnv() })
+    const p = spawn(bin, [...knownSocketArgs(), 'file', 'cp', '--update-interval=1s', ...files.map((f) => cliPath(bin, f)), `${target}:`], { windowsHide: true, env: cliEnv() })
     const stop = (): void => void p.kill()
     o.signal?.addEventListener('abort', stop, { once: true })
     const read = (d: Buffer): void => {

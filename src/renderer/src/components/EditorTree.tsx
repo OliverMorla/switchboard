@@ -5,6 +5,7 @@ import { unsaved, useEditor } from '@/lib/editor'
 import { createFile, openElsewhere, openFile, refreshTree, toggleDir, useTree } from '@/lib/editorFiles'
 import { isMac } from '@/lib/platform'
 import { useShallow } from 'zustand/react/shallow'
+import { Tip } from './ui/tooltip'
 
 /** A row of the folder as it's drawn: what's open, flattened. */
 type Row = { path: string; level: number; entry: FileEntry } | { path: string; level: number; note: string }
@@ -31,11 +32,13 @@ export function EditorTree({ k, name, active, full, onPick }: { k: string; name:
               <ul>
                 {env.slice(0, 12).map((p) => (
                   <li key={p}>
-                    <button className="ed-row pl-2" data-on={p === active} aria-current={p === active || undefined} title={dirName(p) ? p : undefined} onClick={() => pick(p)}>
-                      <KeyRound size={13} aria-hidden />
-                      <span className="flex-none">{baseName(p)}</span>
-                      {dirName(p) && <span className="min-w-0 truncate text-[12px] text-smoke">{dirName(p)}</span>}
-                    </button>
+                    <Tip label={dirName(p) ? p : undefined}>
+                      <button className="ed-row pl-2" data-on={p === active} aria-current={p === active || undefined} onClick={() => pick(p)}>
+                        <KeyRound size={13} aria-hidden />
+                        <span className="flex-none">{baseName(p)}</span>
+                        {dirName(p) && <span className="min-w-0 truncate text-meta text-smoke">{dirName(p)}</span>}
+                      </button>
+                    </Tip>
                   </li>
                 ))}
               </ul>
@@ -46,12 +49,16 @@ export function EditorTree({ k, name, active, full, onPick }: { k: string; name:
               <h3 className="label min-w-0 flex-1 truncate" title={name}>
                 {name}
               </h3>
-              <button className="icon-btn !h-6 !w-6" aria-label="New file" title="New file" aria-expanded={making} onClick={() => setMaking((v) => !v)}>
-                <FilePlus2 size={13.5} />
-              </button>
-              <button className="icon-btn !h-6 !w-6" aria-label="Read the folder again" title="Read the folder again" onClick={() => refreshTree(k)}>
-                <RefreshCw size={12.5} />
-              </button>
+              <Tip label="New file">
+                <button className="icon-btn !h-6 !w-6" aria-label="New file" aria-expanded={making} onClick={() => setMaking((v) => !v)}>
+                  <FilePlus2 size={13.5} />
+                </button>
+              </Tip>
+              <Tip label="Refresh">
+                <button className="icon-btn !h-6 !w-6" aria-label="Refresh files" onClick={() => refreshTree(k)}>
+                  <RefreshCw size={12.5} />
+                </button>
+              </Tip>
             </div>
             {making && <NewFile k={k} from={active ? dirName(active) : ''} done={() => setMaking(false)} created={onPick} />}
             <Folder k={k} active={active} onPick={pick} />
@@ -77,7 +84,7 @@ function QuickOpen({ q, setQ, paths, onPick }: { q: string; setQ: (q: string) =>
       <div className="flex-none p-2">
         <input
           data-go-to-file
-          className="field !h-8 !rounded-[7px] !px-2.5 !text-[12.5px]"
+          className="field !h-8 !rounded-[7px] !px-2.5 !text-ui"
           role="combobox"
           aria-label="Go to file"
           aria-expanded={on}
@@ -114,16 +121,16 @@ function QuickOpen({ q, setQ, paths, onPick }: { q: string; setQ: (q: string) =>
       {on && (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           {!paths ? (
-            <p className="px-2 pt-1 text-[12.5px] text-fog">Looking through the folder…</p>
+            <p className="px-2 pt-1 text-ui text-fog">Loading files…</p>
           ) : !hits.length ? (
-            <p className="px-2 pt-1 text-[12.5px] leading-relaxed text-fog">No file matches “{q.trim()}”. Installed and generated folders aren’t searched.</p>
+            <p className="px-2 pt-1 text-ui leading-relaxed text-fog">No file matches “{q.trim()}”. Installed and generated folders aren’t searched.</p>
           ) : (
             <ul ref={list} id={id} role="listbox" aria-label="Files">
               {hits.map((p, i) => (
                 <li key={p} id={`${id}-${i}`} role="option" aria-selected={i === at} className="ed-row pl-2" data-hit={i === at} title={p} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)}>
                   {isEnvFile(p) ? <KeyRound size={13} aria-hidden /> : <File size={13} aria-hidden />}
                   <span className="max-w-[70%] flex-none truncate">{baseName(p)}</span>
-                  <span className="min-w-0 truncate text-[12px] text-smoke">{dirName(p)}</span>
+                  <span className="min-w-0 truncate text-meta text-smoke">{dirName(p)}</span>
                 </li>
               ))}
             </ul>
@@ -159,7 +166,7 @@ function NewFile({ k, from, done, created }: { k: string; from: string; done: ()
     >
       <input
         autoFocus
-        className="field !h-8 !rounded-[7px] !px-2.5 !text-[12.5px]"
+        className="field !h-8 !rounded-[7px] !px-2.5 !text-ui"
         aria-label="New file’s name"
         placeholder=".env.local"
         autoComplete="off"
@@ -174,7 +181,7 @@ function NewFile({ k, from, done, created }: { k: string; from: string; done: ()
           back()
         }}
       />
-      <p className="px-1 pt-1.5 text-[12px] text-smoke">Enter creates it, Esc cancels.</p>
+      <p className="px-1 pt-1.5 text-meta text-smoke">Enter creates it, Esc cancels.</p>
     </form>
   )
 }
@@ -245,7 +252,7 @@ function Folder({ k, active, onPick }: { k: string; active: string | null; onPic
         const pad = 8 + (r.level - 1) * 12
         if ('note' in r)
           return (
-            <div key={r.path} role="none" className="flex h-7 items-center text-[12.5px] text-smoke" style={{ paddingLeft: pad + 20 }}>
+            <div key={r.path} role="none" className="flex h-7 items-center text-ui text-smoke" style={{ paddingLeft: pad + 20 }}>
               {r.note}
             </div>
           )
@@ -288,7 +295,7 @@ function Folder({ k, active, onPick }: { k: string; active: string | null; onPic
 /** The folder's place until it's read. */
 function Waiting() {
   return (
-    <div className="flex flex-col gap-2.5 px-2 pt-2" aria-busy="true" aria-label="Reading the folder">
+    <div className="flex flex-col gap-2.5 px-2 pt-2" aria-busy="true" aria-label="Loading files">
       {[60, 45, 70, 52, 38, 64].map((w) => (
         <div key={w} className="flex h-[18px] items-center gap-2">
           <span className="h-3 w-3 animate-pulse rounded bg-raise-2 motion-reduce:animate-none" />

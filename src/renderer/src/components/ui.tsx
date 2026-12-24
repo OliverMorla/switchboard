@@ -1,59 +1,83 @@
-import type { ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { createContext, useContext, useId, type ReactNode } from 'react'
+import { AnimatePresence, m } from 'motion/react'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { setTheme, toggleTheme, useTheme, useThemePref, type ThemePref } from '@/lib/theme'
 
+/** One part of a settings page: its name, a sentence on what it's for, then its rows. Parts in a row are kept
+ * apart by space and a hairline (styles.css `.settings-section`). */
 export function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="px-6 pt-6 pb-2 sm:px-8 sm:pt-7">
-      <h2 className="text-[1.0625rem] font-semibold tracking-[-0.015em]">{title}</h2>
-      {hint && <p className="mt-1 max-w-[520px] text-[0.8125rem] leading-relaxed text-fog">{hint}</p>}
-      <div className="mt-5">{children}</div>
-    </div>
+    <section className="settings-section px-6 py-8 sm:px-8">
+      <div className="max-w-[42rem] min-w-0">
+        <h2 className="pe-10 text-h2 font-semibold tracking-[-0.015em]">{title}</h2>
+        {hint && <p className="mt-1.5 max-w-[65ch] text-body text-pretty wrap-break-word text-fog">{hint}</p>}
+        <div className="mt-6 min-w-0">{children}</div>
+      </div>
+    </section>
+  )
+}
+
+/** Rows that belong together, in one hairline box with a hairline between them. Put Rows (or anything row-like)
+ * straight in it, never another box. */
+export function Group({ children, dense, as: Tag = 'div', className = '' }: { children: ReactNode; dense?: boolean; as?: 'div' | 'ul'; className?: string }) {
+  return (
+    <Tag className={`min-w-0 divide-y divide-rail rounded-[12px] border border-rail bg-screen [&>*]:px-4 ${dense ? '[&>*]:py-2.5' : '[&>*]:py-3.5'} ${className}`}>{children}</Tag>
   )
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-[0.78125rem] font-medium text-fog">{label}</span>
+    <label className="block min-w-0">
+      <span className="mb-2 block text-ui font-medium text-chalk">{label}</span>
       {children}
-      {hint && <span className="mt-1.5 block text-[0.71875rem] leading-snug text-smoke">{hint}</span>}
+      {hint && <span className="mt-2 block text-meta text-pretty wrap-break-word text-fog">{hint}</span>}
     </label>
   )
 }
 
+/** On: the accent track with the knob in the colour that reads on it. Off: a neutral track with an edge and a
+ * dark knob, so the two never look alike, on a phone too (styles.css `.switch`). */
 export function Switch({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: string }) {
+  const row = useContext(RowIds)
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={on}
       aria-label={label}
+      aria-labelledby={label ? undefined : row?.label}
+      aria-describedby={row?.hint}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`relative h-[22px] w-[38px] flex-none rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-flame' : 'bg-rail-2'}`}
+      className="switch"
     >
-      <motion.span
-        className="absolute top-[3px] left-[3px] h-4 w-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)]"
-        animate={{ x: on ? 16 : 0 }}
-        transition={{ type: 'spring', stiffness: 600, damping: 34 }}
-      />
+      <span aria-hidden="true" />
     </button>
   )
 }
 
-export function Row({ label, hint, hintTone, children }: { label: string; hint?: string; hintTone?: 'danger'; children: ReactNode }) {
+/** A setting: its name and what it does on the left, the control on the right; the control goes under the words
+ * when there isn't room beside them. */
+/** A Row's label and hint, so a Switch in it is named by them without repeating the words. */
+const RowIds = createContext<{ label: string; hint?: string } | null>(null)
+
+export function Row({ label, hint, hintTone, children }: { label: string; hint?: ReactNode; hintTone?: 'danger'; children: ReactNode }) {
+  const id = useId()
   return (
-    <div className="flex items-center gap-4 phone:flex-wrap phone:gap-y-2.5">
-      <div className="flex-1 phone:min-w-[55%]">
-        <div className="text-[0.8125rem] text-chalk">{label}</div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:gap-x-6">
+      <div className="min-w-0 flex-[1_1_10rem]">
+        <div id={`${id}l`} className="text-ui font-medium wrap-break-word text-chalk">
+          {label}
+        </div>
         {hint && (
-          <div className={`text-[0.71875rem] ${hintTone === 'danger' ? 'text-danger' : 'text-smoke'}`} role={hintTone === 'danger' ? 'alert' : undefined}>
+          <div id={`${id}h`} className={`mt-0.5 text-meta text-pretty wrap-break-word ${hintTone === 'danger' ? 'text-danger' : 'text-fog'}`} role={hintTone === 'danger' ? 'alert' : undefined}>
             {hint}
           </div>
         )}
       </div>
-      {children}
+      <div className="flex max-w-full min-w-0 flex-none flex-wrap items-center gap-2">
+        <RowIds.Provider value={{ label: `${id}l`, hint: hint ? `${id}h` : undefined }}>{children}</RowIds.Provider>
+      </div>
     </div>
   )
 }
@@ -65,7 +89,7 @@ export function ThemeToggle({ className = 'icon-btn' }: { className?: string }) 
   return (
     <button className={`${className} relative overflow-hidden`} aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`} onClick={toggleTheme}>
       <AnimatePresence initial={false} mode="popLayout">
-        <motion.span
+        <m.span
           key={theme}
           className="grid place-items-center"
           initial={{ opacity: 0, rotate: -40, scale: 0.8, filter: 'blur(2px)' }}
@@ -74,7 +98,7 @@ export function ThemeToggle({ className = 'icon-btn' }: { className?: string }) 
           transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
         >
           {theme === 'dark' ? <Moon size={15} /> : <Sun size={16} />}
-        </motion.span>
+        </m.span>
       </AnimatePresence>
     </button>
   )
@@ -96,7 +120,7 @@ export function ThemePicker() {
           key={t.id}
           role="radio"
           aria-checked={pref === t.id}
-          className={`flex items-center gap-1.5 rounded-[7px] px-2.5 text-[0.75rem] transition-colors ${pref === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
+          className={`flex items-center gap-1.5 rounded-[7px] px-2.5 text-meta transition-colors ${pref === t.id ? 'bg-raise-2 text-chalk' : 'text-fog hover:text-chalk'}`}
           onClick={() => setTheme(t.id)}
         >
           {t.icon}

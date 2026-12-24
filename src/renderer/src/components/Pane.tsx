@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import {
   AppWindow,
   ArrowRightLeft,
@@ -55,6 +55,7 @@ import { Kbd } from './Kbd'
 import { UsageChip } from './Usage'
 import { FilesPanel, toggleFiles } from './Files'
 import { useFitHead } from '@/lib/fitHead'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -91,9 +92,11 @@ export function Pane({ index, id }: { index: number; id: string | null }) {
         <>
           {multi && (
             <div className="absolute top-2 right-2 z-10">
-              <button className="icon-btn" aria-label="Close pane" title="Close pane" onClick={() => closePane(index)}>
-                <X size={15} />
-              </button>
+              <Tip label="Close pane">
+                <button className="icon-btn" aria-label="Close pane" onClick={() => closePane(index)}>
+                  <X size={15} />
+                </button>
+              </Tip>
             </div>
           )}
           <Launcher pane={index} compact={multi} />
@@ -106,9 +109,11 @@ export function Pane({ index, id }: { index: number; id: string | null }) {
 function FilesButton({ id }: { id: string }) {
   const open = useStore((s) => !!s.filesOpen[id])
   return (
-    <button className="icon-btn pane-roomy" aria-label="Files and links" aria-pressed={open} data-on={open} title="Files and links in this line's output" onClick={() => toggleFiles(id)}>
-      <Paperclip size={15} />
-    </button>
+    <Tip label="Files and links from this line">
+      <button className="icon-btn pane-roomy" aria-label="Files and links" aria-pressed={open} data-on={open} onClick={() => toggleFiles(id)}>
+        <Paperclip size={15} />
+      </button>
+    </Tip>
   )
 }
 
@@ -116,18 +121,24 @@ function FilesButton({ id }: { id: string }) {
 function AgentsButton({ s }: { s: SessionInfo }) {
   const can = useCanSsh()
   const on = !!s.ssh?.agents
-  return (
+  const button = (
     <button
-      className="icon-btn pane-roomy"
+      className="icon-btn pane-roomy disabled:pointer-events-none"
       aria-label={`Let agents use this terminal on ${s.ssh!.host}`}
       aria-pressed={on}
       data-on={on}
       disabled={!can}
-      title={on ? 'Agents can read this terminal and type in it. Click to keep them out.' : 'Agents can’t read this terminal or type in it. Click to let them.'}
       onClick={() => setAgents(s, !on)}
     >
       {on ? <Bot size={15} /> : <BotOff size={15} />}
     </button>
+  )
+  // Shown always, changed only from this computer: a disabled button hears no pointer, so the tooltip
+  // (which says whether agents are in) hangs on a wrapper then.
+  return (
+    <Tip label={on ? 'Agents can read and type in this terminal. Click to stop them.' : 'Agents can’t read or type in this terminal. Click to let them.'}>
+      {can ? button : <span className="inline-flex">{button}</span>}
+    </Tip>
   )
 }
 
@@ -192,39 +203,46 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
           />
         ) : (
           <>
-            <span data-title className="truncate text-[13px] font-medium text-chalk" onDoubleClick={() => setEditing('title')} title="Double-click to rename">
-              {s.title}
-            </span>
-            <button className="call-sign pane-roomy" title="Call sign. Other lines reach this one with it. Click to change." onClick={() => setEditing('name')}>
-              @{s.name}
-            </button>
+            <Tip label="Double-click to rename">
+              <span data-title className="truncate text-ui font-medium text-chalk" onDoubleClick={() => setEditing('title')}>
+                {s.title}
+              </span>
+            </Tip>
+            <Tip label="Call sign. Other lines reach this one with it. Click to change.">
+              <button className="call-sign pane-roomy" onClick={() => setEditing('name')}>
+                @{s.name}
+              </button>
+            </Tip>
             {s.parent && <OpenedBy parent={s.parent} />}
           </>
         )}
         {/* Only takes what's left. Shrinking with the title cost it a fraction of a pixel, and so its last letters. */}
-        <span className="pane-meta hidden min-w-0 flex-[1_1_0%] items-center gap-1.5 truncate text-[12px] text-smoke md:flex">
-          <span className={`truncate ${stepNow ? 'text-fog' : 'font-[family-name:var(--font-term)] text-[11.5px]'}`}>{meta}</span>
+        <span className="pane-meta hidden min-w-0 flex-[1_1_0%] items-center gap-1.5 truncate text-meta text-smoke md:flex">
+          <span className={`truncate ${stepNow ? 'text-fog' : 'font-[family-name:var(--font-term)] text-meta'}`}>{meta}</span>
           {s.project?.where === 'wsl' && !stepNow && !(ui.sideToggle && s.side) && <span className="tag">WSL</span>}
         </span>
       </div>
       <AnimatePresence>
         {s.state === 'waiting' && (
-          <motion.span className="text-[12px] font-medium text-flame" initial={{ opacity: 0, x: 4 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} title={s.note}>
-            {STATE_TEXT.waiting}
-          </motion.span>
+          <Tip label={s.note}>
+            <m.span className="text-meta font-medium text-flame" initial={{ opacity: 0, x: 4 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}>
+              {STATE_TEXT.waiting}
+            </m.span>
+          </Tip>
         )}
       </AnimatePresence>
       <div className="flex items-center">
         {ui.sideToggle && s.side && <SideToggle s={s} pane={index} />}
         {ui.chromeButton && s.side && !(s.kind === 'claude' && s.side === 'local') && s.kind !== 'shell' && s.state !== 'exited' && (
-          <button
-            className="icon-btn"
-            aria-label="Continue in Chrome"
-            title={s.kind === 'claude' ? 'Continue in Chrome: moves this chat to Windows Claude Code with Claude in Chrome on' : 'Continue in Chrome: hands this work to a Windows Claude Code line with Claude in Chrome on'}
-            onClick={() => void hub.runInChrome(s.id, index).then((nid) => nid && toast(`Continuing @${s.name}'s work in Chrome`))}
-          >
-            <Globe size={15} />
-          </button>
+          <Tip label={s.kind === 'claude' ? 'Continue in Chrome: moves this chat to a Windows line with Claude in Chrome' : 'Continue in Chrome: hands this work to a Windows line with Claude in Chrome'}>
+            <button
+              className="icon-btn"
+              aria-label="Continue in Chrome"
+              onClick={() => void hub.runInChrome(s.id, index).then((nid) => nid && toast(`Continuing @${s.name}'s work in Chrome`))}
+            >
+              <Globe size={15} />
+            </button>
+          </Tip>
         )}
         {s.links?.length ? <QrPopover url={s.links.at(-1)!} title="Sign-in link" hint="Scan to finish signing in on your phone, or open it here." label="Sign-in link: open or scan" /> : null}
         {ui.portChips && <PortChips s={s} />}
@@ -232,21 +250,27 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
         {ui.gitChip && <GitChip s={s} />}
         {s.kind !== 'shell' && s.kind !== 'custom' && <LineHistory s={s} pane={index} />}
         {ui.shots && s.shots.length > 0 && (
-          <button className="pane-shots icon-btn !flex !w-auto items-center gap-1 px-1.5" aria-label={`${s.shots.length} screenshots`} title="Screenshots" onClick={() => useStore.setState({ shots: { sessionId: id } })}>
-            <Camera size={15} />
-            <span className="text-[11.5px] tabular-nums">{s.shots.length}</span>
-          </button>
+          <Tip label="Screenshots">
+            <button className="pane-shots icon-btn !flex !w-auto items-center gap-1 px-1.5" aria-label={`${s.shots.length} screenshots`} onClick={() => useStore.setState({ shots: { sessionId: id } })}>
+              <Camera size={15} />
+              <span className="text-meta tabular-nums">{s.shots.length}</span>
+            </button>
+          </Tip>
         )}
         {s.ssh ? <AgentsButton s={s} /> : <FilesButton id={id} />}
         {editor && !s.ssh && (
-          <button className="icon-btn pane-roomy" aria-label={`Open in ${editor.name}`} title={`Open in ${editor.name}`} onClick={() => openInEditor({ sessionId: id }, editor.id)}>
-            <Code size={15} />
-          </button>
+          <Tip label={`Open in ${editor.name}`}>
+            <button className="icon-btn pane-roomy" aria-label={`Open in ${editor.name}`} onClick={() => openInEditor({ sessionId: id }, editor.id)}>
+              <Code size={15} />
+            </button>
+          </Tip>
         )}
         {canSplit && (
-          <button className="pane-split icon-btn" aria-label="Split pane" title="Split pane" onClick={splitPane}>
-            <Columns2 size={15} />
-          </button>
+          <Tip label="Split pane">
+            <button className="pane-split icon-btn" aria-label="Split pane" onClick={splitPane}>
+              <Columns2 size={15} />
+            </button>
+          </Tip>
         )}
         <div className="relative">
           <button className="icon-btn" aria-label="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
@@ -274,8 +298,8 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
               {s.ssh ? 'Another terminal there' : 'Duplicate line'}
             </MenuItem>
             {canFork && (
-              <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: true }} />} onClick={() => void hub.duplicate(id, true, index).then((nid) => nid && toast(`Opened a copy of @${s.name}'s conversation`))}>
-                Duplicate with this conversation
+              <MenuItem icon={<CopyPlus size={14} />} hint={<Kbd s={{ a: 'duplicate', fork: true }} />} onClick={() => void hub.duplicate(id, true, index).then((nid) => nid && toast(`Opened a copy of @${s.name}'s chat`))}>
+                Duplicate with this chat
               </MenuItem>
             )}
             <MenuDivider />
@@ -340,9 +364,11 @@ function PaneHead({ index, id, canSplit }: { index: number; id: string; canSplit
             )}
           </Menu>
         </div>
-        <button className="icon-btn" aria-label="Close pane" title="Close pane (line keeps running)" onClick={() => closePane(index)}>
-          <X size={15} />
-        </button>
+        <Tip label="Close pane (line keeps running)">
+          <button className="icon-btn" aria-label="Close pane" onClick={() => closePane(index)}>
+            <X size={15} />
+          </button>
+        </Tip>
       </div>
     </div>
   )
@@ -371,10 +397,12 @@ function PortChip({ port, s }: { port: number; s: SessionInfo }) {
   }
   return (
     <div className="port-chip relative flex items-center" onContextMenu={(e) => (e.preventDefault(), setMenu(true))}>
-      <button className="git-chip !mr-0 !rounded-r-none !pr-1" aria-label={`Open localhost:${port} from @${s.name}`} title={`Open localhost:${port} ${at.here}`} onClick={(e) => openLink(url, otherPlace(e))}>
-        <AppWindow size={12.5} aria-hidden />
-        <span>:{port}</span>
-      </button>
+      <Tip label={`Open localhost:${port} ${at.here}`}>
+        <button className="git-chip !mr-0 !rounded-r-none !pr-1" aria-label={`Open localhost:${port} from @${s.name}`} onClick={(e) => openLink(url, otherPlace(e))}>
+          <AppWindow size={12.5} aria-hidden />
+          <span>:{port}</span>
+        </button>
+      </Tip>
       <button className="git-chip w-6 justify-center !rounded-l-none !px-0" data-open={menu} aria-label={`More for :${port}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
         <ChevronDown size={12} aria-hidden />
       </button>
@@ -390,7 +418,7 @@ function PortChip({ port, s }: { port: number; s: SessionInfo }) {
         {(canShare || on) && <MenuDivider />}
         {(canShare || on) && (
           <MenuItem icon={<Share2 size={14} />} onClick={() => void share()}>
-            {on ? 'Copy the shared link' : 'Share on your tailnet'}
+            {on ? 'Copy shared link' : 'Share on your tailnet'}
           </MenuItem>
         )}
         {on && canShare && (
@@ -413,31 +441,31 @@ function ShareChips({ s }: { s: SessionInfo }) {
       {s.ports.slice(-2).map((port) => {
         const on = shared.find((p) => p.port === port)
         return (
-          <button
-            key={port}
-            className="git-chip port-chip"
-            data-open={!!on}
-            title={on ? `Shared at ${on.url}. Click to copy the link; right-click to stop sharing.` : `Open localhost:${port} from your phone and other computers on your tailnet`}
-            onClick={async () => {
-              if (on) {
-                await navigator.clipboard?.writeText(on.url).catch(() => {})
-                return toast(`Copied ${on.url}`)
-              }
-              const r = await hub.sharePort(port, true)
-              if (r?.id) {
-                await navigator.clipboard?.writeText(r.id).catch(() => {})
-                toast(`Shared. ${r.id} copied`)
-              }
-            }}
-            onContextMenu={(e) => {
-              if (!on) return
-              e.preventDefault()
-              void hub.sharePort(port, false)
-            }}
-          >
-            <Share2 size={12} />
-            <span>:{port}</span>
-          </button>
+          <Tip key={port} label={on ? `Shared at ${on.url}. Click to copy, right-click to stop.` : `Share localhost:${port} so your phone and other computers on your tailnet can open it`}>
+            <button
+              className="git-chip port-chip"
+              data-open={!!on}
+              onClick={async () => {
+                if (on) {
+                  await navigator.clipboard?.writeText(on.url).catch(() => {})
+                  return toast(`Copied ${on.url}`)
+                }
+                const r = await hub.sharePort(port, true)
+                if (r?.id) {
+                  await navigator.clipboard?.writeText(r.id).catch(() => {})
+                  toast(`Shared. ${r.id} copied`)
+                }
+              }}
+              onContextMenu={(e) => {
+                if (!on) return
+                e.preventDefault()
+                void hub.sharePort(port, false)
+              }}
+            >
+              <Share2 size={12} />
+              <span>:{port}</span>
+            </button>
+          </Tip>
         )
       })}
       {s.ports.slice(-2).map((port) => {
@@ -455,21 +483,22 @@ function GitChip({ s }: { s: SessionInfo }) {
   const { branch, count } = s.git
   return (
     <div className="relative">
-      <button
-        data-branch-chip
-        className="git-chip"
-        data-open={open}
-        aria-label={`Branch ${branch ?? 'unknown'}, ${count} changed file${count === 1 ? '' : 's'}. Switch branch or worktree`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title="Switch branch or worktree"
-        onClick={() => openBranchPicker(s)}
-      >
-        <GitBranch size={12.5} />
-        <span className="git-branch max-w-[140px] truncate">{branch ?? 'detached'}</span>
-        {count > 0 && <span className="git-count">{count}</span>}
-        <ChevronDown size={11} className="-mr-0.5 opacity-60" />
-      </button>
+      <Tip label="Switch branch or worktree">
+        <button
+          data-branch-chip
+          className="git-chip"
+          data-open={open}
+          aria-label={`Branch ${branch ?? 'unknown'}, ${count} changed file${count === 1 ? '' : 's'}. Switch branch or worktree`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => openBranchPicker(s)}
+        >
+          <GitBranch size={12.5} />
+          <span className="git-branch max-w-[140px] truncate">{branch ?? 'detached'}</span>
+          {count > 0 && <span className="git-count">{count}</span>}
+          <ChevronDown size={11} className="-mr-0.5 opacity-60" />
+        </button>
+      </Tip>
       <BranchPopover s={s} />
     </div>
   )
@@ -477,7 +506,7 @@ function GitChip({ s }: { s: SessionInfo }) {
 
 function Bar({ tone, children }: { tone: 'flame' | 'quiet'; children: React.ReactNode }) {
   return (
-    <motion.div
+    <m.div
       className={`pane-bar ${tone === 'flame' ? 'pane-bar-flame' : ''}`}
       initial={{ opacity: 0, height: 0 }}
       animate={{ opacity: 1, height: 'auto' }}
@@ -485,7 +514,7 @@ function Bar({ tone, children }: { tone: 'flame' | 'quiet'; children: React.Reac
       transition={{ duration: 0.22, ease }}
     >
       <div className="flex items-center gap-3 px-3.5 py-2">{children}</div>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -495,19 +524,21 @@ function LimitBar({ s }: { s: SessionInfo }) {
   const to = s.limit!.switchTo
   return (
     <Bar tone="flame">
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-chalk" title={s.limit!.text}>
+      <span className="min-w-0 flex-1 truncate text-ui text-chalk" title={s.limit!.text}>
         @{s.name} {limitLabel(s.limit!)} <span className="text-fog">· {s.limit!.text}</span>
       </span>
-      <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={() => hub.dismissLimit(s.id)}>
+      <button className="btn btn-ghost !h-7 !text-ui" onClick={() => hub.dismissLimit(s.id)}>
         Dismiss
       </button>
       {to && (
-        <button className="btn btn-primary !h-7 !text-[12.5px]" title="Same conversation, the next best model for this task" onClick={() => hub.switchModel(s.id)}>
-          <ArrowRightLeft size={13} /> Switch to {to.name.replace(/^Claude /, '')}
-        </button>
+        <Tip label="Same chat, the next best model">
+          <button className="btn btn-primary !h-7 !text-ui" onClick={() => hub.switchModel(s.id)}>
+            <ArrowRightLeft size={13} /> Switch to {to.name.replace(/^Claude /, '')}
+          </button>
+        </Tip>
       )}
       {!to && next && (
-        <button className="btn btn-primary !h-7 !text-[12.5px]" onClick={() => hub.continueTo(s.id, next.name)}>
+        <button className="btn btn-primary !h-7 !text-ui" onClick={() => hub.continueTo(s.id, next.name)}>
           <ArrowRightLeft size={13} /> Continue in @{next.name}
         </button>
       )}
@@ -521,18 +552,20 @@ function DeclinedBar({ s }: { s: SessionInfo }) {
   return (
     <Bar tone="quiet">
       <Ban size={13} className="flex-none text-smoke" />
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-fog" title={d.text}>
+      <span className="min-w-0 flex-1 truncate text-ui text-fog" title={d.text}>
         @{s.name} declined <span className="text-smoke">· {d.text}</span>
       </span>
-      <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={() => hub.dismissLimit(s.id)}>
+      <button className="btn btn-ghost !h-7 !text-ui" onClick={() => hub.dismissLimit(s.id)}>
         Dismiss
       </button>
       {d.next ? (
-        <button className="btn !h-7 !text-[12.5px]" onClick={() => hub.continueTo(s.id, d.next!.name)} title="Hands the task over with a brief, like /continue">
-          <ArrowRightLeft size={13} /> Continue in @{d.next.name}
-        </button>
+        <Tip label="Hands the task over with a brief, like /continue">
+          <button className="btn !h-7 !text-ui" onClick={() => hub.continueTo(s.id, d.next!.name)}>
+            <ArrowRightLeft size={13} /> Continue in @{d.next.name}
+          </button>
+        </Tip>
       ) : (
-        <button className="btn !h-7 !text-[12.5px]" onClick={() => useStore.setState({ palette: 'continue' })}>
+        <button className="btn !h-7 !text-ui" onClick={() => useStore.setState({ palette: 'continue' })}>
           <ArrowRightLeft size={13} /> Continue in…
         </button>
       )}
@@ -545,9 +578,9 @@ function HandedBar({ s }: { s: SessionInfo }) {
   return (
     <Bar tone="quiet">
       <ArrowRightLeft size={13} className="flex-none text-smoke" />
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-fog">Handed to @{s.handedTo!.name} with a brief</span>
+      <span className="min-w-0 flex-1 truncate text-ui text-fog">Handed to @{s.handedTo!.name} with a brief</span>
       {target && (
-        <button className="btn btn-ghost !h-7 !text-[12.5px]" onClick={() => showSession(target.id)}>
+        <button className="btn btn-ghost !h-7 !text-ui" onClick={() => showSession(target.id)}>
           Go to @{target.name}
         </button>
       )}
@@ -559,7 +592,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
   // Paused with a conversation to come back to: show where it left off, so you know without resuming.
   const glance = useGlance(s, !!s.paused && !!s.resumable && !s.ssh)
   return (
-    <motion.div
+    <m.div
       // Above xterm's own layers (up to z-index 11): its link canvas otherwise swallows the clicks.
       className="absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[11px] bg-raise-2/95 px-4 py-2.5 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)] backdrop-blur"
       initial={{ opacity: 0, y: 8 }}
@@ -568,7 +601,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
       transition={{ duration: 0.24, ease }}
     >
       {glance && <LeftOff g={glance} name={s.name} />}
-      <span className="min-w-0 flex-1 text-[13px] text-fog">
+      <span className="min-w-0 flex-1 text-ui text-fog">
         {s.ssh ? (
           s.exitCode === 255 || s.restored ? `Not connected to ${s.ssh.host}. It may be asleep or offline.` : `Signed out of ${s.ssh.host}`
         ) : s.paused ? (
@@ -581,18 +614,20 @@ function EndedBar({ s }: { s: SessionInfo }) {
           </>
         )}
         {/* The hub takes Enter typed into an ended line as this bar's main button. */}
-        <span className="block text-[12px] text-fog">Press Enter in the line to {s.ssh ? 'connect again' : s.resumable ? 'resume' : 'restart'}</span>
+        <span className="block text-meta text-fog">Press Enter in the line to {s.ssh ? 'connect again' : s.resumable ? 'resume' : 'restart'}</span>
       </span>
-      <button className="btn btn-ghost !h-8" title={s.chatId && 'Its chat is kept in past chats'} onClick={() => removeLines([s])}>
-        Remove from list
-      </button>
+      <Tip label={s.chatId && 'Its chat is kept in past chats'}>
+        <button className="btn btn-ghost !h-8" onClick={() => removeLines([s])}>
+          Remove from list
+        </button>
+      </Tip>
       {s.resumable ? (
         <>
           <button className="btn !h-8" onClick={() => hub.restart(s.id)}>
             Start fresh
           </button>
           <button className="btn btn-primary !h-8" onClick={() => hub.resume(s.id)}>
-            <Play size={13} /> Resume conversation
+            <Play size={13} /> Resume chat
           </button>
         </>
       ) : (
@@ -600,7 +635,7 @@ function EndedBar({ s }: { s: SessionInfo }) {
           <RotateCcw size={14} /> {s.ssh ? 'Reconnect' : 'Restart'}
         </button>
       )}
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -616,18 +651,18 @@ function LeftOff({ g, name }: { g: ChatGlance; name: string }) {
         Where it left off{at ? <span className="font-normal"> · {ago(at) === 'now' ? 'just now' : `${ago(at)} ago`}</span> : null}
       </h3>
       {you && (
-        <p className="line-clamp-2 text-[12.5px] leading-relaxed text-fog">
+        <p className="line-clamp-2 text-ui leading-relaxed text-fog">
           <span className="font-medium text-chalk">You </span>
           {you}
         </p>
       )}
       {g.answered && agent ? (
-        <p className="line-clamp-4 text-[13px] leading-relaxed text-chalk">
+        <p className="line-clamp-4 text-ui leading-relaxed text-chalk">
           <span className="font-medium text-flame">@{name} </span>
           {agent}
         </p>
       ) : (
-        <p className="text-[12.5px] text-fog">
+        <p className="text-ui text-fog">
           @{name} was stopped before it replied{did}.
         </p>
       )}
@@ -658,26 +693,26 @@ function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
         {(['local', 'wsl'] as const).map((w) => {
           const here = s.side === w
           return (
-            <button
-              key={w}
-              aria-current={here || undefined}
-              data-side-other={!here || undefined}
-              aria-haspopup="menu"
-              aria-expanded={asking}
-              disabled={busy}
-              title={here ? `Running on ${name(w)}. Click to move it to ${name(to)}.` : `Move to ${name(w)}, in the same folder`}
-              className={`rounded-[6px] px-2 text-[11.5px] transition-colors ${here ? 'bg-raise-2 text-chalk' : 'text-smoke hover:text-chalk'} ${busy ? 'opacity-60' : ''}`}
-              onClick={() => setAsking((v) => !v)}
-            >
-              {name(w)}
-            </button>
+            <Tip key={w} label={here ? `Running on ${name(w)}. Click to move it to ${name(to)}.` : `Move to ${name(w)}, in the same folder`}>
+              <button
+                aria-current={here || undefined}
+                data-side-other={!here || undefined}
+                aria-haspopup="menu"
+                aria-expanded={asking}
+                disabled={busy}
+                className={`rounded-[6px] px-2 text-meta transition-colors ${here ? 'bg-raise-2 text-chalk' : 'text-smoke hover:text-chalk'} ${busy ? 'opacity-60' : ''}`}
+                onClick={() => setAsking((v) => !v)}
+              >
+                {name(w)}
+              </button>
+            </Tip>
           )
         })}
       </div>
       <Menu open={asking} onClose={() => setAsking(false)} className="w-[270px]">
         <MenuHeading>{stops ? `Move to ${name(to)}. This stops what it’s doing.` : `Move to ${name(to)}`}</MenuHeading>
         <MenuItem icon={<MessagesSquare size={14} />} onClick={() => void move(false)}>
-          {!agent ? 'Open it there' : s.kind === 'claude' || s.kind === 'codex' ? 'Bring the conversation' : 'Bring a summary'}
+          {!agent ? 'Open it there' : s.kind === 'claude' || s.kind === 'codex' ? 'Bring the chat' : 'Bring a summary'}
         </MenuItem>
         {agent && (
           <MenuItem icon={<Sparkles size={14} />} onClick={() => void move(true)}>
@@ -692,14 +727,15 @@ function SideToggle({ s, pane }: { s: SessionInfo; pane: number }) {
 /** "for @claude" on a line another line opened: click to go to that line, while it's still here. */
 function OpenedBy({ parent }: { parent: { id: string; name: string } }) {
   const here = useStore((st) => !!st.sessions[parent.id])
-  if (!here) return <span className="pane-wide flex-none text-[12px] text-smoke">for @{parent.name}</span>
+  if (!here) return <span className="pane-wide flex-none text-meta text-smoke">for @{parent.name}</span>
   return (
-    <button
-      className="pane-wide flex-none rounded-[6px] px-1.5 py-0.5 text-[12px] text-smoke transition-colors hover:bg-raise hover:text-chalk"
-      title={`@${parent.name} opened this line. Click to go to it.`}
-      onClick={() => showSession(parent.id)}
-    >
-      for @{parent.name}
-    </button>
+    <Tip label={`@${parent.name} opened this line. Click to go to it.`}>
+      <button
+        className="pane-wide flex-none rounded-[6px] px-1.5 py-0.5 text-meta text-smoke transition-colors hover:bg-raise hover:text-chalk"
+        onClick={() => showSession(parent.id)}
+      >
+        for @{parent.name}
+      </button>
+    </Tip>
   )
 }

@@ -1,12 +1,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { app, BrowserWindow, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, shell, Tray } from 'electron'
+import { execFile } from 'node:child_process'
+import { app, BrowserWindow, clipboard, crashReporter, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, session, shell, Tray } from 'electron'
 import { BrowserPanel, clearPanelData, keepOut, type Rect } from './browser'
 import iconPath from '../../resources/icon.png?asset'
 import trayPath from '../../resources/tray.png?asset'
 import { ensureHub, health, waitGone, type HubPaths } from './hub-process'
 import { diag, watchSelf } from './hub/diag'
+import { chromeLoadPath, EXTENSIONS_PAGE, extAction, extensionFolder, wslDistro } from './hub/ext-folder'
 import { hostInstall, hostState, hostUninstall } from './host'
 import { appBundle, LAUNCH_AGENT_LABEL, launchAgentPlist, loginItemNeedsApproval, loginItemOn } from './login-item'
 import { dictateAnywhere, toggleDictation, stopInput } from './input'
@@ -15,6 +17,8 @@ import { setSystemMic } from './mic'
 import { DesktopLink } from './link'
 import { agentInput, captureScreen, ScreenShare } from './screen'
 import { Snipper } from './snip'
+import { ownPage, WakeHost } from './wake'
+import { ScreenWindows } from './screen-window'
 import { cleanSnipRequest, DEFAULT_SNIP_KEY, SNIP_DELAYS, SNIP_KEYS, type SnipRequest } from '../shared/snip'
 
 /** Files a click opens in their own app; everything else is shown in its folder instead. */
@@ -60,6 +64,8 @@ const hubPaths: HubPaths = {
 
 interface Prefs {
   autoUpdate?: boolean
+  /** Where the remote screen's own window was when it last closed (screen-window.ts). */
+  screenWindow?: unknown
   theme?: 'system' | 'light' | 'dark'
   /** The system-wide key that brings Switchboard forward, or 'off'. */
   summonKey?: string
@@ -85,7 +91,7 @@ const prefs = (): Prefs => {
     return {}
   }
 }
-/** Update checks are on unless you turned them off (About → Check for updates automatically). */
+/** Update checks are on unless you turned them off (About → Check for updates). */
 const autoUpdate = (): boolean => prefs().autoUpdate !== false
 const savePrefs = (p: Prefs): void => fs.writeFileSync(prefsFile, JSON.stringify({ ...prefs(), ...p }, null, 2))
 
@@ -117,8 +123,11 @@ const share = new ScreenShare(
     load: (w) =>
       process.env.ELECTRON_RENDERER_URL ? w.loadURL(`${process.env.ELECTRON_RENDERER_URL}/capture.html`) : w.loadFile(path.join(__dirname, '../renderer/capture.html'))
   },
-  () => refreshTray()
+  () => (refreshTray(), wake.setSharing(!!share.device))
 )
+
+/** The wake word (wake.ts): its spotter runs in a process of its own; the model ships in resources/wake. */
+const wake = new WakeHost({ script: path.join(__dirname, 'wake.js'), models: path.join(resourcesDir, 'wake'), log: (m, extra) => diag.info('wake', m, extra) })
 
 /** Screenshots: the camera button, its hotkey and `sb screenshot` (snip.ts). */
 const snipper = new Snipper(
@@ -146,6 +155,24 @@ const snipNow = (target: SnipRequest['target'], delay = 0): void =>
   void snipper.take({ target, delay, include: prefs().snipInclude === true, copy: true, save: 'pictures', toast: true })
 
 const extra = new Set<BrowserWindow>()
+
+/** Other computers' screens, each in a window of its own, beside the main window (screen-window.ts). */
+const screenWindows = new ScreenWindows(
+  {
+    preload: path.join(__dirname, '../preload/index.js'),
+    icon: iconPath,
+    load: (w, hub) =>
+      process.env.ELECTRON_RENDERER_URL
+        ? w.loadURL(`${process.env.ELECTRON_RENDERER_URL}/?view=screen&hub=${encodeURIComponent(hub)}`)
+        : w.loadFile(path.join(__dirname, '../renderer/index.html'), { query: { view: 'screen', hub } })
+  },
+  (w) => w === win || extra.has(w),
+  { read: () => prefs().screenWindow, save: (b) => savePrefs({ screenWindow: b }) },
+  () => quitting,
+  (hubs) => {
+    for (const w of [win, ...extra]) if (w && !w.isDestroyed()) w.webContents.send('sb:screen-windows', hubs)
+  }
+)
 /** Files with unsaved edits in each window's file editor, and that losing them was agreed to. */
 const unsaved = new Map<BrowserWindow, number>()
 let dropEdits = false
@@ -188,6 +215,10 @@ function createWindow(second = false): BrowserWindow {
     w.webContents.send('sb:window-focus', true)
   })
   w.on('blur', () => !w.isDestroyed() && w.webContents.send('sb:window-focus', false))
+  if (!second) {
+    w.on('show', refreshTray)
+    w.on('hide', refreshTray)
+  }
   // Closing hides the main window: the hub keeps the lines, and notifications keep coming.
   w.on('close', (e) => {
     if (quitting || second) return
@@ -303,7 +334,8 @@ function refreshTray(): void {
       ...(sharing ? [{ label: `Stop sharing with ${sharing.name}`, click: () => share.stop(true) }] : []),
       { type: 'separator' },
       { label: 'Open Switchboard', click: showWindow },
-      { label: 'Close app, keep lines running', click: quitApp },
+      // Hides the window; lines, notifications and hotkeys keep running.
+      { label: isMac ? 'Hide Switchboard' : 'Minimize to tray', enabled: !!win?.isVisible(), click: () => win?.hide() },
       { type: 'separator' },
       { label: 'Quit Switchboard', click: () => void quitAll() }
     ])
@@ -339,7 +371,7 @@ async function stopHub(): Promise<void> {
       cancelId: 1,
       noLink: true,
       message: live > 0 ? `Quit Switchboard and end ${live} live line${live === 1 ? '' : 's'}?` : 'Quit without saving your files?',
-      detail: [live > 0 && 'Agents that support it can pick their conversation back up next time.', edits > 0 && `You’ll lose the edits in ${edits} unsaved file${edits === 1 ? '' : 's'}.`].filter(Boolean).join(' ')
+      detail: [live > 0 && 'Agents that support it can resume next time.', edits > 0 && `You’ll lose the edits in ${edits} unsaved file${edits === 1 ? '' : 's'}.`].filter(Boolean).join(' ')
     })
     if (r.response !== 0) return
     dropEdits = true
@@ -411,6 +443,19 @@ function registerIpc(): void {
     const bundle = process.platform === 'darwin' && st.isDirectory() && path.extname(p.replace(/\/+$/, '')) !== ''
     if ((st.isDirectory() && !bundle) || SAFE_TO_OPEN.has(path.extname(p).slice(1).toLowerCase())) return (await shell.openPath(p)) || undefined
     shell.showItemInFolder(p)
+  })
+  // Installing the Chrome extension: show its folder, or copy its path or Chrome's extensions page.
+  // Main works out the folder itself; the window only names one of these actions (ext-folder.ts).
+  ipcMain.handle('sb:chrome-extension', async (_e, op: unknown) => {
+    const act = extAction(op)
+    if (!act) return 'Not something Switchboard does here.'
+    const folder = extensionFolder(resourcesDir)
+    if (act === 'copy-address') return void clipboard.writeText(EXTENSIONS_PAGE)
+    if (!fs.existsSync(path.join(folder, 'manifest.json'))) return 'This copy of Switchboard has no Chrome extension folder. Reinstall Switchboard to get it back.'
+    if (act === 'copy-folder') return void clipboard.writeText(chromeLoadPath(folder))
+    // From WSL, Windows' File Explorer, where Chrome's folder picker is too.
+    if (wslDistro()) return new Promise<undefined>((done) => execFile('explorer.exe', [chromeLoadPath(folder)], { windowsHide: true }, () => done(undefined)))
+    return (await shell.openPath(folder)) || undefined
   })
   ipcMain.handle('sb:open-config', () => shell.showItemInFolder(path.join(userData, 'switchboard.json')))
   ipcMain.handle('sb:open-logs', async () => (await shell.openPath(path.join(userData, 'logs'))) || undefined)
@@ -552,7 +597,9 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   share.stop(true)
+  screenWindows.closeAll()
   snipper.close()
+  wake.stop()
   stopInput()
   link.close()
 })
@@ -563,6 +610,9 @@ void app.whenReady().then(async () => {
   app.setAppUserModelId('dev.switchboard.app')
   if (!isMac) Menu.setApplicationMenu(null)
   registerIpc()
+  wake.register()
+  // The microphone (and camera) only for Switchboard's own pages; anything else Electron would grant as before.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, d) => cb(permission !== 'media' || ownPage(d.requestingUrl)))
   // Sleep, wake and lock in the log. A gap in it with none of these, and no "quitting", means
   // something ended Switchboard from outside (as on 2026-12-14, when we couldn't tell).
   powerMonitor.on('suspend', () => diag.info('power', 'the computer is going to sleep'))

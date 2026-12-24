@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Command, defaultFilter } from 'cmdk'
-import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Inbox as InboxIcon, MonitorUp, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck, Zap } from 'lucide-react'
+import { AnimatePresence, m, useIsPresent } from 'motion/react'
+import { Activity as ActivityIcon, AppWindow, ArrowLeft, ArrowRightLeft, AtSign, Code, Columns2, FilePenLine, FolderCog, FolderGit2, Gamepad2, Gauge, GitBranch, Hammer, History as HistoryIcon, LogOut, Keyboard, MessageCircle, MessagesSquare, Inbox as InboxIcon, ListChecks, MonitorUp, Puzzle, Telescope, MonitorSmartphone, Moon, OctagonX, PanelLeft, Pause, Play, Power, RefreshCw, RotateCcw, ScreenShare, Settings, SquareTerminal, Sun, TriangleAlert, Type, Undo2, UnfoldHorizontal, X, ShieldCheck, Zap } from 'lucide-react'
 import { openActivity } from './Activity'
 import { openBranchPicker } from './BranchPicker'
 import { toggleTheme, useTheme } from '@/lib/theme'
@@ -10,7 +11,7 @@ import { openInEditor, useEditors, usePreferredEditor } from '@/lib/editors'
 import { contextName, lineContext, openGeneral, openLine, openProject, projectScore, remoteHint, targetLabel, targets, useProjectList } from '@/lib/lines'
 import { MODE_NAME, pickMode, useHasModes, useModesOn } from '@/lib/modes'
 import { kindMeta, parseMention } from '@shared/kinds'
-import { deviceInfo } from '@/lib/device'
+import { openScreen } from '@/lib/screenWindow'
 import { hasPanel, openLink, togglePanelFocus } from '@/lib/browser'
 import { hasEditor, toggleEditor } from '@/lib/editor'
 import { useRepo } from '@/lib/repo'
@@ -25,6 +26,8 @@ import { openDrops, openSendTo } from '@/lib/drops'
 import { Kbd } from './Kbd'
 import { ResearchBox } from './ResearchBox'
 import { Lamp, SessionLamp, STATE_TEXT } from './Lamp'
+import { Tip } from './ui/tooltip'
+import { chromeState, openChromeSetup, openGuide } from '@/lib/guide'
 
 const HISTORY = 'this text in the history: '
 const WSL_DOWN = 'wsl is not answering'
@@ -35,17 +38,41 @@ const PALETTE_WORDS: Record<PerfOn, string> = { game: 'gaming game fps boost', f
 export function CommandPalette() {
   const mode = useStore((s) => s.palette)
   const close = (): void => useStore.setState({ palette: null })
-  // Opened by keyboard many times a day: it appears instantly, without animation.
-  if (!mode) return null
+  // Opened by keyboard many times a day, so it's quick: a short scale and fade in from just above where
+  // it lands, and quicker still out. Typing never waits for it; the field has focus from the first frame.
+  // Each opening is a palette of its own: one opened while the last is still fading out starts fresh
+  // (its field focused) beside it, instead of reviving the one on its way out.
+  const opened = useRef(0)
+  const was = useRef(false)
+  if (!!mode && !was.current) opened.current++
+  was.current = !!mode
+  return <AnimatePresence>{mode && <Shell key={opened.current} mode={mode} close={close} />}</AnimatePresence>
+}
+
+function Shell({ mode, close }: { mode: PaletteMode; close: () => void }) {
+  // While it fades out it's out of reach (inert): the next key goes to what's below, not to the old field.
+  const present = useIsPresent()
   return (
-    <div
+    <m.div
       className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--sb-overlay)] px-4 pt-[12vh] split:!pt-3 backdrop-blur-[2px]"
+      inert={!present}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { duration: 0.14, ease: 'easeOut' } }}
+      exit={{ opacity: 0, transition: { duration: 0.1, ease: 'easeIn' } }}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <div role="dialog" aria-modal="true" aria-label="Command palette" className="w-full max-w-[620px] overflow-hidden rounded-[14px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]">
+      <m.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        className="w-full max-w-[620px] origin-top overflow-hidden rounded-[14px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
+        initial={{ opacity: 0, scale: 0.97, y: -6 }}
+        animate={{ opacity: 1, scale: 1, y: 0, transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] } }}
+        exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1, ease: 'easeIn' } }}
+      >
         {mode === 'research' ? <ResearchBox close={close} /> : <Palette key={mode} mode={mode} close={close} />}
-      </div>
-    </div>
+      </m.div>
+    </m.div>
   )
 }
 
@@ -121,7 +148,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
           <span className="truncate">{p.name}</span>
           <span className="text-smoke">on Windows</span>
         </span>
-        <span className="text-[0.71875rem] text-smoke">Same folder, Windows line</span>
+        <span className="text-meta text-smoke">Same folder, Windows line</span>
       </Command.Item>
     ]
   })
@@ -180,7 +207,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                       {s.title}
                       {s.project && s.project.name !== s.title && <span className="text-smoke"> · {s.project.name}</span>}
                     </span>
-                    <span className={`text-[0.71875rem] ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{s.paused ? 'Paused' : STATE_TEXT[s.state]}</span>
+                    <span className={`text-meta ${s.state === 'waiting' ? 'text-flame' : 'text-smoke'}`}>{s.paused ? 'Paused' : STATE_TEXT[s.state]}</span>
                     {i < 9 && <Kbd s={{ a: 'goto', n: i + 1 }} />}
                   </Command.Item>
                 ))}
@@ -218,7 +245,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                   <Command.Item key={`${h.where}:${h.host}`} value={`terminal on ssh remote computer ${h.host} ${h.where}`} onSelect={run(() => void hub.openSsh(h))}>
                     <SquareTerminal size={15} className="text-smoke" />
                     <span className="flex-1">Terminal on {h.host}</span>
-                    {sshHosts.some((x) => x.host === h.host && x.where !== h.where) && <span className="text-[0.71875rem] text-smoke">{h.where === 'wsl' ? 'from WSL' : 'from Windows'}</span>}
+                    {sshHosts.some((x) => x.host === h.host && x.where !== h.where) && <span className="text-meta text-smoke">{h.where === 'wsl' ? 'from WSL' : 'from Windows'}</span>}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -314,7 +341,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                       <Command.Item key={t.name} value={`continue hand over handoff ${l.name} ${l.hint}`} onSelect={run(() => hub.continueTo(focused.id, t.name))}>
                         <ArrowRightLeft size={15} />
                         <span className="flex-1">Continue in {l.name}</span>
-                        <span className="text-[0.71875rem] text-smoke">{l.hint}</span>
+                        <span className="text-meta text-smoke">{l.hint}</span>
                       </Command.Item>
                     )
                   })}
@@ -359,7 +386,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
 
             <Command.Group heading="Switchboard">
               {host && !host.local && host.desktop && me?.admin && (
-                <Command.Item value="screen remote view control computer desktop" onSelect={run(() => hub.screenStart(deviceInfo()))}>
+                <Command.Item value="screen remote view control computer desktop" onSelect={run(openScreen)}>
                   <ScreenShare size={15} />
                   <span className="flex-1">See {host.hostname}’s screen</span>
                 </Command.Item>
@@ -448,6 +475,17 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
                   <span className="flex-1">Connect a phone or another computer</span>
                 </Command.Item>
               )}
+              {host?.browser && (
+                <Command.Item value="install chrome extension browser pair load unpacked reload agents use chrome" onSelect={run(openChromeSetup)}>
+                  <Puzzle size={15} />
+                  <span className="flex-1">{host.browser.browsers.length ? 'Chrome extension' : 'Install Chrome extension'}</span>
+                  <span className="text-meta text-smoke">{chromeState(host.browser).label}</span>
+                </Command.Item>
+              )}
+              <Command.Item value="run setup again guide onboarding personalize preferences wizard" onSelect={run(() => openGuide())}>
+                <ListChecks size={15} />
+                <span className="flex-1">Run setup again</span>
+              </Command.Item>
               <Command.Item value="edit lines agents profiles accounts" onSelect={run(() => useStore.setState({ settings: 'lines' }))}>
                 <SquareTerminal size={15} />
                 <span className="flex-1">Edit lines and accounts</span>
@@ -513,7 +551,7 @@ function Palette({ mode, close }: { mode: PaletteMode; close: () => void }) {
           <Command.Item value={WSL_DOWN} disabled={!local} onSelect={run(() => useStore.setState({ settings: 'projects' }))}>
             <TriangleAlert size={15} />
             <span className="min-w-0 flex-1">WSL isn’t answering, so some projects may be missing</span>
-            {local && <span className="text-[0.75rem] text-smoke">How to fix it</span>}
+            {local && <span className="text-meta text-smoke">How to fix it</span>}
           </Command.Item>
         )}
       </Command.List>
@@ -539,21 +577,23 @@ function ProjectItem({ p, value, mixed, lines, onSelect }: { p: Project; value: 
         <span className="truncate">{p.name}</span>
         {mixed && <span className="label !text-[0.5625rem]">{p.where === 'wsl' ? 'WSL' : 'Local'}</span>}
         {lines.length > 0 && (
-          <span className="flex items-center gap-1" title={`${lines.length} open line${lines.length === 1 ? '' : 's'}`}>
-            {lines.slice(0, 3).map((s) => (
-              <SessionLamp key={s.id} id={s.id} size={6} />
-            ))}
-          </span>
+          <Tip label={`${lines.length} open line${lines.length === 1 ? '' : 's'}`}>
+            <span className="flex items-center gap-1">
+              {lines.slice(0, 3).map((s) => (
+                <SessionLamp key={s.id} id={s.id} size={6} />
+              ))}
+            </span>
+          </Tip>
         )}
       </span>
       {p.branch && (
-        <span className="hidden max-w-[150px] items-center gap-1 font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke sm:flex">
+        <span className="hidden max-w-[150px] items-center gap-1 font-[family-name:var(--font-term)] text-meta text-smoke sm:flex">
           <GitBranch size={11.5} className="flex-none !text-smoke" />
           <span className="truncate">{p.branch}</span>
         </span>
       )}
-      <span className="hidden w-[78px] truncate text-right text-[0.71875rem] text-smoke sm:block">{p.stack ?? ''}</span>
-      <span className="w-7 text-right text-[0.71875rem] tabular-nums text-smoke">{ago(projectScore(p))}</span>
+      <span className="hidden w-[78px] truncate text-right text-meta text-smoke sm:block">{p.stack ?? ''}</span>
+      <span className="w-7 text-right text-meta tabular-nums text-smoke">{ago(projectScore(p))}</span>
     </Command.Item>
   )
 }
@@ -614,7 +654,7 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
                 {p.name}
                 {p.id === defaultId && <span className="label !text-[0.5625rem] !text-flame/80">Default</span>}
               </span>
-              <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{remoteHint(p) || base(p.command)}</span>
+              <span className="font-[family-name:var(--font-term)] text-meta text-smoke">{remoteHint(p) || base(p.command)}</span>
             </Command.Item>
           ))}
         </Command.Group>
@@ -636,7 +676,7 @@ function AgentPicker({ project, back, close }: { project: Project; back: () => v
                     <Lamp color={p.color} size={8} />
                   </span>
                   <span className="flex-1">{p.name} on Windows</span>
-                  <span className="font-[family-name:var(--font-term)] text-[0.71875rem] text-smoke">{remoteHint(p) || base(p.command)}</span>
+                  <span className="font-[family-name:var(--font-term)] text-meta text-smoke">{remoteHint(p) || base(p.command)}</span>
                 </Command.Item>
               ))}
           </Command.Group>
@@ -726,7 +766,7 @@ function Mention({ search, setSearch, close }: { search: string; setSearch: (v: 
                   </span>
                 )}
                 <span className="flex-1">{l.name}</span>
-                <span className="text-[0.71875rem] text-smoke">{t.session ? (t.session.paused ? 'Paused' : STATE_TEXT[t.session.state]) : l.hint}</span>
+                <span className="text-meta text-smoke">{t.session ? (t.session.paused ? 'Paused' : STATE_TEXT[t.session.state]) : l.hint}</span>
               </Command.Item>
             )
           })}
@@ -746,7 +786,7 @@ function Mention({ search, setSearch, close }: { search: string; setSearch: (v: 
 function Hints({ items }: { items: [string, string][] }) {
   if (isTouch) return null
   return (
-    <div className="flex items-center gap-5 border-t border-rail px-4 py-2.5 text-[0.71875rem] text-smoke">
+    <div className="flex items-center gap-5 border-t border-rail px-4 py-2.5 text-meta text-smoke">
       {items.map(([k, label]) => (
         <span key={label} className="flex items-center gap-2">
           <span className="kbd">

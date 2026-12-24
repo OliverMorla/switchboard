@@ -53,7 +53,7 @@ function Agents({ onClose, onOpened, onPlace }: { onClose: () => void; onOpened?
       </button>
       {profiles.length === 0 && <p className="px-3 py-3 text-fog">No agents found. Open Settings on your computer to install one.</p>}
       {profiles.filter((p) => !isShell(p)).map(row)}
-      {shells.length > 0 && <h3 className="px-3 pt-4 pb-1 text-[0.875rem] text-smoke">Terminals</h3>}
+      {shells.length > 0 && <h3 className="px-3 pt-4 pb-1 text-body text-smoke">Terminals</h3>}
       {shells.map(row)}
       <div className="mx-3 my-3 h-px bg-rail-2" role="separator" />
       <SheetRow
@@ -79,7 +79,7 @@ function Agents({ onClose, onOpened, onPlace }: { onClose: () => void; onOpened?
 }
 
 const Monogram = ({ name }: { name: string }) => (
-  <span className="grid size-8 flex-none place-items-center rounded-[10px] bg-raise-2 text-[0.875rem] font-semibold text-chalk" aria-hidden>
+  <span className="grid size-8 flex-none place-items-center rounded-[10px] bg-raise-2 text-body font-semibold text-chalk" aria-hidden>
     {name.trim().charAt(0).toUpperCase()}
   </span>
 )

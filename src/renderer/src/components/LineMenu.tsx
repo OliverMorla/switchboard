@@ -123,9 +123,9 @@ export function LineContextMenu({
           // No shortcut hint here: four keys would cut the label off (the ⋯ menu and key help show it).
           <MenuItem
             icon={<CopyPlus size={14} />}
-            onClick={() => void hub.duplicate(s.id, true).then((id) => id && toast(`Opened a copy of @${s.name}'s conversation`))}
+            onClick={() => void hub.duplicate(s.id, true).then((id) => id && toast(`Opened a copy of @${s.name}'s chat`))}
           >
-            Duplicate with this conversation
+            Duplicate with this chat
           </MenuItem>
         )}
         {!isShell(s) && (
@@ -163,7 +163,7 @@ export function LineContextMenu({
         <MenuDivider />
         {ended ? (
           <MenuItem icon={s.resumable ? <Play size={14} /> : <RotateCcw size={14} />} onClick={() => (s.resumable ? hub.resume(s.id) : hub.restart(s.id))}>
-            {s.resumable ? 'Resume conversation' : s.ssh ? 'Reconnect' : 'Restart'}
+            {s.resumable ? 'Resume chat' : s.ssh ? 'Reconnect' : 'Restart'}
           </MenuItem>
         ) : (
           <>

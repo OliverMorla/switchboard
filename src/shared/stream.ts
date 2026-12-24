@@ -254,6 +254,8 @@ export function isScreenInput(e: unknown): e is ScreenInput {
       return int(x.sc, 1, 0x7f) && typeof x.down === 'boolean' && (x.ext === undefined || typeof x.ext === 'boolean')
     case 'release':
       return true
+    case 'cursor':
+      return typeof x.hide === 'boolean'
   }
   return false
 }

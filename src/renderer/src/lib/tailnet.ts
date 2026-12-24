@@ -19,7 +19,7 @@ export function machineHealth(m: MachineInfo, now = Date.now()): { text: string;
   if (m.path.via === 'relay')
     return {
       text: m.path.region ? `Relayed (${m.path.region})` : 'Relayed',
-      title: 'Tailscale can’t reach it directly, so traffic goes through a relay server. Remote screens and games will be slower. A different network, or allowing UDP on this one, usually fixes it.',
+      title: 'Traffic goes through a relay server, so remote screens and games are slower. A different network, or allowing UDP on this one, usually fixes it.',
       bad: true
     }
   return undefined

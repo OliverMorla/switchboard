@@ -191,9 +191,11 @@ export class TranscriptReader {
       } else this.say(this.turns, 'agent', data.text, at)
     } else if (data.type === 'tool') {
       const input = ((data.state as { input?: Record<string, unknown> } | undefined)?.input ?? {}) as Record<string, unknown>
-      if (data.tool === 'edit' || data.tool === 'write' || data.tool === 'patch') this.file(input.filePath, 'changed')
-      else if (data.tool === 'read') this.file(input.filePath, 'read')
-      else if (data.tool === 'bash') this.command(typeof input.command === 'string' ? input.command : null)
+      // OpenCode 2 calls a file `path` and the shell `shell`.
+      const file = input.filePath ?? input.path
+      if (data.tool === 'edit' || data.tool === 'write' || data.tool === 'patch') this.file(file, 'changed')
+      else if (data.tool === 'read') this.file(file, 'read')
+      else if (data.tool === 'bash' || data.tool === 'shell') this.command(typeof input.command === 'string' ? input.command : null)
     } else if (data.type === 'patch' && Array.isArray(data.files)) {
       for (const f of data.files) this.file(f, 'changed')
     }

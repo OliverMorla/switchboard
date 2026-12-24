@@ -22,9 +22,9 @@ export function VoiceOptions() {
   useEffect(() => hush, [])
   if (!canSpeak) return <p className="text-fog">This browser can’t read text aloud.</p>
   return (
-    <div className="flex flex-col gap-5 text-[1rem]">
+    <div className="flex flex-col gap-5 text-body">
       <div>
-        <label htmlFor="voice-pick" className="mb-2 block text-[0.875rem] text-smoke">
+        <label htmlFor="voice-pick" className="mb-2 block text-body text-smoke">
           Voice
         </label>
         <div className="flex gap-2">
@@ -42,12 +42,12 @@ export function VoiceOptions() {
         </div>
       </div>
       <div>
-        <div className="mb-2 text-[0.875rem] text-smoke" id="voice-speed">
+        <div className="mb-2 text-body text-smoke" id="voice-speed">
           Speed
         </div>
         <div role="radiogroup" aria-labelledby="voice-speed" className="grid grid-cols-4 gap-1 rounded-[14px] bg-raise-2 p-1">
           {SPEEDS.map(([rate, label]) => (
-            <button key={rate} role="radio" aria-checked={p.rate === rate} className={`min-h-11 rounded-[10px] text-[0.9375rem] font-medium ${p.rate === rate ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => change({ rate })}>
+            <button key={rate} role="radio" aria-checked={p.rate === rate} className={`min-h-11 rounded-[10px] text-title font-medium ${p.rate === rate ? 'bg-flame text-on-flame' : 'text-fog'}`} onClick={() => change({ rate })}>
               {label}
             </button>
           ))}
@@ -56,7 +56,7 @@ export function VoiceOptions() {
       <button role="switch" aria-checked={p.brief} className="flex min-h-[52px] w-full items-center gap-4 text-left" onClick={() => change({ brief: !p.brief })}>
         <span className="flex-1">
           Short answers
-          <span className="block text-[0.875rem] text-smoke">Asks the agent to keep it to a few sentences</span>
+          <span className="block text-body text-smoke">Replies in a few sentences</span>
         </span>
         <span className={`relative h-[30px] w-[50px] flex-none rounded-full transition-colors ${p.brief ? 'bg-flame' : 'bg-rail-2'}`} aria-hidden>
           <span className={`absolute top-[3px] left-[3px] size-6 rounded-full transition-transform duration-200 ${p.brief ? 'translate-x-5 bg-on-flame' : 'bg-white'}`} />

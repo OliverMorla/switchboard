@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ScreenShare, Search } from 'lucide-react'
-import { hub } from '@/lib/client'
-import { deviceInfo } from '@/lib/device'
 import { hasPanel, useBrowser } from '@/lib/browser'
 import { useEditor } from '@/lib/editor'
+import { openScreen, useScreenWindowOpen } from '@/lib/screenWindow'
 import { useStore } from '@/lib/store'
 import { shareRoom, useView } from '@/lib/view'
 import { BrowserButton, BrowserPanel } from './BrowserPanel'
+import { ChromeSetupButton } from './ChromeSetupButton'
 import { Kbd } from './Kbd'
 import { Pane } from './Pane'
 import { EditorButton, LinesButton, RailButton } from './PanelControls'
 import { Rail } from './Rail'
 import { Resizer } from './Resizer'
 import { ScreenshotButton, ScreenshotNote } from './Screenshot'
+import { initWake } from '@/lib/wake'
+import { WakeButton, WakeStatus } from './Wake'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 // CodeMirror and everything that needs it: fetched the first time the editor is opened.
@@ -44,6 +46,7 @@ export function Desktop() {
     ro.observe(row.current!)
     return () => ro.disconnect()
   }, [panels])
+  useEffect(initWake, [])
   const on = panels && room > 0
   const at = shareRoom(on ? room : 0, { editor: on && editor ? editorWidth : null, browser: on && browser ? browserWidth : null, hideLines: view.lines, front: view.front })
   return (
@@ -70,6 +73,7 @@ export function Desktop() {
         </div>
       </main>
       <ScreenshotNote />
+      <WakeStatus />
     </div>
   )
 }
@@ -136,33 +140,43 @@ function TopBar({ panels, squeezed }: { panels: boolean; squeezed: boolean }) {
     <header className={`drag flex h-[var(--titlebar)] flex-none items-center gap-2 pr-[calc(var(--wco-right)+8px)] ${railHidden ? 'pl-[calc(var(--traffic,0px)+8px)]' : ''}`}>
       <RailButton />
       <button
-        className="no-drag group flex h-[30px] w-full max-w-[420px] items-center gap-2.5 rounded-[9px] bg-raise/70 px-3 text-[12.5px] text-smoke shadow-[inset_0_0_0_1px_var(--color-rail)] transition-colors hover:bg-raise hover:text-fog"
+        className="no-drag group flex h-[30px] w-full max-w-[420px] items-center gap-2.5 rounded-[9px] bg-raise/70 px-3 text-ui text-smoke shadow-[inset_0_0_0_1px_var(--color-rail)] transition-colors hover:bg-raise hover:text-fog"
         onClick={() => useStore.setState({ palette: 'all' })}
       >
         <Search size={13.5} />
         <span className="flex-1 text-left">Jump to a line, project or command</span>
         <Kbd s={{ a: 'palette' }} />
       </button>
-      {other && conn === 'open' && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button className="icon-btn no-drag flex-none" aria-label={`See and control ${other}’s screen`} onClick={() => hub.screenStart(deviceInfo())}>
-              <ScreenShare size={16} aria-hidden />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">See and control {other}’s screen</TooltipContent>
-        </Tooltip>
-      )}
+      {other && conn === 'open' && <ScreenButton host={other} />}
+      {conn === 'open' && <ChromeSetupButton />}
       <div className="flex-1" />
       {conn !== 'open' && (
         <span className="label no-drag !text-flame">{conn === 'connecting' ? 'Connecting…' : conn === 'unpaired' ? 'Pairing needed' : 'Hub offline · retrying'}</span>
       )}
       <div className="flex gap-1">
+        <WakeButton />
         <ScreenshotButton />
         {panels && <LinesButton squeezed={squeezed} />}
         <EditorButton />
         <BrowserButton />
       </div>
     </header>
+  )
+}
+
+/** The other computer's screen: opens in a window of its own; once open, the button shows it and brings it forward. */
+function ScreenButton({ host }: { host: string }) {
+  const open = useScreenWindowOpen()
+  const label = open ? `${host}’s screen is open. Show it` : `See and control ${host}’s screen`
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button className="icon-btn no-drag relative flex-none" data-on={open} aria-label={label} onClick={openScreen}>
+          <ScreenShare size={16} aria-hidden />
+          {open && <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-success shadow-[0_0_0_2px_var(--color-panel)]" aria-hidden />}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{open ? `Show ${host}’s screen` : `See and control ${host}’s screen`}</TooltipContent>
+    </Tooltip>
   )
 }

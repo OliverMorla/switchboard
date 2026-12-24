@@ -2,6 +2,7 @@ import { Gamepad2, Gauge, Hammer, Moon, Zap } from 'lucide-react'
 import type { PerfMode } from '@shared/protocol'
 import { MODE_NAME, pickMode, useHasModes, useModes, useModesOn } from '@/lib/modes'
 import { useStore } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 export const MODE_ICON = { normal: Gauge, work: Hammer, game: Gamepad2, focus: Zap, night: Moon }
 const TITLE: Record<PerfMode, string> = { normal: 'Your own settings', work: 'Keeps the computer awake for agents', game: 'Makes room for a game', focus: 'Coding and gaming at once: agents keep working, the rest gets out of the way', night: 'Cooler and quieter overnight: agents keep working, a little slower' }
@@ -22,17 +23,17 @@ export function ModeSwitch() {
           // Four or more don't fit with their names: the others show only their icon (named for screen readers and on hover).
           const small = all.length > 3 && !on
           return (
-            <button
-              key={m}
-              aria-pressed={on}
-              disabled={busy}
-              title={TITLE[m]}
-              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-[7px] px-0.5 text-[12px] transition-colors disabled:cursor-progress ${small ? 'w-8 flex-none' : 'flex-1'} ${on ? 'bg-raise-2 font-medium text-chalk' : 'text-fog enabled:hover:text-chalk'}`}
-              onClick={() => pickMode(m)}
-            >
-              <Icon size={13} className={`flex-none ${small ? '' : '@max-[230px]:hidden'} ${on && m !== 'normal' ? 'text-flame' : ''}`} aria-hidden />
-              <span className={small ? 'sr-only' : 'truncate'}>{MODE_NAME[m]}</span>
-            </button>
+            <Tip key={m} label={TITLE[m]}>
+              <button
+                aria-pressed={on}
+                disabled={busy}
+                className={`flex min-w-0 items-center justify-center gap-1.5 rounded-[7px] px-0.5 text-meta transition-colors disabled:cursor-progress ${small ? 'w-8 flex-none' : 'flex-1'} ${on ? 'bg-raise-2 font-medium text-chalk' : 'text-fog enabled:hover:text-chalk'}`}
+                onClick={() => pickMode(m)}
+              >
+                <Icon size={13} className={`flex-none ${small ? '' : '@max-[230px]:hidden'} ${on && m !== 'normal' ? 'text-flame' : ''}`} aria-hidden />
+                <span className={small ? 'sr-only' : 'truncate'}>{MODE_NAME[m]}</span>
+              </button>
+            </Tip>
           )
         })}
       </div>

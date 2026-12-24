@@ -54,7 +54,7 @@ export function ResearchBox({ close }: { close: () => void }) {
           }
         }}
         placeholder="What do you want to know? e.g. Which free MCP servers give agents academic search?"
-        className="min-h-[96px] w-full resize-none border-0 border-b border-rail bg-transparent px-[18px] py-4 text-[15px] leading-relaxed text-chalk outline-none placeholder:text-smoke"
+        className="min-h-[96px] w-full resize-none border-0 border-b border-rail bg-transparent px-[18px] py-4 text-body leading-relaxed text-chalk outline-none placeholder:text-smoke"
       />
       <div className="flex flex-col gap-4 px-[18px] py-4">
         {profiles.length > 1 && (
@@ -67,7 +67,7 @@ export function ResearchBox({ close }: { close: () => void }) {
             ))}
           </div>
         )}
-        <p className="text-[13px] leading-relaxed text-fog">
+        <p className="text-ui leading-relaxed text-fog">
           {ready.length ? (
             <>
               With {ready.map((s) => s.name).join(', ')}, on top of the agent’s own web search. It saves a report with sources in Research.
@@ -89,7 +89,7 @@ export function ResearchBox({ close }: { close: () => void }) {
           )}
         </p>
         <div className="flex items-center justify-end gap-2">
-          <span className="mr-auto flex items-center gap-1.5 text-[12px] text-smoke">
+          <span className="mr-auto flex items-center gap-1.5 text-meta text-smoke">
             <Kbd s={{ a: 'research' }} /> opens this
           </span>
           <button type="button" className="btn btn-ghost" onClick={close}>

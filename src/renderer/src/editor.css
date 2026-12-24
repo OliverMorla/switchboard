@@ -357,11 +357,6 @@
   color: var(--color-fog);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ed-chev {
-    transition: none;
-  }
-}
 :root[data-motion='off'] .ed-chev {
   transition: none;
 }

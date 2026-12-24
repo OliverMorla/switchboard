@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PadState, ScreenInput } from '@shared/protocol'
 import { MAX_PADS, padFromGamepad, samePad, scancodeOf } from '@shared/stream'
+import { spotIn, viewerCursor, type CursorShape, type MouseMode } from '@shared/cursor'
+import { hub } from '@/lib/client'
 import type { ViewerStream } from '@/lib/stream'
 
 /** MouseEvent.button → the button it is. */
 const BUTTON = ['left', 'middle', 'right', 'back', 'forward'] as const
-const clamp01 = (n: number): number => Math.max(0, Math.min(1, n))
+/** Spots go at most this often (ms): 250 a second, the last one always. */
+const SPOT_MS = 4
 
 /** A mouse or trackpad as the main pointer (a PC), rather than a touch screen. */
 export function useFinePointer(): boolean {
@@ -20,15 +23,17 @@ export function useFinePointer(): boolean {
 }
 
 /**
- * Mouse and keyboard from a PC, as if plugged into the other computer. For desktop work the
- * pointer goes where you point (absolute). In Gaming mode a click captures the mouse (pointer
- * lock) and sends raw movement, as games expect. Keys go as physical scancodes while the
- * picture has focus; Ctrl+Alt+Shift gives them back.
+ * Mouse and keyboard from a PC, as if plugged into the other computer. Keys go as physical scancodes
+ * while the picture has focus; Ctrl+Alt+Shift gives them back. The mouse (shared/cursor.ts):
+ * - direct: the pointer goes where you point, and the other computer keeps its own out of the
+ *   picture, so there is one pointer, yours (no delay), in the other computer's shape;
+ * - separate: the same spots, with the other computer's pointer left in the picture;
+ * - locked: a click captures the mouse (pointer lock) and sends raw movement, as games expect.
  */
 export function DeskInput({
   send,
   control,
-  gaming,
+  mouse,
   surface,
   onRelease,
   onPaste,
@@ -37,7 +42,8 @@ export function DeskInput({
 }: {
   send: (e: ScreenInput) => void
   control: boolean
-  gaming: boolean
+  /** The mouse mode in use (`effectiveMouse`). */
+  mouse: MouseMode
   surface: React.RefObject<HTMLElement | null>
   onRelease: () => void
   /** No "click to use…" hint: something else says why input can't reach the computer now. */
@@ -52,7 +58,8 @@ export function DeskInput({
   const sendRef = useRef(send)
   sendRef.current = send
   const pasteRef = useRef(onPaste)
-  pasteRef.current = gaming ? undefined : onPaste
+  const locking = mouse === 'locked'
+  pasteRef.current = locking ? undefined : onPaste
 
   // Keys: physical scancodes, repeats included (the other computer doesn't repeat injected keys).
   useEffect(() => {
@@ -111,13 +118,39 @@ export function DeskInput({
     if (!el || !control) return
     const acc = { dx: 0, dy: 0, sx: 0, sy: 0 }
     let moveTimer = 0
-    let spot: { x: number; y: number } | null = null
+    // The last place the pointer was over the picture; turned into a spot only when one is sent.
+    let spot: { cx: number; cy: number } | null = null
     let spotAt = 0
     let spotTimer = 0
     const isLocked = (): boolean => document.pointerLockElement === el
     // In use: clicked into, and this window has the focus. Until then the mouse only passes over,
     // so another remote tool (Parsec, say) keeps the pointer: like the keys, which need focus too.
     const engaged = (): boolean => document.hasFocus() && document.activeElement === el
+
+    // Direct: the other computer's pointer out of the picture once you use the mouse here, and
+    // yours in its shape. It stays out after a click elsewhere (it isn't moving then); it comes back
+    // when someone there moves it, and when you change mode or stop.
+    const host: { shape?: CursorShape; hidden: boolean } = { hidden: false }
+    let asked = false
+    const shapeIt = (): void => {
+      const c = viewerCursor({ mode: mouse, engaged: engaged(), hostHidden: host.hidden, shape: host.shape })
+      if (el.style.cursor !== c) el.style.cursor = c
+    }
+    const engage = (): void => {
+      if (mouse === 'direct' && !asked && engaged()) {
+        asked = true
+        sendRef.current({ k: 'cursor', hide: true })
+      }
+      shapeIt()
+    }
+    // Shapes arrive a few times a second at most (on a change), so this is off the hot path.
+    hub.onPointer = (p) => {
+      host.shape = p.shape
+      host.hidden = p.hidden === true
+      shapeIt()
+    }
+    // Leaving Captured or Separate: say so too, in case the other computer still had it blank.
+    if (mouse !== 'direct') sendRef.current({ k: 'cursor', hide: false })
 
     const flushMove = (): void => {
       moveTimer = 0
@@ -130,16 +163,14 @@ export function DeskInput({
     }
     const flushSpot = (): void => {
       spotTimer = 0
-      if (!spot) return
-      spotAt = performance.now()
-      sendRef.current({ k: 'to', x: +spot.x.toFixed(5), y: +spot.y.toFixed(5) })
+      const r = spot && surface.current?.getBoundingClientRect()
+      const p = r && spot ? spotIn(r, spot.cx, spot.cy) : null
       spot = null
+      if (!p) return
+      spotAt = performance.now()
+      sendRef.current({ k: 'to', x: +p.x.toFixed(5), y: +p.y.toFixed(5) })
     }
-    const at = (e: MouseEvent): { x: number; y: number } | null => {
-      const r = surface.current?.getBoundingClientRect()
-      if (!r?.width || !r.height) return null
-      return { x: clamp01((e.clientX - r.left) / r.width), y: clamp01((e.clientY - r.top) / r.height) }
-    }
+    const at = (e: MouseEvent): { cx: number; cy: number } => ({ cx: e.clientX, cy: e.clientY })
 
     const onMove = (e: PointerEvent): void => {
       if (isLocked()) {
@@ -149,16 +180,17 @@ export function DeskInput({
         if (!moveTimer) moveTimer = window.setTimeout(flushMove, 1)
         return
       }
-      if (gaming || !engaged()) return
+      if (locking || !engaged()) return
       spot = at(e)
-      // At most every 4 ms; the last spot always goes.
-      if (performance.now() - spotAt >= 4) flushSpot()
-      else if (!spotTimer) spotTimer = window.setTimeout(flushSpot, 4)
+      // At most every SPOT_MS; the last spot always goes.
+      if (performance.now() - spotAt >= SPOT_MS) flushSpot()
+      else if (!spotTimer) spotTimer = window.setTimeout(flushSpot, SPOT_MS)
     }
     const onDown = (e: PointerEvent): void => {
       if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return
       el.focus({ preventScroll: true })
-      if (gaming && !isLocked()) {
+      engage()
+      if (locking && !isLocked()) {
         e.preventDefault()
         // Unadjusted: no acceleration from this computer on top of the other's.
         const req = el.requestPointerLock({ unadjustedMovement: true } as PointerLockOptions) as unknown as Promise<void> | undefined
@@ -202,30 +234,44 @@ export function DeskInput({
       sendRef.current({ k: 'scroll', dy, dx: dx || undefined })
     }
     const onLock = (): void => setLocked(isLocked())
-    // Raw updates aren't held back to the display's frame rate: less delay while captured.
+    // Raw updates aren't held back to the display's frame rate (pointermove is, up to a frame):
+    // less delay for spots and captured movement alike. Where there are none, pointermove.
     const raw = 'onpointerrawupdate' in window
-    const onRaw = (e: PointerEvent): void => void (isLocked() && onMove(e))
-    const onPlainMove = (e: PointerEvent): void => void ((!raw || !isLocked()) && onMove(e))
-    if (raw) el.addEventListener('pointerrawupdate' as 'pointermove', onRaw)
-    el.addEventListener('pointermove', onPlainMove)
+    const moveEvent = (raw ? 'pointerrawupdate' : 'pointermove') as 'pointermove'
+    // Focus comes and goes with clicks elsewhere and other windows: the pointer's shape follows.
+    const onFocus = (): void => engage()
+    const onBlur = (): void => shapeIt()
+    el.addEventListener(moveEvent, onMove)
     el.addEventListener('pointerdown', onDown)
     el.addEventListener('pointerup', onUp)
     el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('focus', onFocus)
+    el.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
     document.addEventListener('pointerlockchange', onLock)
+    engage()
     return () => {
-      el.removeEventListener('pointerrawupdate' as 'pointermove', onRaw)
-      el.removeEventListener('pointermove', onPlainMove)
+      el.removeEventListener(moveEvent, onMove)
       el.removeEventListener('pointerdown', onDown)
       el.removeEventListener('pointerup', onUp)
       el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('focus', onFocus)
+      el.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
       document.removeEventListener('pointerlockchange', onLock)
       clearTimeout(moveTimer)
       clearTimeout(spotTimer)
       if (isLocked()) document.exitPointerLock()
+      hub.onPointer = null
+      el.style.cursor = ''
+      // Another mode, control gone or the viewer closed: the other computer shows its pointer again.
+      if (asked) sendRef.current({ k: 'cursor', hide: false })
     }
-  }, [control, gaming, surface])
+  }, [control, mouse, locking, surface])
 
-  const hint = !control || quiet ? null : gaming ? (locked ? 'Esc frees the mouse' : 'Click to capture the mouse') : focused ? null : 'Click to use the mouse and keyboard'
+  const hint = !control || quiet ? null : locking ? (locked ? 'Press Esc to release the mouse' : 'Click to capture the mouse') : focused ? null : 'Click to use the mouse and keyboard'
 
   return (
     <div
@@ -257,7 +303,7 @@ function LockHint({ text, transient }: { text: string | null; transient: boolean
   if (!shown) return null
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+16px)] flex justify-center" aria-live="polite">
-      <span className="glass rounded-full px-3.5 py-1.5 text-[13px] font-medium">{shown}</span>
+      <span className="glass rounded-full px-3.5 py-1.5 text-ui font-medium">{shown}</span>
     </div>
   )
 }

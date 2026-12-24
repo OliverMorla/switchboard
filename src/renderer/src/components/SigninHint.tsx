@@ -38,7 +38,7 @@ export function SigninHint() {
   const url = `${saved.url}?hub=${encodeURIComponent(location.protocol.startsWith('http') ? `${location.origin}/` : '')}`
   return (
     <div className="pointer-events-none fixed right-[var(--panel-w)] left-0 bottom-[calc(env(safe-area-inset-bottom)+16px)] z-[60] flex justify-center px-4">
-      <div className="pointer-events-auto flex max-w-[520px] flex-wrap items-center gap-3 rounded-[14px] bg-raise px-4 py-3 text-[13px] shadow-[inset_0_0_0_1px_var(--color-rail-2),0_8px_24px_rgb(0_0_0/0.25)]" role="status">
+      <div className="pointer-events-auto flex max-w-[520px] flex-wrap items-center gap-3 rounded-[14px] bg-raise px-4 py-3 text-ui shadow-[inset_0_0_0_1px_var(--color-rail-2),0_8px_24px_rgb(0_0_0/0.25)]" role="status">
         <span className="min-w-0 flex-1 text-chalk">
           Can’t reach {saved.name}. If it restarted, it may be waiting at its sign-in screen.
         </span>

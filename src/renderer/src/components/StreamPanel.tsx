@@ -1,19 +1,32 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { PATH_LABEL } from '@/lib/netpath'
 import { createPortal } from 'react-dom'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import type { PadSupport, StreamSettings } from '@shared/protocol'
 import { BITRATES, colorDefaults, FRAME_RATES, FULL_COLOR_CODECS, fullColor, MAX_MBPS, modeDefaults } from '@shared/stream'
 import type { StreamStats } from '@/lib/stream'
+import type { MouseMode } from '@shared/cursor'
 import { Switch } from './ui'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
 const MODES: { id: StreamSettings['mode']; title: string; desc: string }[] = [
   { id: 'balanced', title: 'Balanced', desc: 'For desktop work: sharp text, smooth motion.' },
-  { id: 'gaming', title: 'Gaming', desc: 'Keeps the frame rate, sends sound, and a click captures the mouse.' }
+  { id: 'gaming', title: 'Gaming', desc: 'Keeps the frame rate, sends sound, and turns on the captured mouse.' }
 ]
+
+/** What the Mouse button says for each mode (shared/cursor.ts). */
+export const MOUSE_LABEL: Record<MouseMode, string> = { direct: 'Direct mouse', separate: 'Two pointers', locked: 'Captured mouse' }
+
+/** The mouse modes, for the bar's Mouse menu and Settings. `rtc`: the direct stream is up (Captured needs it). */
+export function mouseChoices(host: string, rtc = true): Choice<MouseMode>[] {
+  return [
+    { v: 'direct', label: 'Direct', sub: 'One pointer, with no delay. Click outside the screen to use this computer.' },
+    { v: 'separate', label: 'Two pointers', sub: `Yours, plus ${host}’s a moment behind it.` },
+    { v: 'locked', label: 'Captured', sub: 'For games. Press Esc to release the mouse.', off: rtc ? undefined : 'Needs a direct connection' }
+  ]
+}
 
 const CODEC_LABEL: Record<string, string> = { auto: 'Auto', h264: 'H.264', av1: 'AV1', vp9: 'VP9' }
 const MIME: Record<string, string> = { h264: 'video/H264', av1: 'video/AV1', vp9: 'video/VP9' }
@@ -103,7 +116,7 @@ export function StreamSheet({
   const pick = (key: keyof StreamSettings, v: unknown): void => onChange(settingPatch(settings, key, v))
 
   return (
-    <motion.section
+    <m.section
       className="glass-sheet absolute z-20 flex flex-col overflow-hidden max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[82dvh] max-sm:rounded-t-[22px] sm:top-[calc(env(safe-area-inset-top)+64px)] sm:right-3 sm:bottom-3 sm:w-[360px] sm:rounded-[20px]"
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
@@ -113,7 +126,7 @@ export function StreamSheet({
       onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), onClose())}
     >
       <header className="flex flex-none items-center justify-between gap-3 px-5 pt-4 pb-2">
-        <h2 id="stream-title" className="text-[15px] font-semibold tracking-[-0.01em] text-neutral-50">
+        <h2 id="stream-title" className="text-title font-semibold tracking-[-0.01em] text-neutral-50">
           Stream
         </h2>
         <button className="glass-btn !h-9 !w-9" aria-label="Close stream settings" onClick={onClose}>
@@ -123,7 +136,7 @@ export function StreamSheet({
 
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+20px)]">
         {!rtc && (
-          <p className="rounded-[12px] bg-white/[0.06] p-3 text-[13px] leading-relaxed text-neutral-300">
+          <p className="rounded-[12px] bg-white/[0.06] p-3 text-ui leading-relaxed text-neutral-300">
             This connection sends pictures through Switchboard, because a direct one didn’t work. These settings apply the next time a direct connection works.
           </p>
         )}
@@ -144,8 +157,8 @@ export function StreamSheet({
                   }`}
                   onClick={() => pick('mode', m.v)}
                 >
-                  <span className={`block text-[14px] font-semibold ${off ? 'text-neutral-500' : 'text-neutral-50'}`}>{m.label}</span>
-                  <span className={`mt-0.5 block text-[12.5px] leading-snug ${off ? 'text-neutral-500' : 'text-neutral-400'}`}>{m.off ?? m.sub}</span>
+                  <span className={`block text-body font-semibold ${off ? 'text-neutral-500' : 'text-neutral-50'}`}>{m.label}</span>
+                  <span className={`mt-0.5 block text-ui leading-snug ${off ? 'text-neutral-500' : 'text-neutral-400'}`}>{m.off ?? m.sub}</span>
                 </button>
               )
             })}
@@ -181,7 +194,7 @@ export function StreamSheet({
         </div>
 
         <Group label="Controllers">
-          <p className="text-[13px] leading-relaxed text-neutral-300">
+          <p className="text-ui leading-relaxed text-neutral-300">
             {padSupport === 'unsupported' ? (
               `Controllers work when ${host} runs Windows.`
             ) : padSupport === 'driver' ? (
@@ -200,16 +213,16 @@ export function StreamSheet({
           </p>
         </Group>
       </div>
-    </motion.section>
+    </m.section>
   )
 }
 
 function Group({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2.5">
-      <h3 className="text-[13px] font-medium text-neutral-400">{label}</h3>
+      <h3 className="text-ui font-medium text-neutral-400">{label}</h3>
       {children}
-      {hint && <p className="text-[12.5px] leading-snug text-neutral-400">{hint}</p>}
+      {hint && <p className="text-ui leading-snug text-neutral-400">{hint}</p>}
     </div>
   )
 }
@@ -236,7 +249,7 @@ function Chips<T extends string | number>({
             aria-checked={on}
             disabled={o.disabled}
             title={o.disabled ? (o.why ?? 'This device can’t decode it') : undefined}
-            className={`flex min-h-9 items-center gap-1.5 rounded-[10px] px-3 text-[13px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:text-neutral-600 ${
+            className={`flex min-h-9 items-center gap-1.5 rounded-[10px] px-3 text-ui font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:text-neutral-600 ${
               on ? 'bg-neutral-50 text-neutral-950' : 'bg-white/[0.07] text-neutral-200 hover:bg-white/[0.13]'
             }`}
             onClick={() => onPick(o.v)}
@@ -254,10 +267,10 @@ function Toggle({ label, hint, on, onChange }: { label: string; hint?: string; o
   return (
     <div>
       <div className="flex items-center justify-between gap-4">
-        <span className="text-[14px] text-neutral-100">{label}</span>
+        <span className="text-body text-neutral-100">{label}</span>
         <Switch on={on} onChange={onChange} label={label} />
       </div>
-      {hint && <p className="mt-1.5 text-[12.5px] leading-snug text-neutral-400">{hint}</p>}
+      {hint && <p className="mt-1.5 text-ui leading-snug text-neutral-400">{hint}</p>}
     </div>
   )
 }
@@ -288,7 +301,7 @@ function Bitrate({ mbps, onChange }: { mbps: number; onChange: (v: number) => vo
             onChange={(e) => onChange(Number(e.target.value))}
             className="h-6 flex-1 accent-[var(--color-flame)]"
           />
-          <output htmlFor={id} className="w-[72px] text-right text-[13px] font-medium tabular-nums text-neutral-50">
+          <output htmlFor={id} className="w-[72px] text-right text-ui font-medium tabular-nums text-neutral-50">
             {mbps} Mbps
           </output>
         </div>
@@ -319,7 +332,7 @@ export function StatsOverlay({ s }: { s: StreamStats | null }) {
   return (
     <div className="glass-sheet pointer-events-none absolute top-[calc(env(safe-area-inset-top)+64px)] left-3 z-10 rounded-[14px] px-3.5 py-3" role="group" aria-label="Stream stats">
       {rows.length ? (
-        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-[12.5px] tabular-nums">
+        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-ui tabular-nums">
           {rows.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-neutral-300">{k}</dt>
@@ -328,7 +341,7 @@ export function StatsOverlay({ s }: { s: StreamStats | null }) {
           ))}
         </dl>
       ) : (
-        <p className="text-[12.5px] text-neutral-300">Measuring…</p>
+        <p className="text-ui text-neutral-300">Measuring…</p>
       )}
     </div>
   )
@@ -408,7 +421,7 @@ export function BarSelect<T extends string | number>({
     <>
       <button
         ref={btn}
-        className="glass-btn !inline-flex !w-auto items-center gap-1 px-3 text-[12.5px] font-medium whitespace-nowrap tabular-nums"
+        className="glass-btn !inline-flex !w-auto items-center gap-1 px-3 text-ui font-medium whitespace-nowrap tabular-nums"
         aria-label={`${name}: ${text}`}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -420,7 +433,7 @@ export function BarSelect<T extends string | number>({
       </button>
       {open &&
         createPortal(
-          <motion.div
+          <m.div
             ref={menu}
             id={id}
             role="menu"
@@ -432,7 +445,7 @@ export function BarSelect<T extends string | number>({
             transition={{ duration: 0.14, ease }}
             onKeyDown={keys}
           >
-            <div className="px-2.5 pt-1.5 pb-1 text-[12px] font-medium text-neutral-400" aria-hidden>
+            <div className="px-2.5 pt-1.5 pb-1 text-meta font-medium text-neutral-400" aria-hidden>
               {name}
             </div>
             {choices.map((c) => {
@@ -452,14 +465,14 @@ export function BarSelect<T extends string | number>({
                 >
                   <span className="grid w-4 flex-none place-items-center text-[var(--color-flame)]">{on && <Check size={15} strokeWidth={2.5} />}</span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block text-[13px] font-medium tabular-nums ${c.off ? 'text-neutral-500' : 'text-neutral-50'}`}>{c.label}</span>
-                    {(c.off ?? c.sub) && <span className="block text-[12px] leading-snug text-neutral-400">{c.off ?? c.sub}</span>}
+                    <span className={`block text-ui font-medium tabular-nums ${c.off ? 'text-neutral-500' : 'text-neutral-50'}`}>{c.label}</span>
+                    {(c.off ?? c.sub) && <span className="block text-meta leading-snug text-neutral-400">{c.off ?? c.sub}</span>}
                   </span>
                 </button>
               )
             })}
-          </motion.div>,
-          document.body
+          </m.div>,
+          document.fullscreenElement ?? document.body
         )}
     </>
   )

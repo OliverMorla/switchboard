@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { X } from 'lucide-react'
 import { keys, type Shortcut } from '@/lib/shortcuts'
 import { isDesktop, isMac } from '@/lib/platform'
@@ -18,11 +18,11 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     title: 'Lines',
     rows: [
       ['New line', { a: 'new' }],
-      ['New general chat (no project)', { a: 'general' }],
+      ['New general chat', { a: 'general' }],
       ['Research a question', { a: 'research' }],
       ['New line with agent 1–9', range({ a: 'profile', n: 1 })],
       ['Duplicate this line', { a: 'duplicate', fork: false }],
-      ['Duplicate it with its conversation', { a: 'duplicate', fork: true }],
+      ['Duplicate it with its chat', { a: 'duplicate', fork: true }],
       ['Go to line 1–9', range({ a: 'goto', n: 1 })],
       ['Next / previous line', ['Ctrl', '(⇧)', 'Tab']]
     ]
@@ -41,7 +41,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     title: 'Agents together',
     rows: [
       ['Hand this work to another agent', { a: 'handoff' }],
-      ['Message an agent (@…)', { a: 'mention' }],
+      ['Message a line (@…)', { a: 'mention' }],
       ['Activity and stop all', { a: 'activity' }]
     ]
   },
@@ -90,11 +90,11 @@ function Caps({ k }: { k: Shortcut | string[] }) {
 function Group({ title, rows }: { title: string; rows: Row[] }) {
   return (
     <section>
-      <h3 className="mb-1.5 text-[12px] font-medium text-fog">{title}</h3>
+      <h3 className="mb-1.5 text-meta font-medium text-fog">{title}</h3>
       <ul className="flex flex-col">
         {rows.map(([label, k]) => (
           <li key={label} className="flex min-h-8 items-center gap-3 py-1">
-            <span className="min-w-0 flex-1 text-[13px] text-chalk">{label}</span>
+            <span className="min-w-0 flex-1 text-ui text-chalk">{label}</span>
             <Caps k={k} />
           </li>
         ))}
@@ -133,9 +133,9 @@ export function KeyHelp() {
     <AnimatePresence>
       {open && (
         <>
-          <motion.div className="fixed inset-0 z-40 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
+          <m.div className="fixed inset-0 z-40 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
           <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
-            <motion.div
+            <m.div
               role="dialog"
               aria-modal="true"
               aria-labelledby="keyhelp-title"
@@ -147,10 +147,10 @@ export function KeyHelp() {
             >
               <header className="flex items-center gap-2 px-6 pt-5 pb-3">
                 <div className="min-w-0 flex-1">
-                  <h2 id="keyhelp-title" className="text-[16px] font-semibold tracking-[-0.015em] text-balance">
+                  <h2 id="keyhelp-title" className="text-title font-semibold tracking-[-0.015em] text-balance">
                     Keyboard shortcuts
                   </h2>
-                  <p className="text-[12px] text-smoke">
+                  <p className="text-meta text-smoke">
                     Open this anytime with <Caps k={['F1']} /> or <Caps k={{ a: 'help' }} />
                   </p>
                 </div>
@@ -166,7 +166,7 @@ export function KeyHelp() {
                 <Group title="In the file editor" rows={IN_EDITOR} />
                 {isDesktop && <Group title="In the browser panel" rows={IN_PANEL} />}
               </div>
-            </motion.div>
+            </m.div>
           </div>
         </>
       )}

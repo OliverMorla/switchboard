@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from '../ui/motion'
 import { ArrowDown, AudioLines, Bot, Check, ChevronRight, Copy, FileText, Globe, ListTodo, MessageCircleQuestion, PencilLine, Search, SquareTerminal, Volume2, VolumeX, Wrench } from 'lucide-react'
 import type { ChatItem, SessionInfo, ToolKind } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -63,7 +64,7 @@ export function Chat({ s, onTerminal }: { s: SessionInfo; onTerminal: () => void
   }
   const toEnd = useCallback((smooth = true) => {
     stuck.current = true
-    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' })
+    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: smooth && document.documentElement.dataset.motionLists !== 'off' ? 'smooth' : 'auto' })
   }, [])
   // What you just sent is always worth seeing.
   const sent = chat.pending.at(-1)?.key
@@ -89,18 +90,20 @@ export function Chat({ s, onTerminal }: { s: SessionInfo; onTerminal: () => void
       >
         <div ref={inner} className="flex min-h-full flex-col justify-end px-5 pt-4 pb-6">
           {older && (
-            <button className="mx-auto mb-6 min-h-11 rounded-full bg-raise px-5 text-[0.9375rem] font-medium text-chalk active:bg-raise-2" disabled={loading} onClick={more}>
+            <button className="mx-auto mb-6 min-h-11 rounded-full bg-raise px-5 text-title font-medium text-chalk active:bg-raise-2" disabled={loading} onClick={more}>
               {loading ? 'Loading…' : 'Show earlier'}
             </button>
           )}
           {chat.status === 'loading' ? <Skeleton /> : !rows.length && !chat.pending.length && !busy && !s.menu && !s.gate ? <Empty s={s} status={chat.status} onTerminal={onTerminal} /> : null}
-          <ul className="feed flex flex-col gap-5">
-            {visible.map((r, i) => (
-              <RowView key={keyOf(r)} row={r} prev={atOf(visible[i - 1])} id={s.id} end={isEnd(visible, i, busy)} name={s.name} />
-            ))}
-            {chat.pending.map((p) => (
-              <PendingRow key={`p${p.key}`} p={p} name={s.name} />
-            ))}
+          <ul className="feed flex flex-col gap-5" data-mg="lists">
+            <MotionGroup group="lists">
+              {visible.map((r, i) => (
+                <RowView key={keyOf(r)} row={r} prev={atOf(visible[i - 1])} id={s.id} end={isEnd(visible, i, busy)} name={s.name} />
+              ))}
+              {chat.pending.map((p) => (
+                <PendingRow key={`p${p.key}`} p={p} name={s.name} />
+              ))}
+            </MotionGroup>
           </ul>
           {(s.menu || s.gate) && (
             <div className="pt-6">
@@ -108,7 +111,7 @@ export function Chat({ s, onTerminal }: { s: SessionInfo; onTerminal: () => void
             </div>
           )}
           {busy && !running && (
-            <div className="flex items-center gap-3 pt-5 text-[0.9375rem] text-fog">
+            <div className="flex items-center gap-3 pt-5 text-body text-fog">
               <Bars />
               <span className="shine min-w-0 truncate">{s.state === 'starting' ? 'Starting' : (s.step ?? 'Working')}</span>
             </div>
@@ -117,7 +120,7 @@ export function Chat({ s, onTerminal }: { s: SessionInfo; onTerminal: () => void
       </div>
       <AnimatePresence>
         {away && (
-          <motion.button
+          <m.button
             className="dock glassy absolute bottom-3 left-1/2 -ml-[22px] grid size-11 place-items-center rounded-full text-chalk"
             aria-label="Go to the latest message"
             initial={{ opacity: 0, scale: 0.9 }}
@@ -127,7 +130,7 @@ export function Chat({ s, onTerminal }: { s: SessionInfo; onTerminal: () => void
             onClick={() => toEnd()}
           >
             <ArrowDown size={20} />
-          </motion.button>
+          </m.button>
         )}
       </AnimatePresence>
       <Announce chat={chat} s={s} />
@@ -169,7 +172,7 @@ const RowView = memo(
     const at = row.kind === 'did' ? row.items[0]!.at : row.item.at
     return (
       <li>
-        {at && (!prev || at - prev > GAP_MS) && <time className="block pt-3 pb-5 text-center text-[0.8125rem] text-smoke">{when(at)}</time>}
+        {at && (!prev || at - prev > GAP_MS) && <time className="block pt-3 pb-5 text-center text-ui text-smoke">{when(at)}</time>}
         {row.kind === 'did' ? <Did items={row.items} /> : row.item.k === 'you' ? <You x={row.item} id={id} /> : row.item.k === 'note' ? <Note text={row.item.text} /> : row.item.k === 'tool' ? <Asked x={row.item} /> : <Reply x={row.item} id={id} end={end} name={name} />}
       </li>
     )
@@ -185,7 +188,7 @@ function when(t: number): string {
   return days === 0 ? `Today, ${time}` : days === 1 ? `Yesterday, ${time}` : `${d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(days > 300 && { year: 'numeric' }) })}, ${time}`
 }
 
-const Note = ({ text }: { text: string }) => <p className="text-center text-[0.875rem] text-smoke">{text}</p>
+const Note = ({ text }: { text: string }) => <p className="text-center text-body text-smoke">{text}</p>
 
 function Attachments({ files, url }: { files: { name: string; image: boolean; id?: string; url?: string }[]; url: (f: { id?: string; url?: string }) => string | undefined }) {
   return (
@@ -197,7 +200,7 @@ function Attachments({ files, url }: { files: { name: string; image: boolean; id
             <img src={src} alt={f.name} loading="lazy" className="h-36 max-w-[220px] rounded-[18px] bg-raise object-cover" />
           </a>
         ) : (
-          <a key={i} {...(src ? { href: src, target: '_blank', rel: 'noreferrer' } : {})} className="flex min-h-11 max-w-[240px] items-center gap-2.5 rounded-[14px] bg-raise px-3.5 text-[0.9375rem]">
+          <a key={i} {...(src ? { href: src, target: '_blank', rel: 'noreferrer' } : {})} className="flex min-h-11 max-w-[240px] items-center gap-2.5 rounded-[14px] bg-raise px-3.5 text-body">
             <FileText size={17} className="flex-none text-smoke" aria-hidden />
             <span className="truncate">{f.name}</span>
           </a>
@@ -240,7 +243,7 @@ function Long({ children }: { children: React.ReactNode }) {
         {children}
       </div>
       {tall && (
-        <button className="min-h-11 px-2 text-[0.9375rem] text-fog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <button className="min-h-11 px-2 text-body text-fog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? 'Show less' : 'Show all'}
         </button>
       )}
@@ -250,7 +253,7 @@ function Long({ children }: { children: React.ReactNode }) {
 
 function PendingRow({ p, name }: { p: Pending; name: string }) {
   return (
-    <motion.li className="flex flex-col items-end gap-2" initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', bounce: 0, duration: 0.32 }}>
+    <m.li className="flex flex-col items-end gap-2" initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', bounce: 0, duration: 0.32 }}>
       {p.files.length > 0 && <Attachments files={p.files} url={(f) => f.url} />}
       {p.text && (
         <div className="said-bubble">
@@ -258,8 +261,8 @@ function PendingRow({ p, name }: { p: Pending; name: string }) {
           {p.text}
         </div>
       )}
-      {p.held && <p className="text-[0.875rem] text-smoke">Goes to @{name} once its question is answered</p>}
-    </motion.li>
+      {p.held && <p className="text-body text-smoke">Goes to @{name} once its question is answered</p>}
+    </m.li>
   )
 }
 
@@ -311,7 +314,7 @@ function ReplyTools({ text }: { text: string }) {
 function Asked({ x }: { x: ChatItem }) {
   return (
     <div className="rounded-[18px] bg-raise px-4 py-3.5">
-      <p className="flex gap-3 text-[1rem] leading-normal">
+      <p className="flex gap-3 text-body leading-normal">
         <MessageCircleQuestion size={18} className="mt-[3px] flex-none text-smoke" aria-hidden />
         <span className="min-w-0 whitespace-pre-line">{x.text}</span>
       </p>
@@ -333,20 +336,20 @@ function Did({ items }: { items: ChatItem[] }) {
   const removed = items.reduce((n, x) => n + (x.removed ?? 0), 0)
   return (
     <div>
-      <button className="-mx-2 flex min-h-11 max-w-[calc(100%+16px)] items-center gap-2.5 rounded-[12px] px-2 text-left text-[0.9375rem] text-fog active:bg-raise" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button className="-mx-2 flex min-h-11 max-w-[calc(100%+16px)] items-center gap-2.5 rounded-[12px] px-2 text-left text-body text-fog active:bg-raise" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Icon size={17} className="flex-none text-smoke" aria-hidden />
         <span className={`min-w-0 truncate ${running ? 'shine' : ''}`}>{running ? summarize([last]) : summarize(items)}</span>
         {!running && added + removed > 0 && (
-          <span className="flex-none text-[0.8125rem] text-smoke tabular-nums">
+          <span className="flex-none text-ui text-smoke tabular-nums">
             +{added} −{removed}
           </span>
         )}
-        {!running && bad > 0 && <span className="flex-none text-[0.8125rem] text-smoke">{bad === items.length ? 'failed' : `${bad} failed`}</span>}
+        {!running && bad > 0 && <span className="flex-none text-ui text-smoke">{bad === items.length ? 'failed' : `${bad} failed`}</span>}
         <ChevronRight size={16} className={`flex-none text-smoke transition-transform duration-200 ${open ? 'rotate-90' : ''}`} aria-hidden />
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.3 }}>
+          <m.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.3 }}>
             {items.length === 1 ? (
               <Detail x={last} />
             ) : (
@@ -356,7 +359,7 @@ function Did({ items }: { items: ChatItem[] }) {
                 ))}
               </ul>
             )}
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>
@@ -368,12 +371,12 @@ function Step({ x }: { x: ChatItem }) {
   const Icon = ICON[x.tool ?? 'other']
   return (
     <li>
-      <button className="flex min-h-11 w-full items-center gap-2.5 text-left text-[0.9375rem] text-fog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button className="flex min-h-11 w-full items-center gap-2.5 text-left text-body text-fog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Icon size={16} className="flex-none text-smoke" aria-hidden />
         <span className={`min-w-0 truncate ${x.state === 'running' ? 'shine' : ''}`}>{summarize([x])}</span>
-        {x.state === 'failed' && <span className="flex-none text-[0.8125rem] text-smoke">failed</span>}
+        {x.state === 'failed' && <span className="flex-none text-ui text-smoke">failed</span>}
         {(x.added || x.removed) && (
-          <span className="flex-none text-[0.8125rem] text-smoke tabular-nums">
+          <span className="flex-none text-ui text-smoke tabular-nums">
             +{x.added ?? 0} −{x.removed ?? 0}
           </span>
         )}
@@ -384,7 +387,7 @@ function Step({ x }: { x: ChatItem }) {
 }
 
 function Detail({ x }: { x: ChatItem }) {
-  const pre = 'max-h-[320px] overflow-auto overscroll-contain px-4 py-3 font-[family-name:var(--font-term)] text-[0.8125rem] leading-[1.6] break-words whitespace-pre-wrap select-text'
+  const pre = 'max-h-[320px] overflow-auto overscroll-contain px-4 py-3 font-[family-name:var(--font-term)] text-ui leading-[1.6] break-words whitespace-pre-wrap select-text'
   return (
     <div className="mt-1 mb-3 overflow-hidden rounded-[14px] bg-raise">
       {x.detail && (
@@ -406,7 +409,7 @@ function Detail({ x }: { x: ChatItem }) {
           {x.out}
         </pre>
       )}
-      {!x.detail && !x.diff && !x.out && <p className="px-4 py-3 text-[0.9375rem] text-fog">{x.state === 'running' ? 'Still running' : 'Nothing printed'}</p>}
+      {!x.detail && !x.diff && !x.out && <p className="px-4 py-3 text-body text-fog">{x.state === 'running' ? 'Still running' : 'Nothing printed'}</p>}
     </div>
   )
 }
@@ -417,7 +420,7 @@ function Empty({ s, status, onTerminal }: { s: SessionInfo; status: Conversation
       {status === 'unsupported' ? (
         <>
           <h2 className="text-[length:min(1.25rem,36px)] leading-tight font-semibold tracking-[-0.015em]">Chat can’t be shown</h2>
-          <p className="mt-2 leading-relaxed text-fog">This agent doesn’t keep its conversation where Switchboard can read it.</p>
+          <p className="mt-2 leading-relaxed text-fog">This agent doesn’t save its chat where Switchboard can read it.</p>
           <button className="wide-btn mt-6 !justify-center" data-main onClick={onTerminal}>
             Open the terminal
           </button>
@@ -433,7 +436,7 @@ function Empty({ s, status, onTerminal }: { s: SessionInfo; status: Conversation
 }
 
 const Skeleton = () => (
-  <div className="flex flex-col gap-6 pb-2" aria-busy="true" aria-label="Loading the conversation">
+  <div className="flex flex-col gap-6 pb-2" aria-busy="true" aria-label="Loading chat">
     <span className="h-11 w-3/5 animate-pulse self-end rounded-[22px] bg-raise-2" />
     {[92, 80, 56].map((w) => (
       <span key={w} className="-mt-2 h-3.5 animate-pulse rounded bg-raise-2" style={{ width: `${w}%` }} />

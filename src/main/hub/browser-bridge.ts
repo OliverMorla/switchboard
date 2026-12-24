@@ -183,6 +183,8 @@ interface Conn {
   ext?: string
   /** Those pages now, by the extension's own id for each. */
   prompts?: RawPrompt[]
+  /** Said hello holding no pairing this hub knows: a newly loaded extension, waiting for a code. */
+  waiting?: boolean
 }
 
 /** A page waiting on a passkey prompt, as the extension reports it. */
@@ -611,7 +613,9 @@ export class BrowserBridge {
       alwaysAsk: alwaysAskList(this.edits),
       alwaysAskEdited: this.edits.added.length + this.edits.removed.length > 0,
       pairing: p ? { code: p.code, until: p.until } : undefined,
-      latest: this.host.latestExt?.()
+      latest: this.host.latestExt?.(),
+      waiting: [...this.conns].filter((c) => !c.authed && c.waiting).length,
+      unpaired: this.unpaired()
     }
   }
 
@@ -900,7 +904,10 @@ export class BrowserBridge {
     ws.on('close', (code: number) => {
       clearTimeout(c.timer)
       this.conns.delete(c)
-      if (!c.authed) return this.trace(() => ['browser: unpaired socket closed', { ext: MAC_ID(c.origin), code, ms: this.now() - c.openedAt }])
+      if (!c.authed) {
+        if (c.waiting) this.host.changed()
+        return this.trace(() => ['browser: unpaired socket closed', { ext: MAC_ID(c.origin), code, ms: this.now() - c.openedAt }])
+      }
       this.note('browser: disconnected', { browser: c.record?.id, dir: c.record?.profile?.dir, code, connectedMs: this.now() - c.openedAt })
       if (c.record) {
         c.record.seen = this.now()
@@ -924,6 +931,7 @@ export class BrowserBridge {
    */
   private ready(c: Conn): void {
     c.authed = true
+    c.waiting = false
     clearTimeout(c.timer)
     const rec = c.record!
     if (c.install) rec.install = c.install
@@ -983,7 +991,15 @@ export class BrowserBridge {
         c.holds = ids
         const rec = ids.map((id) => this.browsers.find((b) => b.id === id && b.origin === c.origin)).find(Boolean)
         this.trace(() => ['browser: hello', { ext: MAC_ID(c.origin), holds: ids.length, known: rec?.id ?? null, install: !!c.install, account: !!c.account, can: Array.isArray(m.can) ? m.can.slice(0, 8) : [] }])
-        if (!rec) return this.sendTo(c, { t: 'unpaired', pairing: !!this.pairing && this.pairing.until > this.now() })
+        if (!rec) {
+          // Settings and the setup guide show that an extension is there and waiting for a code.
+          if (!c.waiting) {
+            c.waiting = true
+            this.host.changed()
+          }
+          return this.sendTo(c, { t: 'unpaired', pairing: !!this.pairing && this.pairing.until > this.now() })
+        }
+        c.waiting = false
         c.record = rec
         c.nonce = crypto.randomBytes(32).toString('hex')
         return this.sendTo(c, { t: 'challenge', nonce: c.nonce, id: rec.id })

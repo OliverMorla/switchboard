@@ -49,6 +49,7 @@ import type { HubTarget } from './hubs'
 import type { Openable } from '@shared/openables'
 import type { FileEntry, FileRead, FileSaved, FileText } from '@shared/files'
 import type { RepoPage } from '@shared/repo'
+import type { CursorShape } from '@shared/cursor'
 import { resyncPush } from './push'
 import { loadSettings, screenFit, viewerCaps } from './stream'
 import { desktop } from './platform'
@@ -99,6 +100,11 @@ class HubClient {
   onFrame: ((jpeg: Blob) => void) | null = null
   /** Where the shared computer's pointer is (fractions of the monitor); kept out of the store, it changes 30 times a second. */
   onCursor: ((x: number, y: number) => void) | null = null
+  /**
+   * The shared computer's pointer shape, and whether it's blank for Direct mouse mode (an app that
+   * can blank it always says, so `hidden` undefined means one that can't). For the PC viewer's own pointer.
+   */
+  onPointer: ((p: { shape?: CursorShape; hidden?: boolean }) => void) | null = null
 
   connect(target: HubTarget): void {
     this.target = target
@@ -534,7 +540,7 @@ class HubClient {
         return
       case 'attention':
         if (useStore.getState().ui.notifications && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-          const n = new Notification(`${m.title} needs you`, { body: m.note || 'Finished working. Waiting for your input.', tag: m.id })
+          const n = new Notification(`${m.title} needs you`, { body: m.note || 'Finished. Waiting for you.', tag: m.id })
           n.onclick = () => {
             void desktop?.show()
             window.focus()
@@ -557,6 +563,7 @@ class HubClient {
       case 'passkeyCreate':
         return this.settle(m.rid, { options: m.options, error: m.error })
       case 'screenCursor':
+        this.onPointer?.({ shape: m.shape, hidden: m.hidden })
         return this.onCursor?.(m.x, m.y)
       case 'screenSignal':
         return this.onSignal?.(m.s)
@@ -1087,9 +1094,9 @@ class HubClient {
           /* not JSON */
         }
         if (x.status === 200 && body) resolve(body)
-        else reject(new Error(body?.error ?? `Sending failed (${x.status}).`))
+        else reject(new Error(body?.error ?? `Couldn’t send (${x.status}). Try again.`))
       }
-      x.onerror = () => reject(new Error('The connection dropped while sending.'))
+      x.onerror = () => reject(new Error('The connection dropped while sending. Try again.'))
       // As plain text so another computer's hub needs no CORS preflight (the hub ignores the type).
       x.send(new Blob([file], { type: 'text/plain' }))
     })

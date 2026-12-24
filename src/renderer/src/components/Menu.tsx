@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from './ui/motion'
 
 const ITEM = '[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox]'
 
@@ -64,24 +65,26 @@ export function Menu({
 
   const origin = `${up ? 'bottom' : 'top'} ${align}`
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          ref={ref}
-          role="menu"
-          className={`absolute z-50 max-h-[min(420px,70vh)] min-w-[200px] overflow-y-auto rounded-[11px] bg-raise p-1 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${up ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'} ${align === 'right' ? 'right-0' : 'left-0'} ${className}`}
-          style={{ transformOrigin: origin }}
-          initial={{ opacity: 0, scale: 0.96, y: up ? 4 : -4 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.1 } }}
-          transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-          onClick={onClose}
-          onKeyDown={onKeyDown}
-        >
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <MotionGroup group="overlays">
+      <AnimatePresence>
+        {open && (
+          <m.div
+            ref={ref}
+            role="menu"
+            className={`absolute z-50 max-h-[min(420px,70vh)] min-w-[200px] overflow-y-auto rounded-[11px] bg-raise p-1 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${up ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'} ${align === 'right' ? 'right-0' : 'left-0'} ${className}`}
+            style={{ transformOrigin: origin }}
+            initial={{ opacity: 0, scale: 0.96, y: up ? 4 : -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.1 } }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            onClick={onClose}
+            onKeyDown={onKeyDown}
+          >
+            {children}
+          </m.div>
+        )}
+      </AnimatePresence>
+    </MotionGroup>
   )
 }
 
@@ -110,19 +113,19 @@ export function MenuItem({
       role={checked === undefined ? 'menuitem' : kind === 'radio' ? 'menuitemradio' : 'menuitemcheckbox'}
       aria-checked={checked}
       disabled={disabled}
-      className={`flex h-8 w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left text-[13px] outline-none hover:bg-raise-2 focus-visible:bg-raise-2 disabled:opacity-40 ${danger ? 'text-danger' : 'text-chalk'}`}
+      className={`flex h-8 w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left text-ui outline-none hover:bg-raise-2 focus-visible:bg-raise-2 disabled:opacity-40 ${danger ? 'text-danger' : 'text-chalk'}`}
       onClick={onClick}
     >
       <span className="text-fog">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint && <span className="text-[11.5px] text-smoke">{hint}</span>}
+      {hint && <span className="text-meta text-smoke">{hint}</span>}
     </button>
   )
 }
 
 /** A quiet heading inside a menu. */
 export function MenuHeading({ children }: { children: ReactNode }) {
-  return <div className="px-2.5 pt-2 pb-1 text-[11.5px] text-smoke">{children}</div>
+  return <div className="px-2.5 pt-2 pb-1 text-meta text-smoke">{children}</div>
 }
 
 export function MenuDivider() {

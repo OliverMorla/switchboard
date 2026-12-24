@@ -186,7 +186,7 @@ export async function createFile(key: string, path: string): Promise<boolean> {
   if (!line) return false
   const r = await answer(hub.fileSave(line.id, path, { text: '', eol: 'lf', enc: 'utf8', base: null }))
   if (!r) return false
-  if (r.state === 'conflict') toast('That file is already there, so it was opened instead.')
+  if (r.state === 'conflict') toast('That file already exists, so it’s open now.')
   refreshTree(key)
   openFile(key, path)
   return true

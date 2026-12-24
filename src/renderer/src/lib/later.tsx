@@ -67,7 +67,7 @@ export function later<P extends object>(load: () => Promise<ComponentType<P>>): 
 function Missing({ onRetry }: { onRetry: () => void }) {
   return (
     <div role="alert" className="m-auto flex max-w-[320px] flex-col items-center gap-4 p-6 text-center">
-      <p className="text-[15px] leading-relaxed text-fog">This part of Switchboard couldn’t be loaded. Check the connection, or reload if Switchboard was just updated.</p>
+      <p className="text-body leading-relaxed text-fog">Couldn’t load this part of Switchboard. Check your connection, or reload if Switchboard just updated.</p>
       <div className="flex gap-2">
         <button className="btn" onClick={() => location.reload()}>
           Reload

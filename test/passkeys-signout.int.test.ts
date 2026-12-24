@@ -329,7 +329,7 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     expect(await second).toMatchObject({ allow: true, wide: true })
     // The standing setting and its list: not for Face ID, nor for any device but the computer itself.
     expect((await face.ask('error', { t: 'browserSites', id: 'b1', sites: 'all' })).message).toMatch(/Sign in with your PIN/)
-    expect((await byPin.ask('error', { t: 'browserAlwaysAsk', rid: 900, list: [] })).message).toMatch(/hub machine/)
+    expect((await byPin.ask('error', { t: 'browserAlwaysAsk', rid: 900, list: [] })).message).toMatch(/hub’s computer/)
     await remove(byPin, a)
   })
 

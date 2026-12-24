@@ -26,6 +26,17 @@ interface Job extends SendJob {
   target: SendTarget
   sha256?: string
   ac?: AbortController
+  /** Where it landed in the other Switchboard's Inbox, once sent there. */
+  inboxId?: string
+}
+
+/** How a job ended, for whoever waits on it (a line opened on that computer with the files). */
+export interface SendOutcome {
+  state: 'sent' | 'failed' | 'cancelled' | 'gone'
+  to?: string
+  via?: SendTarget['via']
+  inboxId?: string
+  error?: string
 }
 
 export interface SendsDeps {
@@ -46,6 +57,7 @@ export class Sends {
   private jobs: Job[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
   private now: () => number
+  private waiters = new Map<string, ((o: SendOutcome) => void)[]>()
 
   constructor(
     private stageRoot: string,
@@ -55,7 +67,7 @@ export class Sends {
   }
 
   list(): SendJob[] {
-    return this.jobs.map(({ file: _f, staged: _s, target: _t, sha256: _h, ac: _a, ...j }) => j)
+    return this.jobs.map(({ file: _f, staged: _s, target: _t, sha256: _h, ac: _a, inboxId: _i, ...j }) => j)
   }
 
   /** A folder for one upload's copy: `<root>/<id>/<name>` keeps the file's own name for Taildrop. */
@@ -129,6 +141,7 @@ export class Sends {
         this.unstage(job)
       }
       this.emit(true)
+      this.settle(job)
     }
     if (job.target.via === 'taildrop') {
       job.state = 'sending'
@@ -155,10 +168,36 @@ export class Sends {
     }).then(
       (r) => {
         job.sha256 = r.sha256
+        job.inboxId = r.inboxId
         finish('sent')
       },
       (e) => finish(ac.signal.aborted ? 'cancelled' : 'failed', ac.signal.aborted ? undefined : (e as Error).message)
     )
+  }
+
+  /**
+   * How the job ended (sent, failed or cancelled), once it has; at once when it already has. A
+   * failed job is final here even though Resume could pick it up: the waiter decides what to do.
+   */
+  outcome(id: string, ms: number): Promise<SendOutcome> {
+    const j = this.jobs.find((x) => x.id === id)
+    if (!j) return Promise.resolve({ state: 'gone', error: 'That send isn’t in the list anymore.' })
+    if (!j.ac) return Promise.resolve(outcomeOf(j))
+    return new Promise((resolve) => {
+      const done = (o: SendOutcome): void => (clearTimeout(t), resolve(o))
+      const t = setTimeout(() => {
+        this.waiters.set(id, (this.waiters.get(id) ?? []).filter((w) => w !== done))
+        resolve({ state: 'failed', to: j.to, via: j.via, error: `Still sending ${j.name} after ${Math.round(ms / 1000)} s.` })
+      }, ms)
+      this.waiters.set(id, [...(this.waiters.get(id) ?? []), done])
+    })
+  }
+
+  private settle(j: Job): void {
+    const list = this.waiters.get(j.id)
+    if (!list) return
+    this.waiters.delete(j.id)
+    for (const w of list) w(outcomeOf(j))
   }
 
   cancel(id: string): boolean {
@@ -188,6 +227,9 @@ export class Sends {
     if (i < 0) return false
     const [j] = this.jobs.splice(i, 1)
     j!.ac?.abort()
+    const waiting = this.waiters.get(id)
+    this.waiters.delete(id)
+    for (const w of waiting ?? []) w({ state: 'gone', to: j!.to, error: 'The send was dismissed.' })
     this.unstage(j!)
     this.emit(true)
     return true
@@ -207,4 +249,9 @@ export class Sends {
     }
     this.timer ??= setTimeout(() => ((this.timer = undefined), this.d.changed(this.list())), 250)
   }
+}
+
+function outcomeOf(j: Job): SendOutcome {
+  const state = j.state === 'sent' || j.state === 'cancelled' ? j.state : 'failed'
+  return { state, to: j.to, via: j.via, ...(j.inboxId ? { inboxId: j.inboxId } : {}), ...(state === 'failed' ? { error: j.error ?? 'It didn’t arrive.' } : {}) }
 }

@@ -219,6 +219,57 @@ export function withArgs(profile: Profile, extra: string[]): string[] {
   return [...profile.args, ...extra]
 }
 
+const unq = (s: string): string => (s.startsWith("'") && s.endsWith("'") ? s.slice(1, -1).replace(/'\\''/g, "'") : s)
+
+/**
+ * An OpenCode 2 launch of a profile saved with OpenCode 1's `--model <m>` (or `-m`): OpenCode 2's
+ * terminal app has no such flag (only `opencode run` does) and prints its help instead. The model
+ * goes in OPENCODE_CONFIG_CONTENT, merged over what is there already, and the line runs its own
+ * server (`--standalone`), since the shared background one doesn't read this terminal's variables.
+ * Checked against OpenCode 2.4.5 on 2026-12-23.
+ */
+export function openCode2Launch(p: Profile): Profile {
+  let model: string | undefined
+  let args = p.args
+  const bin = p.command.replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '').toLowerCase()
+  const last = args.at(-1)
+  const script = bin === 'wsl' && !!last && args.at(-2) === '-lic'
+  if (script) {
+    // `wsl.exe … bash -lic "…; opencode --model x"`: the flag is inside the shell's command.
+    const re = /(^|\s)(?:--model|-m)(?:=|\s+)('(?:[^']|'\\'')*'|[^\s;'"]+)/
+    const m = re.exec(last!)
+    if (m) {
+      model = unq(m[2]!)
+      args = [...args.slice(0, -1), last!.replace(re, '$1').replace(/\s{2,}/g, ' ').trimEnd()]
+    }
+  } else {
+    const out: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!
+      const eq = /^(?:--model|-m)=(.+)$/.exec(a)
+      if (eq) model = eq[1]
+      else if ((a === '--model' || a === '-m') && i + 1 < args.length) model = args[++i]
+      else out.push(a)
+    }
+    if (model !== undefined) args = out
+  }
+  if (model === undefined) return p
+  let env = p.env
+  const have = p.env?.OPENCODE_CONFIG_CONTENT
+  let base: Record<string, unknown> | null = {}
+  try {
+    const v = have ? (JSON.parse(have) as unknown) : {}
+    base = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    base = null
+  }
+  // Config that isn't a JSON object stays as it was: it's someone's, and the model can't join it.
+  if (base) env = { ...p.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, model }) }
+  const own = (script ? args.at(-1)!.split(/\s+/) : args).includes('--standalone')
+  if (!own) args = withArgs({ ...p, args }, ['--standalone'])
+  return { ...p, args, env }
+}
+
 /** First line of `text` that matches one of the agent's usage-limit patterns. */
 export function matchLimit(lines: string[], patterns: string[] | undefined): string | null {
   if (!patterns?.length) return null

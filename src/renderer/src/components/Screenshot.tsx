@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from './ui/motion'
 import { Camera, Check, Monitor, MonitorSmartphone, SquareDashed, X } from 'lucide-react'
 import type { SnipScreen } from '@shared/protocol'
 import { accelLabel, attachText, SNIP_DELAYS, type SnipTarget } from '@shared/snip'
@@ -78,15 +79,15 @@ export function ScreenshotButton() {
             )}
             <MenuDivider />
             <div className="flex items-center gap-2 px-2.5 py-1" role="group" aria-label="Delay" onClick={stay}>
-              <span className="flex-1 text-[13px] text-fog">Delay</span>
+              <span className="flex-1 text-ui text-fog">Delay</span>
               <div className="flex rounded-[8px] bg-screen p-0.5 shadow-[inset_0_0_0_1px_var(--color-rail)]">
                 {SNIP_DELAYS.map((d) => (
                   <button
                     key={d}
                     role="menuitemradio"
                     aria-checked={info.delay === d}
-                    aria-label={d ? `${d} seconds delay` : 'No delay'}
-                    className={`h-7 min-w-[38px] rounded-[6px] px-2 text-[12px] tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-flame ${info.delay === d ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`}
+                    aria-label={d ? `${d}-second delay` : 'No delay'}
+                    className={`h-7 min-w-[38px] rounded-[6px] px-2 text-meta tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-flame ${info.delay === d ? 'bg-raise-2 font-medium text-chalk' : 'text-fog hover:text-chalk'}`}
                     onClick={() => setDelay(d)}
                   >
                     {d ? `${d} s` : 'None'}
@@ -109,7 +110,7 @@ export function ScreenshotButton() {
 
 function ScreenNumber({ s }: { s: SnipScreen & { here: boolean } }) {
   return (
-    <span aria-hidden className={`inline-grid size-[15px] place-items-center rounded-[4px] text-[10px] font-semibold tabular-nums shadow-[inset_0_0_0_1.25px_currentColor] ${s.here ? 'text-flame' : ''}`}>
+    <span aria-hidden className={`inline-grid size-[15px] place-items-center rounded-[4px] text-tag font-semibold tabular-nums shadow-[inset_0_0_0_1.25px_currentColor] ${s.here ? 'text-flame' : ''}`}>
       {s.n}
     </span>
   )
@@ -130,7 +131,7 @@ function attach(file: string): void {
   const line = frontLine()
   if (!line) return toast('Open a line first, then attach the screenshot to it.', 'error')
   hub.input(line.id, attachText(file, line))
-  toast(`Attached to @${line.name}. Write your message and send it.`)
+  toast(`Attached to @${line.name}. Add a message and send.`)
 }
 
 /**
@@ -156,58 +157,60 @@ export function ScreenshotNote() {
   const name = done?.path?.split(/[\\/]/).pop()
   return (
     <div role={done?.error ? 'alert' : 'status'} className="pointer-events-none fixed right-[calc(var(--panel-w)+20px)] bottom-5 z-[61] flex justify-end">
-      <AnimatePresence>
-        {done && (
-          <motion.div
-            key={done.at}
-            initial={{ opacity: 0, y: 12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
-            transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
-            className="pointer-events-auto flex w-[340px] flex-col gap-3 rounded-[14px] bg-raise p-3 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
-            onPointerEnter={() => setHold(true)}
-            onPointerLeave={() => setHold(false)}
-            onFocus={() => setHold(true)}
-            onBlur={() => setHold(false)}
-          >
-            {done.thumb && <img src={done.thumb} alt="The screenshot" className="h-[150px] w-full rounded-[9px] bg-raise-2 object-contain" />}
-            <div className="flex items-start gap-2">
-              <p className={`min-w-0 flex-1 text-[0.8125rem] leading-snug ${done.error ? 'text-danger' : 'font-medium text-chalk'}`}>
-                {done.error ?? 'Screenshot copied'}
-                {done.path && (
-                  <span className="block font-normal break-all text-fog">
-                    {done.w} × {done.h}, saved as {name}
-                  </span>
-                )}
-              </p>
-              <button className="icon-btn -mt-1 -mr-1 flex-none" aria-label="Close" onClick={() => setDone(null)}>
-                <X size={15} aria-hidden />
-              </button>
-            </div>
-            {done.path && (
-              <div className="flex gap-2">
-                {line && (
-                  <button
-                    className="h-8 min-w-0 flex-1 truncate rounded-[8px] bg-raise-2 px-3 text-[0.8125rem] font-medium text-chalk transition-colors hover:bg-rail-2"
-                    onClick={() => {
-                      attach(done.path!)
-                      setDone(null)
-                    }}
-                  >
-                    Attach to @{line.name}
-                  </button>
-                )}
-                <button
-                  className="h-8 flex-1 rounded-[8px] bg-raise-2 px-3 text-[0.8125rem] font-medium text-chalk transition-colors hover:bg-rail-2"
-                  onClick={() => void desktop!.openPath(done.path!, true)}
-                >
-                  Open folder
+      <MotionGroup group="overlays">
+        <AnimatePresence>
+          {done && (
+            <m.div
+              key={done.at}
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
+              transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
+              className="pointer-events-auto flex w-[340px] flex-col gap-3 rounded-[14px] bg-raise p-3 shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow-lg)]"
+              onPointerEnter={() => setHold(true)}
+              onPointerLeave={() => setHold(false)}
+              onFocus={() => setHold(true)}
+              onBlur={() => setHold(false)}
+            >
+              {done.thumb && <img src={done.thumb} alt="The screenshot" className="h-[150px] w-full rounded-[9px] bg-raise-2 object-contain" />}
+              <div className="flex items-start gap-2">
+                <p className={`min-w-0 flex-1 text-ui leading-snug ${done.error ? 'text-danger' : 'font-medium text-chalk'}`}>
+                  {done.error ?? 'Screenshot copied'}
+                  {done.path && (
+                    <span className="block font-normal break-all text-fog">
+                      {done.w} × {done.h}, saved as {name}
+                    </span>
+                  )}
+                </p>
+                <button className="icon-btn -mt-1 -mr-1 flex-none" aria-label="Close" onClick={() => setDone(null)}>
+                  <X size={15} aria-hidden />
                 </button>
               </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+              {done.path && (
+                <div className="flex gap-2">
+                  {line && (
+                    <button
+                      className="h-8 min-w-0 flex-1 truncate rounded-[8px] bg-raise-2 px-3 text-ui font-medium text-chalk transition-colors hover:bg-rail-2"
+                      onClick={() => {
+                        attach(done.path!)
+                        setDone(null)
+                      }}
+                    >
+                      Attach to @{line.name}
+                    </button>
+                  )}
+                  <button
+                    className="h-8 flex-1 rounded-[8px] bg-raise-2 px-3 text-ui font-medium text-chalk transition-colors hover:bg-rail-2"
+                    onClick={() => void desktop!.openPath(done.path!, true)}
+                  >
+                    Open folder
+                  </button>
+                </div>
+              )}
+            </m.div>
+          )}
+        </AnimatePresence>
+      </MotionGroup>
     </div>
   )
 }

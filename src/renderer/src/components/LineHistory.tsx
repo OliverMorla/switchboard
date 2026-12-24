@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from './ui/motion'
 import { Copy, History as HistoryIcon, Search, TextSearch } from 'lucide-react'
 import type { ChatInfo, SessionInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
 import { ago } from '@/lib/platform'
 import { showSession, toast, useStore } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 const key = (c: ChatInfo): string => `${c.agent}:${c.where}:${c.id}`
@@ -29,31 +31,34 @@ export function LineHistory({ s, pane }: { s: SessionInfo; pane: number }) {
   }, [open])
   return (
     <div className="relative" ref={ref}>
-      <button
-        className="icon-btn"
-        aria-label="Conversations in this project"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title="Conversations in this project, from every agent: switch this line to one, or open it beside"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <HistoryIcon size={15} />
-      </button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            role="dialog"
-            aria-label="Conversations in this project"
-            className="absolute top-[calc(100%+6px)] right-0 z-50 w-[460px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-[12px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)]"
-            initial={{ opacity: 0, scale: 0.97, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
-            transition={{ duration: 0.16, ease }}
-          >
-            <Body s={s} pane={pane} close={() => setOpen(false)} />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <Tip label="Chats in this project, from every agent">
+        <button
+          className="icon-btn"
+          aria-label="Chats in this project"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <HistoryIcon size={15} />
+        </button>
+      </Tip>
+      <MotionGroup group="overlays">
+        <AnimatePresence>
+          {open && (
+            <m.div
+              role="dialog"
+              aria-label="Chats in this project"
+              className="absolute top-[calc(100%+6px)] right-0 z-50 w-[460px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-[12px] bg-raise shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)]"
+              initial={{ opacity: 0, scale: 0.97, y: -4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
+              transition={{ duration: 0.16, ease }}
+            >
+              <Body s={s} pane={pane} close={() => setOpen(false)} />
+            </m.div>
+          )}
+        </AnimatePresence>
+      </MotionGroup>
     </div>
   )
 }
@@ -117,9 +122,9 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={`Conversations in ${s.project?.name ?? folder(s.cwd)}`}
-          aria-label="Find a conversation"
-          className="h-11 min-w-0 flex-1 bg-transparent text-[0.875rem] text-chalk outline-none placeholder:text-smoke"
+          placeholder={`Chats in ${s.project?.name ?? folder(s.cwd)}`}
+          aria-label="Find a chat"
+          className="h-11 min-w-0 flex-1 bg-transparent text-body text-chalk outline-none placeholder:text-smoke"
           onKeyDown={(e) => {
             if (e.key === 'Escape') (e.stopPropagation(), close())
             if (e.key === 'ArrowDown') (e.preventDefault(), setSel((i) => Math.min(rows - 1, i + 1)))
@@ -135,11 +140,11 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
       </div>
       <div ref={list} className="max-h-[min(380px,60vh)] overflow-y-auto p-1.5" aria-live="polite">
         {all === null ? (
-          <div className="flex items-center gap-2 px-3 py-4 text-[0.78125rem] text-smoke">
-            <span className="spinner" /> Reading conversations…
+          <div className="flex items-center gap-2 px-3 py-4 text-ui text-smoke">
+            <span className="spinner" /> Reading chats…
           </div>
         ) : !all.length ? (
-          <p className="px-3 py-6 text-center text-[0.78125rem] leading-relaxed text-smoke">No Claude Code, Codex or OpenCode conversations in this project yet.</p>
+          <p className="px-3 py-6 text-center text-ui leading-relaxed text-smoke">No Claude Code, Codex or OpenCode chats in this project yet.</p>
         ) : (
           <>
             {shown.map((c, i) => {
@@ -158,47 +163,48 @@ function Body({ s, pane, close }: { s: SessionInfo; pane: number; close: () => v
                   <span className="agent-dot mt-[7px] h-2 w-2 flex-none rounded-full" style={{ background: color(c.agent) }} aria-label={AGENT[c.agent] ?? c.agent} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
-                      <span className="min-w-0 truncate text-[0.8125rem] text-chalk">{c.title}</span>
+                      <span className="min-w-0 truncate text-ui text-chalk">{c.title}</span>
                       {here && <span className="tag flex-none">this line</span>}
-                      <span className="ml-auto flex-none text-[0.71875rem] tabular-nums text-smoke">{ago(c.at)}</span>
+                      <span className="ml-auto flex-none text-meta tabular-nums text-smoke">{ago(c.at)}</span>
                     </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[0.71875rem] text-smoke">
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-smoke">
                       <span className="flex-none">{AGENT[c.agent] ?? c.agent}</span>
                       {c.branch && <span className="truncate font-[family-name:var(--font-term)] text-fog">{c.branch}</span>}
                       {twoSides && <span className="tag flex-none">{c.where === 'wsl' ? 'WSL' : 'Windows'}</span>}
                       {c.account && <span className="tag flex-none">{c.account}</span>}
                       <span className="ml-auto flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100">{here ? '' : inPlace(c) ? '↵ switch here · ⇧↵ new line' : '↵ new line'}</span>
                     </div>
-                    {(c.snippet || c.last) && <div className="mt-0.5 truncate text-[0.75rem] text-fog">{c.snippet ?? `Last: ${c.last}`}</div>}
+                    {(c.snippet || c.last) && <div className="mt-0.5 truncate text-meta text-fog">{c.snippet ?? `Last: ${c.last}`}</div>}
                   </div>
-                  <button
-                    className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100"
-                    title="Copy its id (sb chats open <id>)"
-                    aria-label="Copy the conversation id"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void navigator.clipboard?.writeText(c.id).then(() => toast('Conversation id copied'))
-                    }}
-                  >
-                    <Copy size={13} />
-                  </button>
+                  <Tip label="Copy chat id (for sb chats open)">
+                    <button
+                      className="icon-btn !h-7 !w-7 flex-none opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100"
+                      aria-label="Copy chat id"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void navigator.clipboard?.writeText(c.id).then(() => toast('Chat id copied'))
+                      }}
+                    >
+                      <Copy size={13} />
+                    </button>
+                  </Tip>
                 </div>
               )
             })}
             {canDeep && (
               <button data-i={shown.length} data-active={sel === shown.length} className="chat-row" onMouseMove={() => setSel(shown.length)} onClick={() => void searchInside()}>
                 <TextSearch size={15} className="mt-0.5 flex-none text-flame" />
-                <span className="text-[0.8125rem] text-fog">
-                  Search inside these conversations for <span className="text-chalk">“{term}”</span>
+                <span className="text-ui text-fog">
+                  Search inside these chats for <span className="text-chalk">“{term}”</span>
                 </span>
               </button>
             )}
-            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-[0.78125rem] text-smoke">Nothing matches “{term}”.</p>}
+            {!shown.length && !canDeep && <p className="px-3 py-6 text-center text-ui text-smoke">Nothing matches “{term}”.</p>}
           </>
         )}
       </div>
-      <div className="flex items-center gap-2 border-t border-rail px-3.5 py-2 text-[0.71875rem] text-smoke">
-        <span className="min-w-0 flex-1 truncate">Every agent’s chats in this project, Windows and WSL. Same agent and folder: switches this line.</span>
+      <div className="flex items-center gap-2 border-t border-rail px-3.5 py-2 text-meta text-smoke">
+        <span className="min-w-0 flex-1 truncate">Every agent’s chats in this project, on Windows and WSL.</span>
         <span className="flex-none">
           <kbd className="font-sans">⇧↵</kbd> beside
         </span>

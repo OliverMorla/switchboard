@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { PanelEvent } from '../shared/browser'
 import type { HostState, SnipScreen } from '../shared/protocol'
 import type { SnipTarget } from '../shared/snip'
+import type { ScreenWindowOpen } from '../shared/screen-window'
 
 export type HostResult = { ok: boolean; error?: string; warnings?: string[] }
 
@@ -42,6 +43,8 @@ const api = {
   },
   /** Open a file or folder in its own app (or `reveal` it in its folder). Resolves to an error message, if any. */
   openPath: (p: string, reveal?: boolean): Promise<string | undefined> => ipcRenderer.invoke('sb:open-path', p, reveal),
+  /** Switchboard's Chrome extension: show its folder, or copy its path (as Chrome loads it) or chrome://extensions. Resolves to an error message, if any. */
+  chromeExtension: (op: 'reveal' | 'copy-folder' | 'copy-address'): Promise<string | undefined> => ipcRenderer.invoke('sb:chrome-extension', op),
   openConfig: (): Promise<void> => ipcRenderer.invoke('sb:open-config'),
   /** The folder with Switchboard's own logs. Resolves to an error message, if any. */
   openLogs: (): Promise<string | undefined> => ipcRenderer.invoke('sb:open-logs'),
@@ -50,6 +53,17 @@ const api = {
   newWindow: (): Promise<void> => ipcRenderer.invoke('sb:new-window'),
   /** How many files in this window's editor have unsaved edits, so quitting can ask first. */
   unsaved: (n: number): void => ipcRenderer.send('sb:unsaved', n),
+  /** The wake word (main/wake.ts): the spotter runs on this computer; it only says which word it heard. */
+  wake: {
+    start: (o: { words: string[]; strictness: number }): Promise<{ ok: true; engine: string } | { ok: false; error: string }> => ipcRenderer.invoke('sb:wake', 'start', o),
+    stop: (): Promise<void> => ipcRenderer.invoke('sb:wake', 'stop'),
+    reset: (): Promise<void> => ipcRenderer.invoke('sb:wake', 'reset'),
+    /** Why it's held back right now: the screen locked, the computer asleep, the screen shared. */
+    pauses: (): Promise<('locked' | 'asleep' | 'sharing')[]> => ipcRenderer.invoke('sb:wake', 'pauses'),
+    /** A tenth of a second of the microphone, 16 kHz. */
+    audio: (samples: Float32Array): void => ipcRenderer.send('sb:wake-audio', samples),
+    onEvent: (cb: (e: { t: 'hit'; word: string } | { t: 'pause'; why: 'locked' | 'asleep' | 'sharing'; on: boolean } | { t: 'error'; message: string }) => void) => on('sb:wake-event', cb)
+  },
   /** Toggle the OS's own voice typing (Win+H). False where there isn't one to toggle. */
   dictate: (): Promise<boolean> => ipcRenderer.invoke('sb:dictate'),
   /** The system's own sound settings. */
@@ -80,6 +94,22 @@ const api = {
     onDone: (cb: (d: { path?: string; thumb?: string; w?: number; h?: number; error?: string }) => void) => on('sb:snip-done', cb),
     /** "Attach to a line" in the floating note: attach this file to the line in front. */
     onAttach: (cb: (file: string) => void) => on('sb:snip-attach', cb)
+  },
+  /** Another computer's screen in a window of its own (main/screen-window.ts). */
+  screenWindow: {
+    /** Open it for this hub, or bring it forward. */
+    open: (o: ScreenWindowOpen): Promise<boolean> => ipcRenderer.invoke('sb:screen-window', 'open', o),
+    focus: (hub: string): Promise<boolean> => ipcRenderer.invoke('sb:screen-window', 'focus', hub),
+    /** The hubs whose screen windows are open. */
+    list: (): Promise<string[]> => ipcRenderer.invoke('sb:screen-window', 'list'),
+    onList: (cb: (hubs: string[]) => void) => on('sb:screen-windows', cb),
+    // From the screen window's own page:
+    /** What it was opened with; null in any other window. */
+    init: (): Promise<ScreenWindowOpen | null> => ipcRenderer.invoke('sb:screen-window', 'init'),
+    /** The session is over: close this window. */
+    done: (): Promise<void> => ipcRenderer.invoke('sb:screen-window', 'done'),
+    /** The window is being closed: end the session, then call done(). */
+    onClosing: (cb: () => void) => on('sb:screen-window-closing', cb)
   },
   screenDevices: (forget?: string): Promise<{ id: string; name: string; at: number }[]> => ipcRenderer.invoke('sb:screen-devices', forget),
   updates: {

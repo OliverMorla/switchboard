@@ -62,6 +62,7 @@ export function describeTool(name: string, i: Record<string, unknown>): Tool {
   const detail = (s: string): string | undefined => (s ? clipEnd(s, KEEP_DETAIL) : undefined)
   switch (name.toLowerCase()) {
     case 'bash':
+    case 'shell':
     case 'powershell':
       return { tool: 'run', text: str(i.description) || clipEnd(str(i.command).split('\n')[0]!, 120) || 'Ran a command', detail: detail(str(i.command)) }
     case 'read':
@@ -87,7 +88,7 @@ export function describeTool(name: string, i: Record<string, unknown>): Tool {
     case 'agent':
       return { tool: 'agent', text: str(i.description) || 'Started a helper', detail: detail(str(i.prompt)) }
     case 'skill':
-      return { tool: 'other', text: `Used ${str(i.skill) || str(i.name) || 'a skill'}` }
+      return { tool: 'other', text: `Used ${str(i.skill) || str(i.name) || str(i.id) || 'a skill'}` }
     case 'todowrite':
     case 'taskcreate':
     case 'taskupdate': {
@@ -95,7 +96,8 @@ export function describeTool(name: string, i: Record<string, unknown>): Tool {
       const list = todos.map((t) => `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '›' : '·'} ${str(t.content)}`).join('\n')
       return { tool: 'plan', text: str(i.subject) || 'Updated the plan', detail: detail(list) }
     }
-    case 'askuserquestion': {
+    case 'askuserquestion':
+    case 'question': {
       const qs = Array.isArray(i.questions) ? (i.questions as { question?: string; options?: { label?: string }[] }[]) : []
       return {
         tool: 'ask',
@@ -375,7 +377,9 @@ export class ChatFeed {
       const d = describeTool(str(data.tool), obj(st.input))
       const state = st.status === 'completed' ? 'done' : st.status === 'error' ? 'failed' : 'running'
       this.add({ k: 'tool', state, at, ...d, ...(out && (state === 'failed' || !['read', 'edit'].includes(d.tool ?? '')) ? { out: clipStart(out, KEEP_OUT) } : {}) })
-    }
+    } else if (data.type === 'compaction') this.add({ k: 'note', text: 'Earlier conversation summarized', at })
+    // A reply that failed (a usage limit, a model that isn't available): what OpenCode said about it.
+    else if (data.type === 'error' && str(data.text).trim()) this.add({ k: 'note', text: clipEnd(str(data.text).trim(), KEEP_TEXT), at })
   }
 }
 

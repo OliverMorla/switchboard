@@ -1,13 +1,14 @@
 import { create } from 'zustand'
 import { kindMeta } from '@shared/kinds'
 import { isPhone } from './phone'
+import { applyMotion, MOTION_DEFAULTS } from './motion'
 import { showLines } from './view'
 import { cleanRailView, railOrder, railSections, type RailSection, type RailView } from './railGroups'
 import type { Openable } from '@shared/openables'
 import type { DropItem, SendJob, ClipFile, PushDevice, AgentDef, ApprovalInfo, HubInfo, PasskeyOptions, PersonInfo, Profile, ProjectsState, DiscoveryState, SessionInfo, ActivityEntry, ScreenDisplay, PadSupport, PasskeyPrompt, ProtectedWindow, UsageInfo, ResourceInfo } from '@shared/protocol'
 
 export type ConnState = 'connecting' | 'open' | 'offline' | 'unpaired'
-export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'hubs' | 'about' | 'schedules'
+export type SettingsTab = 'setup' | 'lines' | 'projects' | 'people' | 'agents' | 'devices' | 'notify' | 'voice' | 'limits' | 'performance' | 'research' | 'privacy' | 'terminal' | 'interface' | 'motion' | 'hubs' | 'about' | 'schedules'
 export type PaletteMode = 'all' | 'projects' | 'mention' | 'continue' | 'research'
 export type VoiceKey = 'AltRight' | 'ControlRight' | 'off'
 
@@ -46,8 +47,8 @@ interface State {
   /** The keyboard shortcuts sheet is open. */
   help: boolean
   settings: SettingsTab | null
-  /** The setup guide is open; `first` on a new computer. */
-  guide: { first: boolean } | null
+  /** The setup guide is open; `first` on a new computer; `at`: the step it opens on; `only`: that one step on its own (Install Chrome extension). */
+  guide: { first: boolean; at?: string; only?: boolean } | null
   projects: ProjectsState | null
   /** The search for projects on the hub computer (Settings → Projects, Setup). */
   discovery: DiscoveryState | null
@@ -143,6 +144,8 @@ export interface UiPrefs {
   sideToggle: boolean
   /** Continue in Chrome button on lines (Windows only). */
   chromeButton: boolean
+  /** "Set up Chrome" in the top bar until a Chrome profile is paired (ChromeSetupButton.tsx). */
+  chromeSetup: boolean
   /** Memory, processor, graphics and disk meters at the foot of the sidebar. */
   resourceHud: boolean
   /** Temperatures beside those meters, where the computer gives them. */
@@ -167,8 +170,15 @@ export interface UiPrefs {
   notifications: boolean
   /** Catch `@codex …` typed at the start of a line's prompt. */
   mentions: boolean
-  /** Animations across the app (off = reduced motion). */
+  /** Animations across the app, and which kinds (lib/motion.ts works out what may move). */
   motion: boolean
+  /** Animations stop while the system asks for reduced motion. Off = the switches here decide. */
+  motionSystem: boolean
+  motionOverlays: boolean
+  motionTooltips: boolean
+  motionLists: boolean
+  motionPanels: boolean
+  motionScreen: boolean
 }
 
 export const UI_DEFAULTS: UiPrefs = {
@@ -176,6 +186,7 @@ export const UI_DEFAULTS: UiPrefs = {
   machines: true,
   sideToggle: true,
   chromeButton: true,
+  chromeSetup: true,
   resourceHud: true,
   resourceTemps: true,
   groupMemory: true,
@@ -188,7 +199,7 @@ export const UI_DEFAULTS: UiPrefs = {
   updateBanner: true,
   notifications: true,
   mentions: true,
-  motion: true
+  ...MOTION_DEFAULTS
 }
 const UI = 'sb.ui'
 function loadUi(): UiPrefs {
@@ -202,7 +213,7 @@ export function setUi(p: Partial<UiPrefs>): void {
   const ui = { ...useStore.getState().ui, ...p }
   localStorage.setItem(UI, JSON.stringify(ui))
   useStore.setState({ ui })
-  document.documentElement.dataset.motion = ui.motion ? 'on' : 'off'
+  applyMotion(ui)
 }
 
 const RAIL = 'sb.railView'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PATH_HINT, PATH_LABEL, PATH_SHORT, type NetPath } from '@/lib/netpath'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import {
   ChevronDown,
   ChevronUp,
@@ -13,6 +13,7 @@ import {
   Minimize,
   Monitor,
   MousePointerClick,
+  PictureInPicture2,
   RotateCw,
   SlidersHorizontal,
   TextCursorInput,
@@ -22,18 +23,24 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
-import type { ScreenInput, StreamSettings } from '@shared/protocol'
+import type { ScreenDisplay, ScreenInput, StreamSettings } from '@shared/protocol'
 import { cleanSettings } from '@shared/stream'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
+import { desktop } from '@/lib/platform'
+import { useScreenView } from '@/lib/screenWindow'
 import { toast, useStore } from '@/lib/store'
 import { loadSettings, saveSettings, screenFit, viewerCaps, ViewerStream, type StreamStats } from '@/lib/stream'
 import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInput'
-import { StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
+import { BarSelect, MOUSE_LABEL, mouseChoices, StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
+import { effectiveMouse, mouseForStreamMode, type MouseMode } from '@shared/cursor'
+import { setMouseMode, useMouseMode } from '@/lib/mouseMode'
 import { ClipTray, DropHint, GuardedNotice, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
 import { QuickKeys, TypeIn, useRealKeyboard } from './RemoteKeys'
 import { cover, MAX_ZOOM, nextZoom, nudge, zoomText } from '@/lib/zoom'
 import { loadTouchPad, saveTouchPad, TOUCH_SLOT, TouchPad } from './TouchPad'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from './ui/dropdown-menu'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 const TAP_MS = 240
@@ -58,7 +65,11 @@ export function RemoteScreen() {
 }
 
 function Viewer() {
-  const st = useStore((s) => s.screen)!
+  // Stopped: the screen is gone from the store while this fades out; it shows the last state meanwhile.
+  const now = useStore((s) => s.screen)
+  const last = useRef(now)
+  if (now) last.current = now
+  const st = now ?? last.current!
   const host = useStore((s) => s.hub?.hostname ?? 'the computer')
   const signin = useStore((s) => s.hub?.signin)
   /** Sign-in screen access's page, opened by hand to answer a window remote input can't reach. */
@@ -82,6 +93,8 @@ function Viewer() {
   const [portrait, setPortrait] = useState(() => matchMedia('(orientation: portrait)').matches)
   const fine = useFinePointer()
   const [settings, setSettings] = useState(loadSettings)
+  /** How the mouse works here (shared/cursor.ts), remembered on this device. */
+  const mouseMode = useMouseMode((s) => s.mode)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const [caps, setCaps] = useState<Caps | null>(null)
@@ -101,7 +114,11 @@ function Viewer() {
   const [sharpOn, setSharpOn] = useState(false)
   const [muted, setMuted] = useState(false)
   const rtc = !!st.rtc
-  const control = st.control
+  // Shrunk to a corner (phone or browser): still connected and showing, but the app has the input.
+  const mini = useScreenView((v) => v.mini) && !desktop
+  useEffect(() => () => useScreenView.setState({ mini: false }), [])
+  const [corner, setCorner] = useState<Corner>(loadCorner)
+  const control = st.control && !mini
   const send = useCallback(
     (e: ScreenInput): void => {
       // Straight to the computer when the stream is up; through the hub otherwise.
@@ -252,6 +269,9 @@ function Viewer() {
 
   const change = (patch: Partial<StreamSettings>): void => {
     const next = cleanSettings({ ...settings, ...patch })
+    // Gaming captures the mouse, as it always has; Balanced lets it go. The Mouse menu can change it after.
+    const mouseNext = mouseForStreamMode(mouseMode, settings.mode, next.mode)
+    if (mouseNext !== mouseMode) setMouseMode(mouseNext)
     setSettings(next)
     saveSettings(next)
     stream.current?.settings({ ...next, fit: screenFit() })
@@ -274,12 +294,16 @@ function Viewer() {
   const lostError = stuck && !st.viewing ? `Couldn’t reconnect to ${host}. Is it on, with Switchboard open?` : undefined
   const error = st.error ?? lostError
   const waiting = !st.viewing && !error
+  // Something to answer (an error, Try again): full size, where its buttons can be pressed.
+  useEffect(() => {
+    if (error) useScreenView.setState({ mini: false })
+  }, [error])
   const displays = st.displays ?? []
   const at = displays.findIndex((d) => d.id === st.display)
-  const nextDisplay = (): void => {
-    if (displays.length < 2) return
+  const pickDisplay = (id: string): void => {
+    if (id === st.display) return
     if (!rtc) setHasFrame(false)
-    hub.screenPick(displays[(at + 1) % displays.length]!.id)
+    hub.screenPick(id)
   }
 
   // The controls live in a glass pill over the screen; tap it to open the toolbar. It folds away
@@ -291,12 +315,15 @@ function Viewer() {
   const [menuOpen, setMenuOpen] = useState(false)
   const poke = (): void => setTouched(Date.now())
   const barRef = useRef<HTMLDivElement>(null)
+  // A mouse resting on the bar is about to use it: folding away then would put the click on the
+  // picture instead (the button "did nothing", and the other computer got a click). It folds once the mouse leaves.
+  const [hover, setHover] = useState(false)
   useEffect(() => {
-    if (!bar || sheet || menuOpen) return
+    if (!bar || sheet || menuOpen || hover) return
     // Not from under a keyboard or a screen reader working in it: that would lose their place.
     const t = setTimeout(() => (barRef.current?.contains(document.activeElement) ? poke() : setBar(false)), BAR_IDLE_MS)
     return () => clearTimeout(t)
-  }, [bar, touched, sheet, menuOpen])
+  }, [bar, touched, sheet, menuOpen, hover])
 
   // Browsers that can (Android, iPad, PCs) hide their own bars too. Gaming on a PC also takes
   // the keys the system would keep (Esc, Alt+Tab, the Windows key); hold Esc to leave.
@@ -333,11 +360,18 @@ function Viewer() {
     })
   }
 
-  const live = st.control && st.viewing
+  const live = control && st.viewing
+  const shrink = (): void => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    typeField.current?.blur()
+    setSheet(false)
+    setBar(false)
+    useScreenView.setState({ mini: true })
+  }
   const pick = displays[at] ?? displays.find((d) => d.primary) ?? displays[0]
   const shared = useMemo(() => ({ w: pick?.width || 1920, h: pick?.height || 1080 }), [pick?.width, pick?.height])
   const status = st.viewing ? (st.control ? host : `${host} · view only`) : st.resuming ? 'Reconnecting…' : 'Connecting…'
-  const gaming = settings.mode === 'gaming'
+  const mouse = effectiveMouse(mouseMode, { rtc })
   const sound = rtc && settings.audio && st.audio
   const padOn = live && rtc && touchPad && !fine
   const padNotice = (pads > 0 || padOn) && st.pads && st.pads !== 'ok'
@@ -387,7 +421,7 @@ function Viewer() {
           <div className="max-w-[320px]">
             {error ? (
               <>
-                <p className="text-[0.9375rem] text-chalk" role="alert">
+                <p className="text-body text-chalk" role="alert">
                   {error}
                 </p>
                 <div className="mt-5 flex justify-center gap-2">
@@ -404,7 +438,7 @@ function Viewer() {
                 <span className="spinner mx-auto mb-4 block" />
                 {st.resuming ? (
                   <>
-                    <p className="text-[0.9375rem] text-chalk" aria-hidden>
+                    <p className="text-body text-chalk" aria-hidden>
                       Reconnecting to {host}…
                     </p>
                     {slow && (
@@ -415,10 +449,10 @@ function Viewer() {
                   </>
                 ) : (
                   <>
-                    <p className="text-[0.9375rem] text-chalk" aria-hidden>
+                    <p className="text-body text-chalk" aria-hidden>
                       Waiting for {host}
                     </p>
-                    <p className="mt-1.5 text-[0.8125rem] text-fog">The first time, allow this device on the computer.</p>
+                    <p className="mt-1.5 text-ui text-fog">The first time, allow this device on the computer.</p>
                   </>
                 )}
               </>
@@ -430,17 +464,20 @@ function Viewer() {
   )
 
   return (
-    <motion.div
+    <m.div
       ref={root}
-      className="fixed inset-0 z-[55] flex flex-col bg-black"
+      className={mini ? 'fixed z-[55] flex aspect-video w-[min(46vw,240px)] flex-col overflow-hidden rounded-[14px] bg-black shadow-[0_0_0_1px_rgb(255_255_255/0.14),0_12px_32px_rgb(0_0_0/0.45)]' : 'fixed inset-0 z-[55] flex flex-col bg-black'}
+      style={mini ? tileAt(corner) : undefined}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.14 } }}
       transition={{ duration: 0.2, ease }}
       {...(live ? files.dropProps : {})}
+      aria-label={mini ? `${host}’s screen, shrunk` : undefined}
+      role={mini ? 'region' : undefined}
     >
       {fine ? (
-        <DeskInput send={send} control={live} gaming={gaming && rtc} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()} quiet={!!guarded}>
+        <DeskInput send={send} control={live} mouse={mouse} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()} quiet={!!guarded}>
           {picture}
         </DeskInput>
       ) : (
@@ -449,8 +486,8 @@ function Viewer() {
           control={live}
           surface={surface}
           size={shared}
-          top={padOn && portrait}
-          zoom={zoom}
+          top={padOn && portrait && !mini}
+          zoom={mini ? 1 : zoom}
           onZoom={setZoom}
           resetKey={resetN}
           dismiss={() => (sheet ? (setSheet(false), true) : bar ? (setBar(false), true) : false)}
@@ -459,23 +496,31 @@ function Viewer() {
         </Trackpad>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8px)] z-10 flex flex-col items-center gap-2 px-2">
-        <motion.div
+      {mini ? (
+        <MiniControls host={host} live={st.viewing} corner={corner} onCorner={setCorner} tile={root} onStop={stop} />
+      ) : (
+      <>
+      {/* The controls: their own layer above the picture, so nothing of the picture's (pointer capture,
+          the input layer) can come between a press on them and its click. */}
+      <div data-screen-bar className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+8px)] isolate z-20 flex flex-col items-center gap-2 px-2">
+        <m.div
           layout
           className="glass pointer-events-auto flex max-w-full items-center overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
           style={{ borderRadius: bar ? 26 : 999 }}
           transition={{ duration: 0.24, ease }}
           ref={barRef}
           onPointerDown={poke}
+          onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(true)}
+          onPointerLeave={() => setHover(false)}
           onFocus={poke}
           role="toolbar"
           aria-label="Screen controls"
         >
           {!bar ? (
-            <motion.button
+            <m.button
               key="pill"
               layout="position"
-              className="flex h-9 min-w-0 items-center gap-2 rounded-full pr-2.5 pl-3 text-[0.78125rem] font-medium pointer-coarse:h-11"
+              className="flex h-9 min-w-0 items-center gap-2 rounded-full pr-2.5 pl-3 text-ui font-medium pointer-coarse:h-11"
               aria-expanded={false}
               aria-label={`${status}${path ? `, over ${PATH_LABEL[path]}` : ''}. Show controls`}
               onClick={() => (setBar(true), poke())}
@@ -485,38 +530,32 @@ function Viewer() {
               <span className={`h-2 w-2 flex-none rounded-full ${st.viewing ? 'bg-success' : 'bg-white/50'}`} />
               <span className="max-w-[42vw] truncate">{status}</span>
               {path && st.viewing && (
-                <span className="flex-none rounded-full bg-white/12 px-2 py-0.5 text-[0.6875rem] font-medium" title={PATH_HINT[path]} aria-hidden>
+                <span className="flex-none rounded-full bg-white/12 px-2 py-0.5 text-tag font-medium" title={PATH_HINT[path]} aria-hidden>
                   {PATH_SHORT[path]}
                 </span>
               )}
               <ChevronDown size={15} className="flex-none opacity-80" aria-hidden />
-            </motion.button>
+            </m.button>
           ) : (
-            <motion.div key="bar" className="flex items-center max-[500px]:flex-wrap max-[500px]:justify-center min-[401px]:gap-0.5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, delay: 0.06 }}>
+            <m.div key="bar" className="flex items-center max-[500px]:flex-wrap max-[500px]:justify-center min-[401px]:gap-0.5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, delay: 0.06 }}>
               <button className="glass-btn" aria-expanded aria-label="Hide controls" onClick={() => setBar(false)}>
                 <ChevronUp size={18} />
               </button>
-              {displays.length > 1 && st.viewing && (
-                <button className="glass-btn min-[401px]:!inline-flex min-[401px]:!w-auto items-center gap-1.5 text-[0.78125rem] font-medium tabular-nums min-[401px]:px-3" onClick={nextDisplay}>
-                  <Monitor size={17} aria-hidden />
-                  <span className="max-[400px]:sr-only">
-                    <span className="sr-only">Monitor </span>
-                    {Math.max(1, at + 1)}/{displays.length}
-                    <span className="sr-only">, show the next one</span>
-                  </span>
-                </button>
-              )}
+              {displays.length > 1 && st.viewing && <MonitorMenu displays={displays} current={pick?.id} onPick={pickDisplay} onOpen={setMenuOpen} container={full ? root.current : null} />}
               {/* On a PC, every stream setting is a dropdown right here; a phone gets the sheet. */}
               {fine && rtc && st.viewing && (
                 <>
                   <span className="mx-1 h-5 w-px flex-none bg-white/15" aria-hidden />
                   <StreamBarMenus settings={settings} onChange={change} caps={caps} native={shared} fit={screenFit()} host={host} onOpen={setMenuOpen} />
-                  <button className="glass-btn" data-on={showStats} aria-label="Stats" aria-pressed={showStats} title="Frame rate, bitrate and delay" onClick={() => toggleStats(!showStats)}>
-                    <Gauge size={17} />
-                  </button>
+                  <Tip label="Frame rate, bitrate and delay">
+                    <button className="glass-btn" data-on={showStats} aria-label="Stats" aria-pressed={showStats} onClick={() => toggleStats(!showStats)}>
+                      <Gauge size={17} />
+                    </button>
+                  </Tip>
                   <span className="mx-1 h-5 w-px flex-none bg-white/15" aria-hidden />
                 </>
               )}
+              {fine && live && <MouseMenu mode={mouseMode} rtc={rtc} host={host} onOpen={setMenuOpen} />}
               {st.viewing && (
                 <button className="glass-btn" data-on={sheet} aria-label={fine && rtc ? 'More stream settings' : 'Stream settings'} aria-pressed={sheet} onClick={() => setSheet((v) => !v)}>
                   <SlidersHorizontal size={17} />
@@ -528,18 +567,19 @@ function Viewer() {
                 </button>
               )}
               {!fine && st.viewing && (
-                <button
-                  className="glass-btn min-[401px]:!inline-flex min-[401px]:!w-auto items-center gap-1 text-[0.78125rem] font-medium tabular-nums min-[401px]:px-2.5"
-                  data-on={zoom > 1}
-                  aria-label={`Zoom, now ${zoomText(zoom)}. Pinch the screen to zoom too`}
-                  title="Zoom in: the view follows the pointer. Pinch with two fingers too."
-                  onClick={() => setZoom(nextZoom(zoom))}
-                >
-                  {zoom > 1 ? <ZoomOut size={17} aria-hidden /> : <ZoomIn size={17} aria-hidden />}
-                  <span className="max-[400px]:sr-only" aria-hidden>
-                    {zoomText(zoom)}
-                  </span>
-                </button>
+                <Tip label="Zoom in: the view follows the pointer. Pinch with two fingers too.">
+                  <button
+                    className="glass-btn min-[401px]:!inline-flex min-[401px]:!w-auto items-center gap-1 text-ui font-medium tabular-nums min-[401px]:px-2.5"
+                    data-on={zoom > 1}
+                    aria-label={`Zoom, now ${zoomText(zoom)}. Pinch the screen to zoom too`}
+                    onClick={() => setZoom(nextZoom(zoom))}
+                  >
+                    {zoom > 1 ? <ZoomOut size={17} aria-hidden /> : <ZoomIn size={17} aria-hidden />}
+                    <span className="max-[400px]:sr-only" aria-hidden>
+                      {zoomText(zoom)}
+                    </span>
+                  </button>
+                </Tip>
               )}
               {canFull && (
                 <button className="glass-btn" aria-label={full ? 'Leave full screen' : 'Full screen'} aria-pressed={full} onClick={toggleFull}>
@@ -548,18 +588,22 @@ function Viewer() {
               )}
               {live && !fine && (
                 <>
-                  <button className="glass-btn" data-on={padOn} aria-label="Gamepad" aria-pressed={padOn} title="On-screen Xbox controller" onClick={togglePad}>
-                    <Gamepad2 size={19} />
-                  </button>
+                  <Tip label="On-screen Xbox controller">
+                    <button className="glass-btn" data-on={padOn} aria-label="Gamepad" aria-pressed={padOn} onClick={togglePad}>
+                      <Gamepad2 size={19} />
+                    </button>
+                  </Tip>
                   {/* Two fingers do the same; upright there's no room to spare. */}
                   {!portrait && (
                     <button className="glass-btn" aria-label="Right click" onClick={() => send({ k: 'click', b: 'right' })}>
                       <MousePointerClick size={18} />
                     </button>
                   )}
-                  <button className="glass-btn" data-on={keysOn} aria-label="Quick keys" aria-pressed={keysOn} title="Select all, copy, paste, delete, Enter, Alt Tab and Alt F4" onClick={toggleKeys}>
-                    <Keyboard size={18} />
-                  </button>
+                  <Tip label="Select all, copy, paste, delete, Enter, Alt Tab and Alt F4">
+                    <button className="glass-btn" data-on={keysOn} aria-label="Quick keys" aria-pressed={keysOn} onClick={toggleKeys}>
+                      <Keyboard size={18} />
+                    </button>
+                  </Tip>
                   <button
                     className="glass-btn"
                     data-on={typing}
@@ -575,24 +619,37 @@ function Viewer() {
               )}
               {live && (
                 <>
-                  <button className="glass-btn" aria-label="Paste from this device" title="Paste from this device (Ctrl+V)" onClick={() => void pasteHere()}>
-                    <ClipboardPaste size={17} />
-                  </button>
-                  <button className="glass-btn" aria-label={`Send files to ${host}`} title={`Send files to ${host} (or drop them on the screen)`} onClick={() => filePick.current?.click()}>
-                    <FileUp size={17} />
-                  </button>
+                  <Tip label="Paste from this device (Ctrl+V)">
+                    <button className="glass-btn" aria-label="Paste from this device" onClick={() => void pasteHere()}>
+                      <ClipboardPaste size={17} />
+                    </button>
+                  </Tip>
+                  <Tip label={`Send files to ${host} (or drop them on the screen)`}>
+                    <button className="glass-btn" aria-label={`Send files to ${host}`} onClick={() => filePick.current?.click()}>
+                      <FileUp size={17} />
+                    </button>
+                  </Tip>
                 </>
               )}
-              <button className="glass-btn" aria-label="Reconnect" title="Reconnect: lets go of stuck buttons and keys, and gets a fresh picture" onClick={reconnect}>
-                <RotateCw size={17} />
-              </button>
+              {!desktop && (
+                <Tip label="Shrink to a corner: use the app and come back, still connected">
+                  <button className="glass-btn" aria-label="Shrink to a corner" onClick={shrink}>
+                    <PictureInPicture2 size={17} />
+                  </button>
+                </Tip>
+              )}
+              <Tip label="Reconnect: lets go of stuck buttons and keys, and gets a fresh picture">
+                <button className="glass-btn" aria-label="Reconnect" onClick={reconnect}>
+                  <RotateCw size={17} />
+                </button>
+              </Tip>
               <button className="glass-btn is-stop ml-1" aria-label="Stop" onClick={stop}>
                 <X size={15} />
                 <span className="max-[400px]:sr-only">Stop</span>
               </button>
-            </motion.div>
+            </m.div>
           )}
-        </motion.div>
+        </m.div>
         <AnimatePresence>{real && <Connected key="kb" />}</AnimatePresence>
       </div>
 
@@ -625,7 +682,7 @@ function Viewer() {
       {showStats && st.viewing && rtc && <StatsOverlay s={stats} />}
       {padNotice && (
         <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+64px)] z-10 flex justify-center px-4" role="status">
-          <span className="glass max-w-[440px] rounded-[14px] px-4 py-2.5 text-center text-[0.8125rem] leading-snug">
+          <span className="glass max-w-[440px] rounded-[14px] px-4 py-2.5 text-center text-ui leading-snug">
             {st.pads === 'driver' ? `Controllers need the ViGEmBus driver on ${host}. Stream settings has the link.` : `Controllers work when ${host} runs Windows.`}
           </span>
         </div>
@@ -651,7 +708,190 @@ function Viewer() {
         )}
       </AnimatePresence>
       <AnimatePresence>{portrait && st.viewing && !fine && <Hint key="hint" />}</AnimatePresence>
-    </motion.div>
+      </>
+      )}
+    </m.div>
+  )
+}
+
+/** Each monitor's own name (from the computer), numbered where two share one. */
+export function monitorNames(displays: ScreenDisplay[]): string[] {
+  const base = displays.map((d, i) => d.label.trim() || `Display ${i + 1}`)
+  return base.map((n, i) => (base.indexOf(n) !== base.lastIndexOf(n) ? `${n} (${i + 1})` : n))
+}
+
+/** Which of the computer's monitors to show: by name and size, the one shown checked. Radix gives it the keys. */
+function MonitorMenu({
+  displays,
+  current,
+  onPick,
+  onOpen,
+  container
+}: {
+  displays: ScreenDisplay[]
+  current?: string
+  onPick: (id: string) => void
+  onOpen: (open: boolean) => void
+  /** The full-screen viewer, when it is: a menu outside it wouldn't show. */
+  container: HTMLElement | null
+}) {
+  const names = monitorNames(displays)
+  const i = Math.max(0, displays.findIndex((d) => d.id === current))
+  const [open, setOpen] = useState(false)
+  const list = useRef<HTMLDivElement>(null)
+  // Opens on the monitor shown now, as a list of choices should (Radix starts on the first).
+  useEffect(() => {
+    if (!open) return
+    const f = requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')?.focus())
+    return () => cancelAnimationFrame(f)
+  }, [open])
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o)
+        onOpen(o)
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <button
+          className="glass-btn items-center gap-1.5 text-ui font-medium min-[401px]:!inline-flex min-[401px]:!w-auto min-[401px]:pr-2.5 min-[401px]:pl-3"
+          aria-label={`Monitor: ${names[i]}, ${i + 1} of ${displays.length}. Choose another`}
+        >
+          <Monitor size={17} aria-hidden />
+          <span className="max-w-[16ch] truncate max-[400px]:hidden" aria-hidden>
+            {names[i]}
+          </span>
+          <ChevronDown size={13} className="opacity-70 max-[400px]:hidden" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        container={container}
+        align="start"
+        loop
+        className="glass-sheet w-[18rem]"
+        ref={list}
+      >
+        <DropdownMenuLabel className="text-neutral-400">Monitors, left to right</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={displays[i]?.id} onValueChange={onPick}>
+          {displays.map((d, k) => (
+            <DropdownMenuRadioItem key={d.id} value={d.id} className="text-neutral-50 data-[highlighted]:bg-white/[0.12]">
+              <span className="min-w-0 flex-1 truncate">{names[k]}</span>
+              <span className="flex-none text-meta text-neutral-300 tabular-nums">
+                {d.width}×{d.height}
+                {d.primary ? ' · main' : ''}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** How the mouse works on the other computer's screen: Direct, Two pointers or Captured (PC only; touch has no pointer to match). */
+function MouseMenu({ mode, rtc, host, onOpen }: { mode: MouseMode; rtc: boolean; host: string; onOpen: (open: boolean) => void }) {
+  return (
+    <>
+      <span className="mx-1 h-5 w-px flex-none bg-white/15" aria-hidden />
+      <BarSelect name="Mouse" value={mode} text={MOUSE_LABEL[mode]} choices={mouseChoices(host, rtc)} onPick={setMouseMode} onOpen={onOpen} />
+    </>
+  )
+}
+
+type Corner = 'tl' | 'tr' | 'bl' | 'br'
+const CORNER = 'sb.screenCorner'
+const loadCorner = (): Corner => {
+  const c = localStorage.getItem(CORNER)
+  return c === 'tl' || c === 'tr' || c === 'bl' || c === 'br' ? c : 'tr'
+}
+/** Where the shrunk screen sits: clear of the header at the top and the message box at the bottom. */
+const tileAt = (c: Corner): React.CSSProperties => ({
+  [c[0] === 't' ? 'top' : 'bottom']: c[0] === 't' ? 'calc(env(safe-area-inset-top) + 64px)' : 'calc(env(safe-area-inset-bottom) + 96px)',
+  [c[1] === 'l' ? 'left' : 'right']: 'calc(max(env(safe-area-inset-left), env(safe-area-inset-right)) + 12px)'
+})
+
+/**
+ * The shrunk screen's own controls (phone and browser): tap to have it full size again, drag it to
+ * another corner (or the arrow keys), stop it. The picture underneath keeps playing: same stream, no reconnect.
+ */
+function MiniControls({
+  host,
+  live,
+  corner,
+  onCorner,
+  tile,
+  onStop
+}: {
+  host: string
+  live: boolean
+  corner: Corner
+  onCorner: (c: Corner) => void
+  tile: React.RefObject<HTMLDivElement | null>
+  onStop: () => void
+}) {
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const dragged = useRef(false)
+  const put = (c: Corner): void => {
+    localStorage.setItem(CORNER, c)
+    onCorner(c)
+  }
+  const grow = (): void => useScreenView.setState({ mini: false })
+  const keys = (e: React.KeyboardEvent): void => {
+    const v = e.key === 'ArrowUp' ? 't' : e.key === 'ArrowDown' ? 'b' : null
+    const h = e.key === 'ArrowLeft' ? 'l' : e.key === 'ArrowRight' ? 'r' : null
+    if (!v && !h) return
+    e.preventDefault()
+    put(`${v ?? corner[0]}${h ?? corner[1]}` as Corner)
+  }
+  return (
+    <>
+      <button
+        className="absolute inset-0 z-10 cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-flame)]"
+        // Inline: the app gives every button `touch-action: manipulation`, which would let the page pan instead of the drag.
+        style={{ borderRadius: 'inherit', touchAction: 'none' }}
+        aria-label={`${host}’s screen. Show it full size; arrow keys move it to another corner`}
+        onClick={() => (dragged.current ? (dragged.current = false) : grow())}
+        onKeyDown={keys}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current = { x: e.clientX, y: e.clientY, moved: false }
+          // Only the click that ends a drag is skipped; a drag doesn't always end in one.
+          dragged.current = false
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current
+          const el = tile.current
+          if (!d || !el) return
+          const dx = e.clientX - d.x
+          const dy = e.clientY - d.y
+          if (!d.moved && Math.hypot(dx, dy) < 8) return
+          d.moved = true
+          el.style.translate = `${dx}px ${dy}px`
+        }}
+        onPointerUp={() => {
+          const d = drag.current
+          const el = tile.current
+          drag.current = null
+          if (!d?.moved || !el) return
+          // To the corner nearest where it was let go.
+          const r = el.getBoundingClientRect()
+          el.style.translate = ''
+          dragged.current = true
+          put(`${r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b'}${r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r'}`)
+        }}
+        onPointerCancel={() => {
+          drag.current = null
+          if (tile.current) tile.current.style.translate = ''
+        }}
+      />
+      <span className={`pointer-events-none absolute top-2 left-2 z-20 h-2 w-2 rounded-full ${live ? 'bg-success' : 'bg-white/50'}`} aria-hidden />
+      <button className="group absolute top-0 right-0 z-20 grid h-11 w-11 place-items-center outline-none" aria-label={`Stop seeing ${host}’s screen`} onClick={onStop}>
+        <span className="glass grid h-7 w-7 place-items-center rounded-full transition-colors group-hover:bg-white/20 group-focus-visible:shadow-[0_0_0_2px_var(--color-flame)] group-active:bg-white/25">
+          <X size={14} aria-hidden />
+        </span>
+      </button>
+    </>
   )
 }
 
@@ -664,9 +904,9 @@ function Connected() {
   }, [])
   if (!show) return null
   return (
-    <motion.p className="glass rounded-full px-4 py-2 text-[0.875rem]" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+    <m.p className="glass rounded-full px-4 py-2 text-body" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
       Keyboard connected
-    </motion.p>
+    </m.p>
   )
 }
 
@@ -678,14 +918,14 @@ function Hint() {
   }, [])
   if (!show) return null
   return (
-    <motion.div
+    <m.div
       className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top)+72px)] flex justify-center"
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
     >
-      <span className="rounded-full bg-raise-2/95 px-3.5 py-1.5 text-[0.78125rem] text-fog shadow-[0_0_0_1px_var(--color-rail-2)]">Turn your phone sideways for a bigger view</span>
-    </motion.div>
+      <span className="rounded-full bg-raise-2/95 px-3.5 py-1.5 text-ui text-fog shadow-[0_0_0_1px_var(--color-rail-2)]">Turn your phone sideways for a bigger view</span>
+    </m.div>
   )
 }
 

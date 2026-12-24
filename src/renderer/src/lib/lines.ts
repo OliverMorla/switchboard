@@ -19,7 +19,7 @@ export const remoteHint = (p: Profile): string => {
   if (!p.remote) return ''
   const name = p.remote.title ?? p.remote.model
   const at = p.remote.label
-  return name === p.name ? (at ? `On ${at}` : 'On another machine') : `${name}${at ? ` on ${at}` : ''}`
+  return name === p.name ? (at ? `On ${at}` : 'On another computer') : `${name}${at ? ` on ${at}` : ''}`
 }
 
 /** A line in General, the hub's folder for questions that aren't about a project. */
@@ -204,7 +204,7 @@ export async function bringBack(ids: string[]): Promise<boolean> {
   if (!r) return false
   // They come back ended, so they have to be visible.
   if (r.ids.length && !useStore.getState().railView.ended) setRailView({ ended: true })
-  const gone = r.missed ? ` ${r.missed === 1 ? 'One couldn’t come back: its conversation is' : `${r.missed} couldn’t come back: their conversations are`} gone.` : ''
+  const gone = r.missed ? ` ${r.missed === 1 ? 'One couldn’t come back: its chat is' : `${r.missed} couldn’t come back: their chats are`} gone.` : ''
   toast(r.ids.length ? `${r.ids.length === 1 ? 'One line is' : `${r.ids.length} lines are`} back in the list. Resume the ones you need.${gone}` : gone.trim(), r.ids.length ? 'info' : 'error')
   return r.ids.length > 0
 }

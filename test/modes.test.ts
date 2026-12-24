@@ -389,7 +389,7 @@ describe('focus mode on Windows', () => {
     const { m, pc } = make(tmp(), new Pc().withVendors())
     pc.killSwitch = true
     const said = await m.set({ mode: 'focus' })
-    expect(said).toContain('Without NordVPN this PC lost the internet, so it’s back on.')
+    expect(said).toContain('Without NordVPN this computer lost the internet, so it’s back on.')
     expect(pc.prompts).toHaveLength(2)
     for (const n of VENDOR) expect(pc.running.has(n)).toBe(true)
     expect(await pc.online()).toBe(true)
@@ -410,7 +410,7 @@ describe('focus mode on Windows', () => {
   it('says so when neither is on the PC', async () => {
     const { m } = make(tmp())
     await m.set({ mode: 'focus' })
-    expect((await m.state()).focus!.find((i) => i.id === 'vendors')!.note).toBe('Neither is on this PC.')
+    expect((await m.state()).focus!.find((i) => i.id === 'vendors')!.note).toBe('Neither is on this computer.')
   })
 
   it('has its own programs to close, and keeps a pick that isn’t open', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { hub } from '@/lib/client'
 import { openInEditor } from '@/lib/editors'
 import { later } from '@/lib/later'
@@ -21,6 +21,7 @@ import { PeoplePicker } from './components/People'
 import { SigninHint } from './components/SigninHint'
 import { Listening, usePushToTalk } from './components/Voice'
 import { loadPhoneParts } from './components/phone/parts'
+import { MotionGroup } from './components/ui/motion'
 
 // The first screen never waits for these: a phone has no use for the window's layout at all, and what
 // opens over the lines comes right after them.
@@ -32,7 +33,6 @@ export function App() {
   const choosing = useStore((s) => s.hub !== null && !s.me && s.people.length > 0)
   const isNarrow = usePhone()
   const { rest, asked } = useRest(isNarrow)
-  const motionOn = useStore((s) => s.ui.motion)
   useShortcuts()
   useUpdates()
   useFocusReporting()
@@ -42,18 +42,21 @@ export function App() {
   if (conn === 'unpaired') return <Pairing stale />
 
   return (
-    <MotionConfig reducedMotion={motionOn ? 'user' : 'always'}>
-      {choosing ? <PeoplePicker /> : isNarrow ? <Mobile /> : <Desktop />}
-      {!choosing && (
-        <>
-          {rest && <Overlays missing={(retry) => <NoOverlays asked={asked} retry={retry} />} />}
-          <Listening />
-          <Approvals />
-        </>
-      )}
-      <SigninHint />
-      <Floats />
-    </MotionConfig>
+    <>
+      <MotionGroup group="panels">{choosing ? <PeoplePicker /> : isNarrow ? <Mobile /> : <Desktop />}</MotionGroup>
+      {/* Overlays sorts its own groups out (the remote screen is a group of its own). */}
+      {!choosing && rest && <Overlays missing={(retry) => <NoOverlays asked={asked} retry={retry} />} />}
+      <MotionGroup group="overlays" mark>
+        {!choosing && (
+          <>
+            <Listening />
+            <Approvals />
+          </>
+        )}
+        <SigninHint />
+        <Floats />
+      </MotionGroup>
+    </>
   )
 }
 
@@ -84,7 +87,7 @@ function NoOverlays({ asked, retry }: { asked: boolean; retry: () => void }) {
     if (!asked) return void (early.current = false)
     if (!early.current) return retry()
     useStore.setState({ palette: null, settings: null, guide: null, help: false, history: null, activity: null, branchPicker: null, childrenOf: null, deleteChatOf: null, removedOpen: false, shots: null, preview: null })
-    toast('That part of Switchboard couldn’t be loaded. Check the connection, or reload.', 'error', { label: 'Reload', run: () => location.reload() })
+    toast('Couldn’t load this part of Switchboard. Check your connection, then reload.', 'error', { label: 'Reload', run: () => location.reload() })
   }, [asked, retry])
   return null
 }
@@ -92,7 +95,6 @@ function NoOverlays({ asked, retry }: { asked: boolean; retry: () => void }) {
 /** The desktop app downloaded an update: remember it for the banner. */
 function useUpdates(): void {
   useEffect(() => {
-    document.documentElement.dataset.motion = useStore.getState().ui.motion ? 'on' : 'off'
     if (!desktop) return
     const apply = (u: { status: string; version?: string; rollback?: boolean }): void => {
       if (u.status === 'ready' && !u.rollback) useStore.setState({ update: { kind: 'restart', version: u.version } })
@@ -113,23 +115,23 @@ function UpdateBar() {
   if (!update || !show) return null
   const later = (): void => useStore.setState({ update: null })
   return (
-    <motion.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
+    <m.div className="update-bar pointer-events-auto" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} role="status">
       <span className="h-1.5 w-1.5 flex-none rounded-full bg-flame shadow-[0_0_8px_var(--color-flame)] phone:hidden" />
       {update.kind === 'reload' ? (
         <span className="phone:basis-full phone:pr-2">Switchboard {update.version} is running on the computer. Reload to use it.</span>
       ) : (
         <span className="phone:basis-full phone:pr-2">
           Switchboard {update.version} is ready.{' '}
-          <span className="text-fog">{busy ? `${busy} line${busy === 1 ? ' is' : 's are'} working; they keep running.` : 'Your lines keep running.'}</span>
+          <span className="text-fog">{busy ? `${busy} working line${busy === 1 ? ' keeps' : 's keep'} running.` : 'Your lines keep running.'}</span>
         </span>
       )}
-      <button className="btn btn-ghost !h-7 !text-[0.78125rem] phone:ml-auto phone:!h-11 phone:!text-[0.9375rem]" onClick={later}>
+      <button className="btn btn-ghost !h-7 !text-ui phone:ml-auto phone:!h-11" onClick={later}>
         Later
       </button>
-      <button className="btn btn-primary !h-7 !text-[0.78125rem] phone:!h-11 phone:!text-[0.9375rem]" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
+      <button className="btn btn-primary !h-7 !text-ui phone:!h-11" onClick={() => mayLeave() && (update.kind === 'reload' ? location.reload() : void desktop?.updates.install())}>
         {update.kind === 'reload' ? 'Reload' : 'Restart now'}
       </button>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -201,7 +203,7 @@ function useShortcuts(): void {
           const id = st.panes[st.focused]
           const line = id ? st.sessions[id] : undefined
           if (!line) break
-          void hub.duplicate(line.id, s.fork, st.focused).then((nid) => nid && toast(s.fork ? `Opened a copy of @${line.name}'s conversation` : `Opened another ${line.title} line`))
+          void hub.duplicate(line.id, s.fork, st.focused).then((nid) => nid && toast(s.fork ? `Opened a copy of @${line.name}'s chat` : `Opened another ${line.title} line`))
           break
         }
         case 'mention':
@@ -301,25 +303,25 @@ function Floats() {
   )
 }
 
-function Toasts() {
+export function Toasts() {
   const toasts = useStore((s) => s.toasts)
   return (
     <div role="status" aria-live="polite" className="flex w-full flex-col items-center gap-2">
       <AnimatePresence>
         {toasts.map((t) => (
-          <motion.div
+          <m.div
             key={t.id}
             layout
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, transition: { duration: 0.15 } }}
             transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
-            className={`toast pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-[0.8125rem] shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
+            className={`toast pointer-events-auto flex max-w-[460px] items-center gap-3 rounded-[11px] px-4 py-2.5 text-ui shadow-[0_0_0_1px_var(--color-rail-2),var(--sb-shadow)] ${t.tone === 'error' ? 'bg-raise-2 text-danger' : 'bg-raise-2 text-chalk'}`}
           >
             <span>{t.text}</span>
             {t.action && (
               <button
-                className="-my-1 -mr-1.5 rounded-[7px] px-2 py-1 text-[0.78125rem] font-medium text-flame hover:bg-raise"
+                className="-my-1 -mr-1.5 rounded-[7px] px-2 py-1 text-ui font-medium text-flame hover:bg-raise"
                 onClick={() => {
                   t.action!.run()
                   dismissToast(t.id)
@@ -328,7 +330,7 @@ function Toasts() {
                 {t.action.label}
               </button>
             )}
-          </motion.div>
+          </m.div>
         ))}
       </AnimatePresence>
     </div>

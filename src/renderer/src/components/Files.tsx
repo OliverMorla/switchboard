@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { AppWindow, Copy, Download, ExternalLink, File, FileText, Film, Folder, FolderOpen, Image, Link2, RefreshCw, X } from 'lucide-react'
 import type { Openable, OpenableKind } from '@shared/openables'
 import { hub } from '@/lib/client'
@@ -7,6 +7,7 @@ import { copyItem, openItem, opensHere } from '@/lib/open'
 import { otherPlace, placesOf } from '@/lib/browser'
 import { ago } from '@/lib/platform'
 import { useStore } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 const GROUPS: { kind: OpenableKind; label: string }[] = [
   { kind: 'image', label: 'Images' },
@@ -57,25 +58,29 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
     // On a phone it covers the terminal; taps inside mustn't reach it (they'd raise the keyboard).
     <aside className={`files-panel ${sheet ? 'files-sheet' : ''}`} aria-label="Files and links" onClick={(e) => e.stopPropagation()}>
       <div className="flex h-11 flex-none items-center gap-1 pr-1.5 pl-4">
-        <h2 className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-chalk">
+        <h2 className="min-w-0 flex-1 truncate text-ui font-medium text-chalk">
           Files and links{' '}
           {items && items.length > 0 && <span className="ml-0.5 font-normal text-smoke tabular-nums">{items.length}</span>}
         </h2>
-        <button className="icon-btn" aria-label="Look again" title="Look again" onClick={load} disabled={busy}>
-          <RefreshCw size={14} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
-        </button>
-        <button className="icon-btn" aria-label="Close files and links" title="Close" onClick={() => toggleFiles(sessionId)}>
-          <X size={15} />
-        </button>
+        <Tip label="Refresh">
+          <button className="icon-btn" aria-label="Refresh files and links" onClick={load} disabled={busy}>
+            <RefreshCw size={14} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
+          </button>
+        </Tip>
+        <Tip label="Close">
+          <button className="icon-btn" aria-label="Close files and links" onClick={() => toggleFiles(sessionId)}>
+            <X size={15} />
+          </button>
+        </Tip>
       </div>
       {items && items.length > 8 && (
         <div className="flex-none px-3 pb-2">
-          <input className="field !h-8 w-full !text-[0.78125rem]" placeholder="Filter" aria-label="Filter files and links" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="field !h-8 w-full !text-ui" placeholder="Filter" aria-label="Filter files and links" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {items === null ? (
-          <div className="flex flex-col gap-3 px-2 pt-2" aria-busy="true" aria-label="Looking through the output">
+          <div className="flex flex-col gap-3 px-2 pt-2" aria-busy="true" aria-label="Finding files and links">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="flex items-center gap-3">
                 <div className="h-4 w-4 animate-pulse rounded bg-raise-2" />
@@ -87,11 +92,11 @@ export function FilesPanel({ sessionId, sheet = false }: { sessionId: string; sh
             ))}
           </div>
         ) : items.length === 0 ? (
-          <p className="px-2 pt-2 text-[0.78125rem] leading-relaxed text-fog">
-            Nothing to open yet. Links, and paths to files and folders that exist on this computer, show up here as the agent prints them. You can also click a path in the terminal.
+          <p className="px-2 pt-2 text-ui leading-relaxed text-fog">
+            Nothing to open yet. Links and file paths the agent prints show up here. You can also click a path in the terminal.
           </p>
         ) : shown.length === 0 ? (
-          <p className="px-2 pt-2 text-[0.78125rem] text-fog">Nothing matches “{q}”.</p>
+          <p className="px-2 pt-2 text-ui text-fog">Nothing matches “{q}”.</p>
         ) : (
           <div className="flex flex-col gap-4">
             {GROUPS.map((g) => {
@@ -134,12 +139,14 @@ const detail = (x: Openable): string => {
 function Thumb({ sessionId, item }: { sessionId: string; item: Openable }) {
   const [broken, setBroken] = useState(false)
   return (
-    <button className="files-thumb" title={item.shown} onClick={() => void openItem(sessionId, item)}>
-      <span className="grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-[8px] bg-screen">
-        {broken ? <Image size={18} className="text-smoke" aria-hidden /> : <img src={hub.fileUrl(sessionId, item)} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover" />}
-      </span>
-      <span className="block truncate px-0.5 pt-1.5 text-left text-[0.75rem] text-fog">{item.name}</span>
-    </button>
+    <Tip label={item.shown}>
+      <button className="files-thumb" onClick={() => void openItem(sessionId, item)}>
+        <span className="grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-[8px] bg-screen">
+          {broken ? <Image size={18} className="text-smoke" aria-hidden /> : <img src={hub.fileUrl(sessionId, item)} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover" />}
+        </span>
+        <span className="block truncate px-0.5 pt-1.5 text-left text-meta text-fog">{item.name}</span>
+      </button>
+    </Tip>
   )
 }
 
@@ -150,32 +157,42 @@ function Row({ sessionId, item }: { sessionId: string; item: Openable }) {
   const at = item.kind === 'link' ? placesOf(item.url!) : null
   return (
     <li className="files-row group">
-      <button className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left" title={item.shown} onClick={(e) => void openItem(sessionId, item, at && otherPlace(e) ? 'other' : 'open')}>
-        <Icon size={15} className="flex-none text-fog" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[0.8125rem] text-chalk">{item.name}</span>
-          <span className="block truncate text-[0.71875rem] text-smoke">{detail(item)}</span>
-        </span>
-      </button>
+      <Tip label={item.shown}>
+        <button className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left" onClick={(e) => void openItem(sessionId, item, at && otherPlace(e) ? 'other' : 'open')}>
+          <Icon size={15} className="flex-none text-fog" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui text-chalk">{item.name}</span>
+            <span className="block truncate text-meta text-smoke">{detail(item)}</span>
+          </span>
+        </button>
+      </Tip>
       <span className="files-actions">
         {at?.other && (
-          <button className="icon-btn !h-7 !w-7" aria-label={`Open ${item.name} ${at.other}`} title={`Open ${at.other}`} onClick={() => void openItem(sessionId, item, 'other')}>
-            {at.otherIs === 'panel' ? <AppWindow size={14} /> : <ExternalLink size={14} />}
-          </button>
+          <Tip label={`Open ${at.other}`}>
+            <button className="icon-btn !h-7 !w-7" aria-label={`Open ${item.name} ${at.other}`} onClick={() => void openItem(sessionId, item, 'other')}>
+              {at.otherIs === 'panel' ? <AppWindow size={14} /> : <ExternalLink size={14} />}
+            </button>
+          </Tip>
         )}
         {item.kind !== 'link' && here && (
-          <button className="icon-btn !h-7 !w-7" aria-label={`Show ${item.name} in its folder`} title="Show in folder" onClick={() => void openItem(sessionId, item, 'reveal')}>
-            <FolderOpen size={14} />
-          </button>
+          <Tip label="Show in folder">
+            <button className="icon-btn !h-7 !w-7" aria-label={`Show ${item.name} in its folder`} onClick={() => void openItem(sessionId, item, 'reveal')}>
+              <FolderOpen size={14} />
+            </button>
+          </Tip>
         )}
         {item.kind !== 'link' && item.kind !== 'folder' && !here && (
-          <a className="icon-btn !h-7 !w-7" href={hub.fileUrl(sessionId, item, true)} download={item.name} aria-label={`Download ${item.name}`} title="Download">
-            <Download size={14} />
-          </a>
+          <Tip label="Download">
+            <a className="icon-btn !h-7 !w-7" href={hub.fileUrl(sessionId, item, true)} download={item.name} aria-label={`Download ${item.name}`}>
+              <Download size={14} />
+            </a>
+          </Tip>
         )}
-        <button className="icon-btn !h-7 !w-7" aria-label={`Copy ${item.kind === 'link' ? 'link' : 'path'} of ${item.name}`} title={item.kind === 'link' ? 'Copy link' : 'Copy path'} onClick={() => void copyItem(item)}>
-          <Copy size={13} />
-        </button>
+        <Tip label={item.kind === 'link' ? 'Copy link' : 'Copy path'}>
+          <button className="icon-btn !h-7 !w-7" aria-label={`Copy ${item.kind === 'link' ? 'link' : 'path'} of ${item.name}`} onClick={() => void copyItem(item)}>
+            <Copy size={13} />
+          </button>
+        </Tip>
       </span>
     </li>
   )
@@ -197,14 +214,14 @@ export function Preview() {
   return (
     <AnimatePresence>
       {p && (
-        <motion.div
+        <m.div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, transition: { duration: 0.12 } }}
           onMouseDown={(e) => e.target === e.currentTarget && close()}
         >
-          <motion.div
+          <m.div
             role="dialog"
             aria-modal="true"
             aria-label={p.item.name}
@@ -216,8 +233,8 @@ export function Preview() {
           >
             <div className="flex h-12 flex-none items-center gap-1 px-3 sm:px-1">
               <div className="mr-2 min-w-0 flex-1">
-                <div className="truncate text-[0.84375rem] font-medium text-white">{p.item.name}</div>
-                <div className="truncate text-[0.75rem] text-white/70">{detail(p.item)}</div>
+                <div className="truncate text-body font-medium text-white">{p.item.name}</div>
+                <div className="truncate text-meta text-white/70">{detail(p.item)}</div>
               </div>
               {here ? (
                 <>
@@ -244,8 +261,8 @@ export function Preview() {
                 <img src={hub.fileUrl(p.sessionId, p.item)} alt={p.item.name} className="max-h-full max-w-full rounded-[10px] object-contain" draggable={false} />
               )}
             </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   )

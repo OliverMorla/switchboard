@@ -8,6 +8,7 @@ import type { ChatAgent, ChatFile, ChatInfo, ChatTurn } from '../../shared/proto
 import { plainTitle } from './linetitle'
 import { ChatFeed, type FeedUpdate, type FileId } from './feed'
 import { TranscriptReader } from './transcript'
+import { ocCost, ocParts, ocPrompts, ocSearch, ocSessions } from './opencodeDb'
 
 /**
  * Past Claude Code and Codex conversations, read from the agents' own files so you can jump
@@ -339,10 +340,7 @@ export class Chats {
       const db = await openDb(copy)
       if (!db) return 0
       try {
-        const r = db
-          .prepare(`SELECT SUM(json_extract(data, '$.cost')) AS usd FROM message WHERE time_created >= ? AND json_extract(data, '$.role') = 'assistant'`)
-          .get(since) as { usd: number | null } | undefined
-        return Number(r?.usd) || 0
+        return ocCost(db, since)
       } finally {
         db.close()
       }
@@ -373,21 +371,9 @@ export class Chats {
       const db = await openDb(copy)
       if (!db) return []
       try {
-        const rows = db
-          .prepare('SELECT id, directory, title, time_created, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT ?')
-          .all(MAX_FILES) as { id: string; directory: string; title: string | null; time_created: number; time_updated: number }[]
+        const rows = ocSessions(db, MAX_FILES)
         const said = new Map<string, string[]>()
-        if (rows.length) {
-          const parts = db
-            .prepare(
-              `SELECT p.session_id AS sid, json_extract(p.data, '$.text') AS text FROM part p JOIN message m ON m.id = p.message_id
-               WHERE json_extract(m.data, '$.role') = 'user' AND json_extract(p.data, '$.type') = 'text' AND json_extract(p.data, '$.synthetic') IS NOT 1
-               AND p.session_id IN (SELECT id FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT ?)
-               ORDER BY p.time_created`
-            )
-            .all(MAX_FILES) as { sid: string; text: string | null }[]
-          for (const p of parts) if (p.text) (said.get(p.sid) ?? said.set(p.sid, []).get(p.sid)!).push(p.text)
-        }
+        if (rows.length) for (const p of ocPrompts(db, MAX_FILES)) if (p.text) (said.get(p.sid) ?? said.set(p.sid, []).get(p.sid)!).push(p.text)
         for (const r of rows) {
           const c = openCodeChat(r, said.get(r.id) ?? [])
           if (c) chats.push({ ...c, where: root.where, account: root.account, size: 0 })
@@ -580,15 +566,9 @@ export class Chats {
       const db = await openDb(file)
       if (!db) throw new Error('Reading OpenCode chats needs a newer Switchboard (built-in SQLite).')
       try {
-        const rows = db
-          .prepare(
-            `SELECT p.data AS data, json_extract(m.data, '$.role') AS role, p.time_created AS at FROM part p JOIN message m ON m.id = p.message_id
-             WHERE p.session_id = ? ORDER BY p.time_created, p.id`
-          )
-          .all(chat.id) as { data: string; role: string; at: number }[]
-        for (const row of rows) {
+        for (const p of ocParts(db, chat.id)) {
           try {
-            r.openCodePart(JSON.parse(row.data) as Record<string, unknown>, row.role, row.at)
+            r.openCodePart(p.data, p.role, p.at)
           } catch {
             /* one bad row */
           }
@@ -642,13 +622,7 @@ export class Chats {
         if (!db) return null
         const next = new ChatFeed('opencode', fileId)
         try {
-          const rows = db
-            .prepare(
-              `SELECT p.data AS data, json_extract(m.data, '$.role') AS role, p.time_created AS at FROM part p JOIN message m ON m.id = p.message_id
-               WHERE p.session_id = ? ORDER BY p.time_created, p.id`
-            )
-            .all(id) as { data: string; role: string; at: number }[]
-          for (const r of rows) next.openCodePart(JSON.parse(r.data) as Record<string, unknown>, r.role, r.at)
+          for (const p of ocParts(db, id)) next.openCodePart(p.data, p.role, p.at)
         } finally {
           db.close()
         }
@@ -690,9 +664,7 @@ export class Chats {
       if (!db) continue
       try {
         const want = new Set(list.map((c) => c.id))
-        const rows = db
-          .prepare(`SELECT session_id AS sid, json_extract(data, '$.text') AS text FROM part WHERE json_extract(data, '$.type') = 'text' AND instr(lower(json_extract(data, '$.text')), ?) > 0 LIMIT 400`)
-          .all(needle) as { sid: string; text: string }[]
+        const rows = ocSearch(db, needle)
         for (const r of rows) {
           const c = list.find((x) => x.id === r.sid)
           if (!c || !want.has(c.id) || hits.has(`opencode:${c.where}:${c.id}`)) continue

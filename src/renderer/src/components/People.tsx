@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { useMotionOn } from './ui/motion'
 import { ArrowLeft, Delete, Lock } from 'lucide-react'
 import type { PersonInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -33,7 +34,7 @@ export function PeoplePicker() {
   const people = useStore((s) => s.people)
   const host = useStore((s) => s.hub?.hostname)
   const [pin, setPin] = useState<PersonInfo | null>(null)
-  const reduce = useReducedMotion()
+  const reduce = !useMotionOn('lists')
 
   const choose = (p: PersonInfo): void => (p.hasPin ? setPin(p) : hub.signIn(p.id))
 
@@ -43,18 +44,18 @@ export function PeoplePicker() {
         {pin ? (
           <PinEntry key="pin" person={pin} back={() => setPin(null)} />
         ) : (
-          <motion.div
+          <m.div
             key="list"
             className="flex flex-col items-center"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: 0.12 } }}
           >
-            <h1 className="text-center text-[26px] font-semibold tracking-[-0.025em] text-chalk sm:text-[30px]">Who’s working?</h1>
-            <p className="mt-2 text-center text-[14px] text-fog">{host ? `Profiles on ${host}` : 'Pick your profile'}</p>
+            <h1 className="text-center text-display font-semibold tracking-[-0.025em] text-chalk">Who’s working?</h1>
+            <p className="mt-2 text-center text-body text-fog">{host ? `Profiles on ${host}` : 'Pick your profile'}</p>
             <ul className="mt-10 flex max-w-[640px] flex-wrap justify-center gap-x-6 gap-y-7 sm:gap-x-9">
               {people.map((p, i) => (
-                <motion.li
+                <m.li
                   key={p.id}
                   initial={reduce ? false : { opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -62,15 +63,15 @@ export function PeoplePicker() {
                 >
                   <button className="person-tile" onClick={() => choose(p)} autoFocus={i === 0 && !isTouch}>
                     <Avatar p={p} size={76} className="person-face" />
-                    <span className="flex items-center gap-1.5 text-[14px] text-fog">
+                    <span className="flex items-center gap-1.5 text-body text-fog">
                       {p.name}
                       {p.hasPin && <Lock size={11} className="text-smoke" aria-label="Has a PIN" />}
                     </span>
                   </button>
-                </motion.li>
+                </m.li>
               ))}
             </ul>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>
@@ -102,7 +103,7 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
   }
 
   return (
-    <motion.div
+    <m.div
       className="flex w-full max-w-[300px] flex-col items-center"
       initial={{ opacity: 0, scale: 0.98 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -113,12 +114,12 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
         <ArrowLeft size={16} />
       </button>
       <Avatar p={person} size={64} />
-      <h1 className="mt-4 text-[20px] font-semibold tracking-[-0.02em]">{person.name}</h1>
+      <h1 className="mt-4 text-h1 font-semibold tracking-[-0.02em]">{person.name}</h1>
       <PasskeySignIn person={person} onError={setPasskeyError} />
-      <p className={`min-h-5 text-center leading-snug ${person.passkeys ? 'mt-4 text-[14px]' : 'mt-1 text-[13px]'}`} role="alert" aria-live="assertive">
+      <p className={`min-h-5 text-center leading-snug ${person.passkeys ? 'mt-4 text-body' : 'mt-1 text-ui'}`} role="alert" aria-live="assertive">
         {error ? <span className="text-danger">{error}</span> : <span className="text-fog">{person.passkeys ? 'Or enter your PIN' : 'Enter your PIN'}</span>}
       </p>
-      <motion.div
+      <m.div
         key={shake}
         className="mt-5 flex h-4 items-center gap-3"
         animate={shake ? { x: [0, -8, 7, -5, 3, 0] } : undefined}
@@ -128,7 +129,7 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
         {Array.from({ length: Math.max(4, digits.length) }, (_, i) => (
           <span key={i} className="pin-dot" data-on={i < digits.length} />
         ))}
-      </motion.div>
+      </m.div>
       <input
         ref={input}
         autoFocus={!isTouch}
@@ -153,16 +154,16 @@ function PinEntry({ person, back }: { person: PersonInfo; back: () => void }) {
             {d}
           </button>
         ))}
-        <button className="pin-key !text-[13px] !text-fog" tabIndex={-1} onClick={() => setDigits((v) => v.slice(0, -1))} aria-label="Delete">
+        <button className="pin-key !text-ui !text-fog" tabIndex={-1} onClick={() => setDigits((v) => v.slice(0, -1))} aria-label="Delete">
           <Delete size={18} className="mx-auto" />
         </button>
         <button className="pin-key" tabIndex={-1} onClick={() => push('0')}>
           0
         </button>
-        <button className="pin-key ![background:var(--flame)] !text-[14px] !font-semibold !text-on-flame" tabIndex={-1} disabled={digits.length < 4} onClick={() => submit(digits)}>
+        <button className="pin-key ![background:var(--flame)] !text-body !font-semibold !text-on-flame" tabIndex={-1} disabled={digits.length < 4} onClick={() => submit(digits)}>
           Open
         </button>
       </div>
-    </motion.div>
+    </m.div>
   )
 }

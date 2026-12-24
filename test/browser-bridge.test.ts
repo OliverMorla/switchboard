@@ -137,6 +137,26 @@ describe('pairing', () => {
     expect(r.logs.some((l) => /Paired a browser/.test(l))).toBe(true)
   })
 
+  it('counts a newly loaded extension as waiting for a code, until it pairs or goes', async () => {
+    const r = await rig()
+    expect(r.bridge.info().waiting).toBe(0)
+    const e = await extension(r.port)
+    e.send({ t: 'hello', v: 1 })
+    await e.next('unpaired')
+    expect(r.bridge.info().waiting).toBe(1)
+    const { code } = r.bridge.startPairing()
+    e.send({ t: 'pair', code, name: 'Chrome' })
+    await e.next('ready')
+    expect(r.bridge.info().waiting).toBe(0)
+    const other = await extension(r.port, OTHER)
+    other.send({ t: 'hello', v: 1 })
+    await other.next('unpaired')
+    expect(r.bridge.info().waiting).toBe(1)
+    other.ws.close()
+    for (let i = 0; i < 100 && r.bridge.info().waiting; i++) await new Promise((x) => setTimeout(x, 5))
+    expect(r.bridge.info().waiting).toBe(0)
+  })
+
   it('refuses a wrong code, and stops after five', async () => {
     const r = await rig()
     const e = await extension(r.port)

@@ -25,6 +25,10 @@ class FakeWin {
 }
 const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 }, scaleFactor: 1, size: { width: 1920, height: 1080 } }
 const asked: string[] = []
+/** Where Windows has the pointer (screen points), as the tests move it. */
+const cursorAt = { x: 0, y: 0 }
+/** The pointer's state as ScreenShare drove the input helper: blank or not, put back after a crash, shapes watched. */
+const ptr = { blank: [] as boolean[], restored: 0, watch: [] as boolean[], shape: [] as ((s: string) => void)[] }
 /** Gamepad support, answered when a test says so: a start waits here. */
 let padsReady: () => void = () => {}
 
@@ -34,7 +38,7 @@ vi.mock('electron', () => ({
   desktopCapturer: { getSources: async () => [{ id: 'screen:1', display_id: '1' }] },
   ipcMain: { on: () => {} },
   powerMonitor: { on: () => {} },
-  screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display], getCursorScreenPoint: () => ({ x: 0, y: 0 }), dipToScreenPoint: (p: unknown) => p },
+  screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display], getCursorScreenPoint: () => ({ ...cursorAt }), dipToScreenPoint: (p: unknown) => p },
   clipboard: { readText: async () => '', has: async () => false, read: async () => [] },
   Notification: { isSupported: () => false },
   shell: {}
@@ -50,7 +54,11 @@ vi.mock('../src/main/input', async () => {
     moveCursorTo: () => {},
     warmInput: () => {},
     probeForeground: async () => (front.json === null ? null : parseForeground(front.json)),
-    onInputBlocked: (f: () => void) => (front.blocked.push(f), () => {})
+    onInputBlocked: (f: () => void) => (front.blocked.push(f), () => {}),
+    setCursorHidden: (h: boolean) => void ptr.blank.push(h),
+    restoreCursor: () => void ptr.restored++,
+    watchCursorShape: (on: boolean) => void ptr.watch.push(on),
+    onCursorShape: (f: (s: string) => void) => (ptr.shape.push(f), () => {})
   }
 })
 vi.mock('../src/main/gamepad', () => ({
@@ -91,6 +99,8 @@ describe('sharing the screen on the computer', () => {
     input.length = 0
     front.json = '{}'
     front.blocked.length = 0
+    Object.assign(cursorAt, { x: 0, y: 0 })
+    Object.assign(ptr, { blank: [], restored: 0, watch: [], shape: [] })
     Object.assign(hostMock, { installed: false, live: null, dismissed: 0, answer: { found: 1, closed: 1 } })
     link = new Link()
     share = new ScreenShare(link as never, path.join(dir, 'prefs.json'), { preload: '', load: async () => {} }, () => {})
@@ -239,5 +249,82 @@ describe('sharing the screen on the computer', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('Direct mouse: one pointer', () => {
+    const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const report = (): void => (share as unknown as { reportCursor: () => void }).reportCursor()
+    const mark = (): string => path.join(dir, 'pointer-blank')
+    const started = async (): Promise<FakeWin> => {
+      const a = share.start(phone)
+      await settle()
+      padsReady()
+      await a
+      return wins.at(-1)!
+    }
+
+    it('keeps its pointer out of the picture while the viewer drives, shows it when something here moves it, and takes it back on the next move', async () => {
+      const w = await started()
+      expect(ptr.watch.at(-1)).toBe(true)
+      Object.assign(cursorAt, { x: 960, y: 540 })
+      link.emit('screenInput', { k: 'cursor', hide: true })
+      expect(ptr.blank).toEqual([true])
+      expect(fs.existsSync(mark())).toBe(true)
+      expect(link.sent.at(-1)).toMatchObject({ t: 'screenCursor', hidden: true })
+      // A fresh capture reads the blank pointer (Chromium keeps the old picture per handle).
+      await wait(90)
+      expect(w.sent.filter((c) => c === 'cap:switch')).toHaveLength(1)
+
+      // The viewer's own moves keep it blank.
+      link.emit('screenInput', { k: 'to', x: 0.25, y: 0.25 })
+      Object.assign(cursorAt, { x: 481, y: 270 })
+      await wait(170)
+      report()
+      expect(ptr.blank).toEqual([true])
+
+      // Someone at this desk moves it: shown, here and in the picture, and the viewer is told.
+      Object.assign(cursorAt, { x: 700, y: 400 })
+      report()
+      expect(ptr.blank).toEqual([true, false])
+      expect(fs.existsSync(mark())).toBe(false)
+      expect(link.sent.at(-1)).toMatchObject({ t: 'screenCursor', hidden: false })
+
+      // The viewer's next move takes it back.
+      link.emit('screenInput', { k: 'to', x: 0.5, y: 0.5 })
+      expect(ptr.blank).toEqual([true, false, true])
+
+      // Stop: the pointer is back, the mark is gone, nothing watches the shape any more.
+      link.emit('screenStop', false)
+      expect(ptr.blank.at(-1)).toBe(false)
+      expect(fs.existsSync(mark())).toBe(false)
+      expect(ptr.watch.at(-1)).toBe(false)
+    })
+
+    it('shows it again when the viewer leaves Direct, and judges no moves in Captured', async () => {
+      await started()
+      link.emit('screenInput', { k: 'cursor', hide: true })
+      link.emit('screenInput', { k: 'cursor', hide: false })
+      expect(ptr.blank).toEqual([true, false])
+      // Raw movement: nothing to compare against, so it never counts as someone else's.
+      link.emit('screenInput', { k: 'move', dx: 40, dy: 0 })
+      Object.assign(cursorAt, { x: 1500, y: 900 })
+      await wait(170)
+      report()
+      expect(ptr.blank).toEqual([true, false])
+    })
+
+    it("sends the pointer's shape as it changes", async () => {
+      await started()
+      ptr.shape.forEach((f) => f('text'))
+      expect(link.sent.at(-1)).toMatchObject({ t: 'screenCursor', shape: 'text', hidden: false })
+    })
+
+    it('puts the pointer back at the next start when a crash left it blank', () => {
+      fs.writeFileSync(mark(), '1')
+      ptr.restored = 0
+      new ScreenShare(link as never, path.join(dir, 'prefs.json'), { preload: '', load: async () => {} }, () => {})
+      expect(ptr.restored).toBe(1)
+      expect(fs.existsSync(mark())).toBe(false)
+    })
   })
 })

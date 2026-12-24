@@ -55,7 +55,7 @@ export function peerHealth(p: Json): PeerHealth {
 }
 
 /** A peer's name as the Machines list shows it, for warnings that name it. */
-const peerName = (p: Json): string => str(p.DNSName)?.split('.')[0] || str(p.HostName) || 'A machine'
+const peerName = (p: Json): string => str(p.DNSName)?.split('.')[0] || str(p.HostName) || 'A device'
 
 /**
  * Warnings about the tailnet as this computer sees it, worst first. `status` is the parsed
@@ -97,7 +97,7 @@ export function tailnetWarnings(status: unknown, now = Date.now()): TailnetWarni
   for (const h of health.slice(0, 4)) {
     if (/advertising routes but --accept-routes is false/i.test(h)) {
       if (!router)
-        out.push({ id: 'accept-routes', level: 'info', text: 'Some of your machines share a network (like your home network) through Tailscale, and this computer doesn’t use it. Turn on “Use Tailscale subnets” in Tailscale here to reach it while you’re away; leave it off while you’re at home.' })
+        out.push({ id: 'accept-routes', level: 'info', text: 'Some of your devices share a network (like your home network) through Tailscale, but this computer doesn’t use it. To reach it while you’re away, turn on “Use Tailscale subnets” in Tailscale here; leave it off at home.' })
       continue
     }
     out.push({ id: `health:${h.slice(0, 60)}`, level: 'warn', text: `Tailscale says: ${h.trim().slice(0, 300)}` })
@@ -113,7 +113,7 @@ export function tailnetWarnings(status: unknown, now = Date.now()): TailnetWarni
 
   const tailnet = obj(s.CurrentTailnet)
   if (tailnet.MagicDNSEnabled === false) {
-    out.push({ id: 'magicdns', level: 'warn', text: 'MagicDNS is off for your tailnet, so your machines can’t be reached by name. Turn it on in the DNS page of the admin console.', actionUrl: 'https://login.tailscale.com/admin/dns', actionLabel: 'DNS settings' })
+    out.push({ id: 'magicdns', level: 'warn', text: 'MagicDNS is off for your tailnet, so your devices can’t be reached by name. Turn it on in the DNS page of the admin console.', actionUrl: 'https://login.tailscale.com/admin/dns', actionLabel: 'DNS settings' })
   }
 
   const v = obj(s.ClientVersion)

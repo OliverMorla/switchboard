@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ChevronRight, Laptop, Link2, Monitor, MonitorUp, PackagePlus, RefreshCw, Server, Smartphone, SquareTerminal } from 'lucide-react'
 import type { ExitState, HomeRoutesState, MachineInfo, SessionInfo, TailnetWarning } from '@shared/protocol'
 import { HomeRoutes, RouteHome } from '@/components/RouteHome'
@@ -14,6 +14,7 @@ import { useCanSsh } from '@/lib/ssh'
 import { toast, useStore } from '@/lib/store'
 import { SendSetup } from '@/components/SendSetup'
 import { RestartComputer, UnlockMachine, WakeMachine } from '@/components/Power'
+import { Tip } from './ui/tooltip'
 
 const ease = [0.23, 1, 0.32, 1] as const
 
@@ -149,8 +150,8 @@ export function Machines() {
   /** Pair a machine by its PIN; this window then holds it (desktop) or opens it (browser). */
   const pair = async (m: MachineInfo, pin: string): Promise<string | undefined> => {
     const r = await hub.pairRemote(m.switchboard!.url, pin)
-    if (!r) return 'No answer from this computer.'
-    if (!r.token) return r.error ?? 'That didn’t work.'
+    if (!r) return `No answer from ${m.name}. Try again.`
+    if (!r.token) return r.error ?? 'Couldn’t pair. Check the PIN and try again.'
     if (!isDesktop) return void (location.href = `${m.switchboard!.url}/#pair=${r.token}`)
     const u = new URL(m.switchboard!.url)
     const target: HubTarget = { id: `hub-${Date.now().toString(36)}`, name: m.name, url: `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}/ws`, token: r.token }
@@ -174,35 +175,37 @@ export function Machines() {
           Machines
         </button>
         {open && (
-          <button className="icon-btn !h-6 !w-6" aria-label="Refresh machines" title="Refresh" onClick={() => void load(true)}>
-            <RefreshCw size={11} className={busy ? 'animate-spin' : ''} />
-          </button>
+          <Tip label="Refresh">
+            <button className="icon-btn !h-6 !w-6" aria-label="Refresh machines" onClick={() => void load(true)}>
+              <RefreshCw size={11} className={busy ? 'animate-spin' : ''} />
+            </button>
+          </Tip>
         )}
       </div>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease }}>
-            {error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">{error}</p>}
+          <m.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18, ease }}>
+            {error && <p className="px-3 pb-2 text-meta text-smoke">{error}</p>}
             <TailnetWarnings warnings={warnings} />
             <SendsList compact />
             {exit && admin && <RouteHome exit={exit} onChanged={() => void load(true)} />}
             {homeRoutes && admin && <HomeRoutes state={homeRoutes} onChanged={() => void load(true)} />}
-            {list === null && !error && <p className="px-3 pb-2 text-[0.75rem] text-smoke">Looking on your tailnet…</p>}
-            {list?.length === 0 && <p className="px-3 pb-2 text-[0.75rem] text-smoke">No other computers on your tailnet.</p>}
-            {list?.map((m) => {
-              const Icon = osIcon(m.os)
-              const pk = peeks[m.name]
-              const saved = !!savedFor(m)
+            {list === null && !error && <p className="px-3 pb-2 text-meta text-smoke">Looking on your tailnet…</p>}
+            {list?.length === 0 && <p className="px-3 pb-2 text-meta text-smoke">No other computers on your tailnet.</p>}
+            {list?.map((mc) => {
+              const Icon = osIcon(mc.os)
+              const pk = peeks[mc.name]
+              const saved = !!savedFor(mc)
               const lines = pk?.state === 'ok' ? pk.lines : []
               const live = lines.filter(running)
-              const isOpen = expanded === m.name
-              const receives = canSend && m.online && !m.tags?.length && (!!m.switchboard || !!m.taildrop)
-              const sub = !m.online
+              const isOpen = expanded === mc.name
+              const receives = canSend && mc.online && !mc.tags?.length && (!!mc.switchboard || !!mc.taildrop)
+              const sub = !mc.online
                 ? 'Offline'
-                : !m.switchboard
+                : !mc.switchboard
                   ? 'No Switchboard'
                   : !saved
-                    ? `Switchboard · ${m.switchboard.live ?? 0} running · tap to pair`
+                    ? `Switchboard · ${mc.switchboard.live ?? 0} running · tap to pair`
                     : pk?.state === 'ok'
                       ? live.length
                         ? `${live.length} running`
@@ -213,103 +216,110 @@ export function Machines() {
                           ? 'Couldn’t connect'
                           : 'Checking…'
               return (
-                <div key={m.name}>
+                <div key={mc.name}>
                   <div
-                    className={`flex items-center gap-0.5 rounded-[9px] ${dropOn === m.name ? 'bg-raise shadow-[inset_0_0_0_1px_var(--color-flame)]' : ''}`}
+                    className={`flex items-center gap-0.5 rounded-[9px] ${dropOn === mc.name ? 'bg-raise shadow-[inset_0_0_0_1px_var(--color-flame)]' : ''}`}
                     onDragOver={(e) => {
                       if (!receives || !e.dataTransfer.types.includes('Files')) return
                       e.preventDefault()
-                      setDropOn(m.name)
+                      setDropOn(mc.name)
                     }}
                     onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropOn(null)}
                     onDrop={(e) => {
                       setDropOn(null)
                       if (!receives || !e.dataTransfer.files.length) return
                       e.preventDefault()
-                      openSendTo({ files: [...e.dataTransfer.files], to: m.name })
+                      openSendTo({ files: [...e.dataTransfer.files], to: mc.name })
                     }}
                   >
-                  <button
-                    className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise`}
-                    title={[m.dnsName, machineHealth(m)?.title].filter(Boolean).join('\n')}
-                    aria-expanded={m.switchboard ? isOpen || expanded === `pin:${m.name}` : undefined}
-                    onClick={() =>
-                      m.switchboard && saved && pk?.state !== 'auth'
-                        ? setExpanded(isOpen ? null : m.name)
-                        : m.switchboard
-                          ? setExpanded(expanded === `pin:${m.name}` ? null : `pin:${m.name}`)
-                          : undefined
-                    }
-                  >
-                    <span className="relative flex-none">
-                      <Icon size={15} className="text-fog" />
-                      <span className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ${live.length ? 'bg-success' : m.online ? 'bg-smoke' : 'bg-rail-2'}`} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className={`block truncate text-[0.8125rem] ${m.online ? 'text-chalk' : 'text-fog'}`} title={m.hostName && m.hostName.toLowerCase() !== m.name.toLowerCase() ? `${m.name} (“${m.hostName}”)` : undefined}>{m.name}</span>
-                      <span className="block truncate text-[0.71875rem] text-smoke">
-                        {sub}
-                        {machineHealth(m) && <span className={machineHealth(m)!.bad ? 'text-flame-ink' : undefined}> · {machineHealth(m)!.text}</span>}
+                  <Tip label={[mc.hostName && mc.hostName.toLowerCase() !== mc.name.toLowerCase() ? `${mc.name} (“${mc.hostName}”)` : '', mc.dnsName, machineHealth(mc)?.title].filter(Boolean).join('\n')}>
+                    <button
+                      className={`group flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-3 text-left transition-colors hover:bg-raise`}
+                      aria-expanded={mc.switchboard ? isOpen || expanded === `pin:${mc.name}` : undefined}
+                      onClick={() =>
+                        mc.switchboard && saved && pk?.state !== 'auth'
+                          ? setExpanded(isOpen ? null : mc.name)
+                          : mc.switchboard
+                            ? setExpanded(expanded === `pin:${mc.name}` ? null : `pin:${mc.name}`)
+                            : undefined
+                      }
+                    >
+                      <span className="relative flex-none">
+                        <Icon size={15} className="text-fog" />
+                        <span className={`absolute -right-0.5 -bottom-0.5 h-1.5 w-1.5 rounded-full ${live.length ? 'bg-success' : mc.online ? 'bg-smoke' : 'bg-rail-2'}`} />
                       </span>
-                    </span>
-                    {m.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
-                    {m.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
-                  </button>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate text-ui ${mc.online ? 'text-chalk' : 'text-fog'}`}>{mc.name}</span>
+                        <span className="block truncate text-meta text-smoke">
+                          {sub}
+                          {machineHealth(mc) && <span className={machineHealth(mc)!.bad ? 'text-flame-ink' : undefined}> · {machineHealth(mc)!.text}</span>}
+                        </span>
+                      </span>
+                      {mc.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
+                      {mc.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
+                    </button>
+                  </Tip>
                   {receives && (
-                    <button className="icon-btn flex-none" aria-label={`Send files to ${m.name}`} title={`Send files to ${m.name}${m.switchboard ? '' : ' with Taildrop'} (or drop them here)`} onClick={() => openSendTo({ to: m.name })}>
-                      <MonitorUp size={15} />
-                    </button>
+                    <Tip label={`Send files to ${mc.name}${mc.switchboard ? '' : ' with Taildrop'} (or drop them here)`}>
+                      <button className="icon-btn flex-none" aria-label={`Send files to ${mc.name}`} onClick={() => openSendTo({ to: mc.name })}>
+                        <MonitorUp size={15} />
+                      </button>
+                    </Tip>
                   )}
-                  {canSsh && m.online && m.ssh && (
-                    <button className="icon-btn flex-none" aria-label={`Open a terminal on ${m.name}`} title={`Open a terminal on ${m.name} (ssh ${m.ssh.host})`} onClick={() => void hub.openSsh(m.ssh!)}>
-                      <SquareTerminal size={15} />
-                    </button>
+                  {canSsh && mc.online && mc.ssh && (
+                    <Tip label={`Open a terminal on ${mc.name} (ssh ${mc.ssh.host})`}>
+                      <button className="icon-btn flex-none" aria-label={`Open a terminal on ${mc.name}`} onClick={() => void hub.openSsh(mc.ssh!)}>
+                        <SquareTerminal size={15} />
+                      </button>
+                    </Tip>
                   )}
                   </div>
                   <AnimatePresence initial={false}>
-                    {expanded === `pin:${m.name}` && (
-                      <motion.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
-                        <PinPrompt name={m.name} onPin={(pin) => pair(m, pin)} />
-                      </motion.div>
+                    {expanded === `pin:${mc.name}` && (
+                      <m.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
+                        <PinPrompt name={mc.name} onPin={(pin) => pair(mc, pin)} />
+                      </m.div>
                     )}
                     {isOpen && (
-                      <motion.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
-                        {lines.length === 0 && <p className="px-3 py-1.5 text-[0.75rem] text-smoke">No lines there yet.</p>}
+                      <m.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
+                        {lines.length === 0 && <p className="px-3 py-1.5 text-meta text-smoke">No lines there yet.</p>}
                         {lines
                           .slice()
                           .sort((a, b) => Number(running(b)) - Number(running(a)))
                           .slice(0, 12)
                           .map((l) => (
-                            <button key={l.id} className="flex h-8 w-full items-center gap-2 rounded-[8px] px-3 text-left hover:bg-raise" onClick={() => void go(m, l.id)} title={`Open @${l.name} on ${m.name}`}>
-                              <span className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: running(l) ? l.color : 'var(--color-rail-2)' }} />
-                              <span className="min-w-0 flex-1 truncate text-[0.78125rem] text-fog">{l.title || l.kind}</span>
-                              <span className="flex-none text-[0.6875rem] text-smoke">@{l.name}</span>
-                            </button>
+                            <Tip key={l.id} label={`Open @${l.name} on ${mc.name}`}>
+                              <button className="flex h-8 w-full items-center gap-2 rounded-[8px] px-3 text-left hover:bg-raise" onClick={() => void go(mc, l.id)}>
+                                <span className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: running(l) ? l.color : 'var(--color-rail-2)' }} />
+                                <span className="min-w-0 flex-1 truncate text-ui text-fog">{l.title || l.kind}</span>
+                                <span className="flex-none text-tag text-smoke">@{l.name}</span>
+                              </button>
+                            </Tip>
                           ))}
-                        <button className="flex h-8 w-full items-center px-3 text-[0.75rem] text-smoke hover:text-chalk" onClick={() => void go(m)}>
-                          Switch to {m.name} →
+                        <button className="flex h-8 w-full items-center px-3 text-meta text-smoke hover:text-chalk" onClick={() => void go(mc)}>
+                          Switch to {mc.name} →
                         </button>
                         {admin && pk?.state === 'ok' && (
-                          <button className="flex h-8 w-full items-center gap-2 px-3 text-[0.75rem] text-smoke hover:text-chalk" onClick={() => setSendTo(m)}>
+                          <button className="flex h-8 w-full items-center gap-2 px-3 text-meta text-smoke hover:text-chalk" onClick={() => setSendTo(mc)}>
                             <PackagePlus size={13} aria-hidden /> Send my setup…
                           </button>
                         )}
-                        {admin && pk?.state === 'ok' && m.switchboard && savedFor(m) && (
-                          <RestartComputer name={m.name} live={live.length} remote={{ url: m.switchboard.url, token: savedFor(m)!.token }} compact fileVault={m.fileVault} />
+                        {admin && pk?.state === 'ok' && mc.switchboard && savedFor(mc) && (
+                          <RestartComputer name={mc.name} live={live.length} remote={{ url: mc.switchboard.url, token: savedFor(mc)!.token }} compact fileVault={mc.fileVault} />
                         )}
-                      </motion.div>
+                      </m.div>
                     )}
                   </AnimatePresence>
-                  {admin && !m.online && (m.wake || m.unlock) && (
+                  {admin && !mc.online && (mc.wake || mc.unlock) && (
                     <div className="pl-6">
-                      <WakeMachine m={m} />
-                      <UnlockMachine m={m} />
+                      <WakeMachine m={mc} />
+                      <UnlockMachine m={mc} />
                     </div>
                   )}
                 </div>
               )
             })}
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>
@@ -336,7 +346,7 @@ function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Prom
         })
       }}
     >
-      <label htmlFor={id} className="text-[0.71875rem] text-smoke">
+      <label htmlFor={id} className="text-meta text-smoke">
         {name}’s PIN
       </label>
       <div className="flex gap-1.5">
@@ -357,7 +367,7 @@ function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Prom
           {busy ? '…' : 'Pair'}
         </button>
       </div>
-      <p id={`${id}-err`} role="alert" className="text-[0.71875rem] text-danger empty:hidden">
+      <p id={`${id}-err`} role="alert" className="text-meta text-danger empty:hidden">
         {error}
       </p>
     </form>

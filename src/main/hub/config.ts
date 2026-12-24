@@ -74,6 +74,11 @@ export interface HubOptionsStored {
   desktopControl: boolean
   /** Agents may drive Chrome through Switchboard's extension, on sites the person allows (browser-bridge.ts). */
   browserControl: boolean
+  /**
+   * The owner's other computers (their Tailscale account, not tagged) may start lines here and
+   * read those lines back (peer-open.ts). Off unless turned on at this computer.
+   */
+  peerOpen: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
   /**
@@ -123,6 +128,7 @@ export const defaultOptions = (): HubOptionsStored => ({
   pauseIdleMinutes: 5,
   desktopControl: false,
   browserControl: false,
+  peerOpen: false,
   handoffAt: 90,
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
   dailyBudget: 0,

@@ -160,7 +160,7 @@ export function watchPanel(run: (s: Shortcut, inPage: boolean) => void): (() => 
       case 'signin':
         return e.opened
           ? toast('Sign-in pages open in your browser')
-          : toast('This page wants to sign in, which works in your browser', 'info', { label: 'Open', run: () => openOutside(e.url) })
+          : toast('Sign in to this page in your browser', 'info', { label: 'Open', run: () => openOutside(e.url) })
       case 'download':
         return toast(`The panel doesn’t download files${e.name ? ` (${e.name})` : ''}`, 'info', { label: 'Open in browser', run: () => openOutside(e.url) })
       case 'shortcut':

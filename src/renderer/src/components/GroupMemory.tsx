@@ -8,6 +8,7 @@ import { groupUse, memText, type GroupUse } from '@/lib/groupMemory'
 import { useCanPause, useResources } from '@/lib/resources'
 import { toast, useStore } from '@/lib/store'
 import { Menu, MenuDivider, MenuHeading, MenuItem, useLastAt } from './Menu'
+import { Tip } from './ui/tooltip'
 
 const WIDTH = 264
 export const count = (n: number, what = 'line'): string => `${n} ${what}${n === 1 ? '' : 's'}`
@@ -67,22 +68,23 @@ function Control({ label, items, quick = false, mem }: Props & { mem?: Record<st
 
   return (
     <>
-      <button
-        ref={button}
-        className={`flex h-7 flex-none items-center rounded-[7px] text-[11.5px] tabular-nums transition-[opacity,color,background-color] hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100 aria-expanded:bg-raise-2 aria-expanded:text-chalk aria-expanded:opacity-100 ${
-          text ? `px-1.5 text-fog${quick ? ' gap-0.5' : ''}` : quick ? 'w-7 justify-center text-smoke' : 'w-7 justify-center text-smoke opacity-0 group-hover/h:opacity-100 [@media(hover:none)]:opacity-100'
-        }`}
-        aria-haspopup="menu"
-        aria-expanded={!!at}
-        aria-label={name}
-        title={text ? `${text} of memory in use. Pause, resume or remove these lines` : quick ? 'All lines: pause, resume or remove' : 'Pause, resume or remove these lines'}
-        onPointerDown={() => (wasOpen.current = !!at)}
-        onKeyDown={() => (wasOpen.current = !!at)}
-        onClick={open}
-      >
-        {text ?? <MoreHorizontal size={14} aria-hidden />}
-        {text && quick && <ChevronDown size={12} className="ml-0.5" aria-hidden />}
-      </button>
+      <Tip label={text ? `${text} of memory in use. Pause, resume or remove these lines` : quick ? 'All lines: pause, resume or remove' : 'Pause, resume or remove these lines'}>
+        <button
+          ref={button}
+          className={`flex h-7 flex-none items-center rounded-[7px] text-meta tabular-nums transition-[opacity,color,background-color] hover:bg-raise-2 hover:text-chalk focus-visible:opacity-100 aria-expanded:bg-raise-2 aria-expanded:text-chalk aria-expanded:opacity-100 ${
+            text ? `px-1.5 text-fog${quick ? ' gap-0.5' : ''}` : quick ? 'w-7 justify-center text-smoke' : 'w-7 justify-center text-smoke opacity-0 group-hover/h:opacity-100 [@media(hover:none)]:opacity-100'
+          }`}
+          aria-haspopup="menu"
+          aria-expanded={!!at}
+          aria-label={name}
+          onPointerDown={() => (wasOpen.current = !!at)}
+          onKeyDown={() => (wasOpen.current = !!at)}
+          onClick={open}
+        >
+          {text ?? <MoreHorizontal size={14} aria-hidden />}
+          {text && quick && <ChevronDown size={12} className="ml-0.5" aria-hidden />}
+        </button>
+      </Tip>
       {createPortal(
         <div className="fixed z-50 h-0" style={{ left: pos?.x ?? 0, top: pos?.y ?? 0, width: WIDTH }} onContextMenu={(e) => e.preventDefault()}>
           <Menu open={!!at} onClose={close} align="left" className="w-[264px]">
@@ -115,7 +117,7 @@ function Items({ u, ask, text, quick }: { u: GroupUse; ask: (what: 'end' | 'remo
       )}
       {can && u.pausable.length > u.idle.length && (
         <MenuItem icon={<Pause size={14} />} onClick={() => pauseAll(u.pausable)}>
-          {u.pausable.length === 1 ? 'Pause it, though it’s working' : `Pause all ${u.pausable.length}, also working ones`}
+          {u.pausable.length === 1 ? 'Pause it, though it’s working' : `Pause all ${u.pausable.length}, even working ones`}
         </MenuItem>
       )}
       {u.paused.length > 0 && (
@@ -155,7 +157,7 @@ export function ConfirmEnd({ u, list = u.live, remove = false, back, close }: { 
   const busy = (remove ? u.live : list).filter((s) => s.state === 'working' || s.state === 'starting').length
   const notes = remove
     ? [busy && `${busy === 1 ? 'One is' : `${busy} are`} working now.`, 'Agents’ chats are kept in past chats.', u.terminals && 'What runs in a terminal stops for good.']
-    : [busy && `${busy === 1 ? 'One is' : `${busy} are`} working now.`, list.length > shells && 'Agents can resume their conversation later.', shells && 'What runs in a terminal stops for good.']
+    : [busy && `${busy === 1 ? 'One is' : `${busy} are`} working now.`, list.length > shells && 'Agents can resume their chats later.', shells && 'What runs in a terminal stops for good.']
   const run = (): void => {
     if (remove) removeLines(all)
     else endLines(list)
@@ -163,8 +165,8 @@ export function ConfirmEnd({ u, list = u.live, remove = false, back, close }: { 
   }
   return (
     <div className="p-2" onClick={(e) => e.stopPropagation()}>
-      <p className="text-[13px] font-medium text-chalk">{remove ? `Remove ${count(all.length)} from the list?` : `End ${count(list.length, list.length === shells ? 'terminal' : 'line')}?`}</p>
-      <p className="mt-1 text-[12px] leading-relaxed text-fog">{notes.filter(Boolean).join(' ')}</p>
+      <p className="text-ui font-medium text-chalk">{remove ? `Remove ${count(all.length)} from the list?` : `End ${count(list.length, list.length === shells ? 'terminal' : 'line')}?`}</p>
+      <p className="mt-1 text-meta leading-relaxed text-fog">{notes.filter(Boolean).join(' ')}</p>
       <div className="mt-3 flex justify-end gap-1.5">
         <button role="menuitem" className="btn btn-ghost !h-8" onClick={back}>
           Cancel

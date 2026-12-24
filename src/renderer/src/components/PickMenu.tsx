@@ -9,6 +9,7 @@ import { useCanPause } from '@/lib/resources'
 import { useStore } from '@/lib/store'
 import { ConfirmEnd, count, pauseAll, resumeAll } from './GroupMemory'
 import { Menu, MenuHeading, MenuItem, useLastAt } from './Menu'
+import { Tip } from './ui/tooltip'
 
 const WIDTH = 264
 
@@ -91,11 +92,11 @@ export function PickBar() {
   const wasOpen = useRef(false)
   return (
     <div className="sticky top-0 z-10 flex items-center gap-1 bg-panel py-1 pr-1 pl-3">
-      <h2 className="flex-1 text-[12px] font-medium text-chalk" role="status">
+      <h2 className="flex-1 text-meta font-medium text-chalk" role="status">
         {count(n)} selected
       </h2>
       <button
-        className="flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[12px] text-fog transition-colors hover:bg-raise hover:text-chalk aria-expanded:bg-raise aria-expanded:text-chalk"
+        className="flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-meta text-fog transition-colors hover:bg-raise hover:text-chalk aria-expanded:bg-raise aria-expanded:text-chalk"
         aria-haspopup="menu"
         aria-expanded={!!at}
         onPointerDown={() => (wasOpen.current = !!at)}
@@ -108,9 +109,11 @@ export function PickBar() {
       >
         <MoreHorizontal size={14} aria-hidden /> Actions
       </button>
-      <button className="grid size-7 place-items-center rounded-[7px] text-fog transition-colors hover:bg-raise hover:text-chalk" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={clearPick}>
-        <X size={14} />
-      </button>
+      <Tip label="Clear selection (Esc)">
+        <button className="grid size-7 place-items-center rounded-[7px] text-fog transition-colors hover:bg-raise hover:text-chalk" aria-label="Clear selection" onClick={clearPick}>
+          <X size={14} />
+        </button>
+      </Tip>
       <PickMenu at={at} onClose={() => setAt(null)} />
     </div>
   )

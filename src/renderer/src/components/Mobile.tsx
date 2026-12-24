@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { useSplit } from '@/lib/phone'
 import { useStore } from '@/lib/store'
 import { hub } from '@/lib/client'
@@ -22,9 +22,9 @@ export function Mobile() {
   const under = there && !split
   return (
     <div className="phone" data-line={there || split || undefined}>
-      <motion.div className="phone-list" initial={false} animate={{ x: under ? '-22%' : 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.4 }} inert={under}>
+      <m.div className="phone-list" initial={false} animate={{ x: under ? '-22%' : 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.4 }} inert={under}>
         <Home open={split ? open : null} />
-      </motion.div>
+      </m.div>
       {split && !there && <Nothing />}
       <AnimatePresence>{there && open && <Line key={open} id={open} onBack={back} />}</AnimatePresence>
     </div>
@@ -34,7 +34,7 @@ export function Mobile() {
 /** Sideways with no line open yet. */
 const Nothing = () => (
   <div className="absolute inset-y-0 right-0 left-[var(--list-w)] grid place-items-center pr-[env(safe-area-inset-right)]">
-    <p className="max-w-[26ch] text-center text-[1rem] leading-relaxed text-fog">Pick a line to read it here.</p>
+    <p className="max-w-[26ch] text-center text-body leading-relaxed text-fog">Pick a line to read it here.</p>
   </div>
 )
 

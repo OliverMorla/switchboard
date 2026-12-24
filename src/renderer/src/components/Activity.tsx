@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
+import { MotionGroup } from './ui/motion'
 import {
   ArrowRightLeft,
   AtSign,
@@ -99,8 +100,8 @@ export function Activity() {
     <AnimatePresence>
       {entries && (
         <>
-          <motion.div className="fixed inset-0 z-40 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
-          <motion.aside
+          <m.div className="fixed inset-0 z-40 bg-[var(--sb-overlay)]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
+          <m.aside
             role="dialog"
             aria-modal="true"
             aria-label="Activity"
@@ -111,7 +112,7 @@ export function Activity() {
             transition={{ type: 'spring', duration: 0.38, bounce: 0 }}
           >
             <Body entries={entries} close={close} />
-          </motion.aside>
+          </m.aside>
         </>
       )}
     </AnimatePresence>
@@ -144,8 +145,8 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
     <>
       <header className="flex items-center gap-2 px-5 pt-4 pb-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[1rem] font-semibold tracking-[-0.015em]">Activity</h2>
-          <p className="text-[0.75rem] text-smoke">Kept on this computer, in a log that shows if it’s edited.</p>
+          <h2 className="text-title font-semibold tracking-[-0.015em]">Activity</h2>
+          <p className="text-meta text-smoke">Kept on this computer, in a log that shows if it’s edited.</p>
         </div>
         <button className="icon-btn" aria-label="Close" onClick={close}>
           <X size={16} />
@@ -154,16 +155,16 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
 
       <section className="px-5 pb-4">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[0.75rem] font-medium text-fog">Running now</span>
+          <span className="text-meta font-medium text-fog">Running now</span>
           {live.length > 0 && !arm && (
-            <button className="btn btn-danger !h-7 !text-[0.75rem]" onClick={() => setArm(true)}>
+            <button className="btn btn-danger !h-7 !text-meta" onClick={() => setArm(true)}>
               <OctagonX size={13} /> Stop all
             </button>
           )}
         </div>
         <AnimatePresence initial={false}>
           {arm && (
-            <motion.div
+            <m.div
               className="mb-2 overflow-hidden rounded-[10px] bg-danger-soft"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -171,7 +172,7 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
               transition={{ duration: 0.18, ease }}
             >
               <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-                <span className="min-w-0 flex-1 text-[0.78125rem] text-chalk">
+                <span className="min-w-0 flex-1 text-ui text-chalk">
                   End {live.length === 1 ? 'this line' : `all ${live.length} lines`}? Agents that support it can resume later.
                 </span>
                 <button className="btn btn-ghost !h-7" onClick={() => setArm(false)}>
@@ -186,24 +187,24 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
                   Stop {me?.admin && many ? 'mine' : 'all'}
                 </button>
               </div>
-            </motion.div>
+            </m.div>
           )}
         </AnimatePresence>
         {live.length === 0 ? (
-          <p className="text-[0.78125rem] text-smoke">Nothing is running.</p>
+          <p className="text-ui text-smoke">Nothing is running.</p>
         ) : (
           <div className="space-y-0.5">
             {live.map((s) => (
               <button key={s.id} className="line-row w-full text-left" onClick={() => (showSession(s.id, useStore.getState().focused), close())}>
                 <SessionLamp id={s.id} size={8} />
                 <span className="min-w-0">
-                  <span className="block truncate text-[0.8125rem] text-chalk">
+                  <span className="block truncate text-ui text-chalk">
                     @{s.name} <span className="text-fog">· {s.title}</span>
                   </span>
-                  <span className={`block truncate text-[0.71875rem] ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{lineSubtitle(s)}</span>
+                  <span className={`block truncate text-meta ${s.state === 'waiting' || s.limit ? 'text-flame' : 'text-smoke'}`}>{lineSubtitle(s)}</span>
                 </span>
                 {s.git?.branch && (
-                  <span className="flex max-w-[110px] items-center gap-1 truncate font-[family-name:var(--font-term)] text-[0.6875rem] text-smoke">
+                  <span className="flex max-w-[110px] items-center gap-1 truncate font-[family-name:var(--font-term)] text-tag text-smoke">
                     <GitBranch size={11} className="flex-none" />
                     <span className="truncate">{s.git.branch}</span>
                   </span>
@@ -220,42 +221,44 @@ function Body({ entries, close }: { entries: ActivityEntry[]; close: () => void 
 
       <section className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-5" aria-live="polite">
         {entries.length === 0 ? (
-          <p className="pt-2 text-[0.78125rem] text-smoke">Nothing yet. Starting lines, hand-overs, messages and branch switches show up here.</p>
+          <p className="pt-2 text-ui text-smoke">Nothing yet. Starting lines, hand-overs, messages and branch switches show up here.</p>
         ) : (
           groups.map((g) => (
             <div key={g.day} className="mb-4">
-              <div className="sticky top-0 z-10 bg-panel py-1.5 text-[0.75rem] font-medium text-fog">{g.day}</div>
-              <ol className="relative ml-[7px] border-l border-rail">
-                {g.items.map((e, i) => {
-                  const Icon = ICON[e.kind] ?? Play
-                  const loud = LOUD.has(e.kind)
-                  return (
-                    <motion.li
-                      key={`${e.at}-${i}`}
-                      layout="position"
-                      initial={i === 0 ? { opacity: 0, y: -4 } : false}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="relative flex gap-3 py-1.5 pl-5"
-                    >
-                      <span className={`absolute top-[9px] -left-[8px] grid h-[15px] w-[15px] place-items-center rounded-full bg-panel ${loud ? 'text-flame' : 'text-smoke'}`}>
-                        <Icon size={11} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        {e.sessionId && sessions[e.sessionId] ? (
-                          <button className="text-left text-[0.78125rem] text-chalk hover:underline" onClick={() => (showSession(e.sessionId!, useStore.getState().focused), close())}>
-                            {e.text}
-                          </button>
-                        ) : (
-                          <span className={`text-[0.78125rem] ${e.kind === 'redacted' ? 'text-fog' : 'text-chalk'}`}>{e.text}</span>
-                        )}
-                        {e.by && <span className="block text-[0.6875rem] text-smoke">by {e.by}</span>}
-                      </span>
-                      <time className="flex-none pt-px text-[0.6875rem] tabular-nums text-smoke" dateTime={new Date(e.at).toISOString()}>
-                        {timeOf(e.at)}
-                      </time>
-                    </motion.li>
-                  )
-                })}
+              <div className="sticky top-0 z-10 bg-panel py-1.5 text-meta font-medium text-fog">{g.day}</div>
+              <ol className="relative ml-[7px] border-l border-rail" data-mg="lists">
+                <MotionGroup group="lists">
+                  {g.items.map((e, i) => {
+                    const Icon = ICON[e.kind] ?? Play
+                    const loud = LOUD.has(e.kind)
+                    return (
+                      <m.li
+                        key={`${e.at}-${i}`}
+                        layout="position"
+                        initial={i === 0 ? { opacity: 0, y: -4 } : false}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="relative flex gap-3 py-1.5 pl-5"
+                      >
+                        <span className={`absolute top-[9px] -left-[8px] grid h-[15px] w-[15px] place-items-center rounded-full bg-panel ${loud ? 'text-flame' : 'text-smoke'}`}>
+                          <Icon size={11} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          {e.sessionId && sessions[e.sessionId] ? (
+                            <button className="text-left text-ui text-chalk hover:underline" onClick={() => (showSession(e.sessionId!, useStore.getState().focused), close())}>
+                              {e.text}
+                            </button>
+                          ) : (
+                            <span className={`text-ui ${e.kind === 'redacted' ? 'text-fog' : 'text-chalk'}`}>{e.text}</span>
+                          )}
+                          {e.by && <span className="block text-tag text-smoke">by {e.by}</span>}
+                        </span>
+                        <time className="flex-none pt-px text-tag tabular-nums text-smoke" dateTime={new Date(e.at).toISOString()}>
+                          {timeOf(e.at)}
+                        </time>
+                      </m.li>
+                    )
+                  })}
+                </MotionGroup>
               </ol>
             </div>
           ))

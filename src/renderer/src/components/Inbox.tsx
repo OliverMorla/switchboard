@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { ArrowLeft, Check, Copy, Download, ExternalLink, FileText, KeyRound, MonitorUp, Paperclip, Send, Smartphone, Trash2, X } from 'lucide-react'
 import type { DropItem, DropKeyInfo } from '@shared/protocol'
 import { hub } from '@/lib/client'
@@ -8,6 +8,7 @@ import { dropLabel, isImage, isLink, markDropsSeen, openSendTo, sizeText } from 
 import { SendsList } from '@/components/SendTo'
 import { ago } from '@/lib/platform'
 import { toast, useStore } from '@/lib/store'
+import { Tip } from './ui/tooltip'
 
 const when = (t: number): string => (ago(t) === 'now' ? 'just now' : `${ago(t)} ago`)
 const close = (): void => useStore.setState({ dropsOpen: false })
@@ -30,14 +31,14 @@ function Dialog() {
   useEffect(() => markDropsSeen(), [items])
 
   return (
-    <motion.div
+    <m.div
       className="fixed inset-0 z-40 flex items-start justify-center bg-[var(--sb-overlay)] p-4 pt-[8vh] phone:p-0"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.12 } }}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <motion.div
+      <m.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="inbox-title"
@@ -54,11 +55,11 @@ function Dialog() {
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <h2 id="inbox-title" className="text-[1.0625rem] font-semibold tracking-[-0.015em] phone:text-[1.25rem]">
+            <h2 id="inbox-title" className="text-h2 font-semibold tracking-[-0.015em]">
               {view === 'list' ? 'Inbox' : 'Send from your iPhone’s Share menu'}
             </h2>
-            <p className="mt-1 text-[0.8125rem] leading-relaxed text-fog phone:text-[0.9375rem]">
-              {view === 'list' ? 'Text, links, photos and files between your devices. Everything here is on every device you use, for 30 days.' : 'A Shortcut puts “Send to Switchboard” in the Share menu of any app. Set it up once on the iPhone.'}
+            <p className="mt-1 text-ui leading-relaxed text-fog">
+              {view === 'list' ? 'Text, links, photos and files, on all your devices for 30 days.' : 'A Shortcut puts “Send to Switchboard” in the Share menu of any app. Set it up once on the iPhone.'}
             </p>
           </div>
           <button autoFocus className="icon-btn" aria-label="Close" onClick={close}>
@@ -66,8 +67,8 @@ function Dialog() {
           </button>
         </header>
         {view === 'list' ? <List items={items} onShortcut={() => setView('shortcut')} /> : <ShortcutSetup />}
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   )
 }
 
@@ -80,11 +81,11 @@ function List({ items, onShortcut }: { items: DropItem[] | null; onShortcut: () 
       <div className="min-h-[140px] flex-1 overflow-y-auto px-3 pb-3" aria-live="polite">
         <SendsList />
         {!items ? (
-          <p className="px-3 py-5 text-[0.875rem] text-fog" aria-busy="true">
-            Looking…
+          <p className="px-3 py-5 text-body text-fog" aria-busy="true">
+            Loading…
           </p>
         ) : !items.length ? (
-          <p className="px-3 py-5 text-[0.875rem] leading-relaxed text-fog phone:text-[1rem]">Nothing here yet. Type or paste above, add files, or share to Switchboard from your phone, and it shows up on all your devices.</p>
+          <p className="px-3 py-5 text-body leading-relaxed text-fog">Nothing here yet. Type or paste above, add files, or share from your phone.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {items.map((it) => (
@@ -96,7 +97,7 @@ function List({ items, onShortcut }: { items: DropItem[] | null; onShortcut: () 
       <footer className="flex flex-none flex-wrap items-center gap-2 border-t border-rail px-6 py-3.5 phone:pb-[calc(14px+env(safe-area-inset-bottom))]">
         {clear ? (
           <>
-            <p className="min-w-[180px] flex-1 text-[0.8125rem] text-fog">Remove all {items?.length} from every device?</p>
+            <p className="min-w-[180px] flex-1 text-ui text-fog">Remove all {items?.length} from every device?</p>
             <button className="btn btn-ghost !h-9" onClick={() => setClear(false)}>
               Cancel
             </button>
@@ -166,7 +167,7 @@ function Composer() {
       </label>
       <textarea
         id="inbox-text"
-        className="field !h-auto min-h-[76px] w-full resize-y !py-2.5 leading-[1.5] phone:!text-[1rem]"
+        className="field !h-auto min-h-[76px] w-full resize-y !py-2.5 leading-[1.5]"
         rows={3}
         placeholder="Type or paste text, a link or a picture…"
         value={text}
@@ -190,7 +191,7 @@ function Composer() {
         <button className="btn !h-9 phone:!h-11" disabled={!!busy} onClick={() => pick.current?.click()}>
           <Paperclip size={14} aria-hidden /> Add photos or files
         </button>
-        <span className="min-w-0 flex-1 truncate text-[0.78125rem] text-fog" role="status">
+        <span className="min-w-0 flex-1 truncate text-ui text-fog" role="status">
           {busy ?? ''}
         </span>
         <button className="btn btn-primary !h-9 !px-4 phone:!h-11" disabled={!text.trim() || !!busy} onClick={() => void sendText()}>
@@ -219,9 +220,9 @@ function Row({ it }: { it: DropItem }) {
       <div className="min-w-0 flex-1">
         {it.kind === 'text' ? (
           <>
-            <p className={`text-[0.875rem] leading-[1.55] break-words whitespace-pre-wrap text-chalk phone:text-[1rem] ${long && !more ? 'line-clamp-5' : ''}`}>{it.text}</p>
+            <p className={`text-body leading-[1.55] break-words whitespace-pre-wrap text-chalk ${long && !more ? 'line-clamp-5' : ''}`}>{it.text}</p>
             {long && (
-              <button className="mt-1 text-[0.78125rem] text-fog underline-offset-2 hover:text-chalk hover:underline" aria-expanded={more} onClick={() => setMore(!more)}>
+              <button className="mt-1 text-ui text-fog underline-offset-2 hover:text-chalk hover:underline" aria-expanded={more} onClick={() => setMore(!more)}>
                 {more ? 'Show less' : 'Show all'}
               </button>
             )}
@@ -231,42 +232,54 @@ function Row({ it }: { it: DropItem }) {
             <img src={hub.dropUrl(it)} alt={it.name} loading="lazy" className="max-h-[200px] max-w-full rounded-[10px] object-contain shadow-[0_0_0_1px_var(--color-rail-2)]" />
           </a>
         ) : (
-          <span className="flex min-w-0 items-center gap-2 text-[0.875rem] text-chalk phone:text-[1rem]">
+          <span className="flex min-w-0 items-center gap-2 text-body text-chalk">
             <FileText size={16} className="flex-none text-fog" aria-hidden />
             <span className="truncate">{it.name}</span>
           </span>
         )}
-        <p className="mt-1 text-[0.75rem] text-fog phone:text-[0.875rem]">
+        <p className="mt-1 text-meta text-fog">
           {it.kind === 'file' && `${isImage(it) ? `${it.name} · ` : ''}${sizeText(it.size)} · `}from {it.from}, {when(it.at)}
         </p>
       </div>
       <div className="flex flex-none items-start gap-0.5">
         {isLink(it) ? (
-          <button className="icon-btn" aria-label="Open the link" title="Open" onClick={() => openLink(it.text!)}>
-            <ExternalLink size={15} />
-          </button>
+          <Tip label="Open">
+            <button className="icon-btn" aria-label="Open link" onClick={() => openLink(it.text!)}>
+              <ExternalLink size={15} />
+            </button>
+          </Tip>
         ) : it.kind === 'text' ? (
-          <button className="icon-btn" aria-label={copied ? 'Copied' : 'Copy the text'} title="Copy" onClick={copy}>
-            {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
-          </button>
+          <Tip label="Copy">
+            <button className="icon-btn" aria-label={copied ? 'Copied' : 'Copy text'} onClick={copy}>
+              {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
+            </button>
+          </Tip>
         ) : (
-          <a className="icon-btn" href={hub.dropUrl(it, true)} download={it.name} aria-label={`Save ${it.name}`} title="Save">
-            <Download size={15} />
-          </a>
+          <Tip label="Save">
+            <a className="icon-btn" href={hub.dropUrl(it, true)} download={it.name} aria-label={`Save ${it.name}`}>
+              <Download size={15} />
+            </a>
+          </Tip>
         )}
         {isLink(it) && (
-          <button className="icon-btn" aria-label={copied ? 'Copied' : 'Copy the link'} title="Copy" onClick={copy}>
-            {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
-          </button>
+          <Tip label="Copy">
+            <button className="icon-btn" aria-label={copied ? 'Copied' : 'Copy link'} onClick={copy}>
+              {copied ? <Check size={15} className="text-success" /> : <Copy size={15} />}
+            </button>
+          </Tip>
         )}
         {canSend && it.kind === 'file' && (
-          <button className="icon-btn" aria-label={`Send ${it.name} to another device`} title="Send to another device" onClick={() => openSendTo({ dropIds: [it.id] })}>
-            <MonitorUp size={15} />
-          </button>
+          <Tip label="Send to another device">
+            <button className="icon-btn" aria-label={`Send ${it.name} to another device`} onClick={() => openSendTo({ dropIds: [it.id] })}>
+              <MonitorUp size={15} />
+            </button>
+          </Tip>
         )}
-        <button className="icon-btn" aria-label={`Remove ${dropLabel(it)}`} title="Remove" onClick={() => hub.dropRemove([it.id])}>
-          <Trash2 size={15} />
-        </button>
+        <Tip label="Remove">
+          <button className="icon-btn" aria-label={`Remove ${dropLabel(it)}`} onClick={() => hub.dropRemove([it.id])}>
+            <Trash2 size={15} />
+          </button>
+        </Tip>
       </div>
     </li>
   )
@@ -293,9 +306,9 @@ function ShortcutSetup() {
     }
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 text-[0.875rem] leading-[1.6] text-fog phone:text-[1rem]">
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 text-body leading-[1.6] text-fog">
       {!endpoint ? (
-        <p className="rounded-[12px] bg-raise px-4 py-3">Turn on “Reachable on tailnet” in Settings → Devices first: the iPhone sends to this computer over Tailscale.</p>
+        <p className="rounded-[12px] bg-raise px-4 py-3">Turn on “Reachable on your tailnet” in Settings → Devices first. The iPhone sends to this computer over Tailscale.</p>
       ) : (
         <>
           <ol className="flex list-decimal flex-col gap-3 pl-5 marker:text-smoke">
@@ -303,7 +316,7 @@ function ShortcutSetup() {
               <span className="text-chalk">Make a key.</span> It can only add to your Inbox, and you can remove it here any time.
               <div className="mt-2">
                 {made ? (
-                  <Copyable label="Key" value={made} note="Shown once. Copy it now, into the Shortcut." />
+                  <Copyable label="Key" value={made} note="Shown once. Copy it into the Shortcut now." />
                 ) : (
                   <button className="btn btn-primary !h-9 phone:!h-11" disabled={busy} onClick={() => void make()}>
                     <KeyRound size={14} aria-hidden /> {busy ? 'Making a key…' : 'Make a key'}
@@ -330,12 +343,12 @@ function ShortcutSetup() {
             </li>
             <li>Optional: add Show Notification, “Sent to Switchboard”. Then share a photo, a file, a link or some text to it.</li>
           </ol>
-          <p className="mt-4 text-[0.8125rem] text-fog phone:text-[0.875rem]">Tailscale needs to be on on the iPhone. Android phones don’t need this: share to Switchboard and choose Save to Inbox.</p>
+          <p className="mt-4 text-ui text-fog">The iPhone needs Tailscale on. Android doesn’t need this: share to Switchboard and choose Save to Inbox.</p>
         </>
       )}
       {!!keys?.length && (
         <section className="mt-6" aria-labelledby="keys-h">
-          <h3 id="keys-h" className="text-[0.8125rem] font-medium text-chalk">
+          <h3 id="keys-h" className="text-ui font-medium text-chalk">
             Keys
           </h3>
           <ul className="mt-1">
@@ -367,12 +380,12 @@ function Copyable({ label, value, note, inline }: { label: string; value: string
   return (
     <span className={inline ? 'inline-flex max-w-full items-center gap-1 align-middle' : 'flex flex-col gap-1'}>
       <span className="flex min-w-0 items-center gap-1 rounded-[8px] bg-raise py-1 pr-1 pl-2.5">
-        <code className="min-w-0 truncate font-[family-name:var(--font-term)] text-[0.78125rem] text-chalk">{value}</code>
-        <button className="icon-btn flex-none" aria-label={done ? 'Copied' : `Copy the ${label.toLowerCase()}`} onClick={copy}>
+        <code className="min-w-0 truncate font-[family-name:var(--font-term)] text-ui text-chalk">{value}</code>
+        <button className="icon-btn flex-none" aria-label={done ? 'Copied' : `Copy ${label.toLowerCase()}`} onClick={copy}>
           {done ? <Check size={14} className="text-success" /> : <Copy size={14} />}
         </button>
       </span>
-      {note && <span className="text-[0.78125rem] text-flame">{note}</span>}
+      {note && <span className="text-ui text-flame">{note}</span>}
     </span>
   )
 }

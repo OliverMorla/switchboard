@@ -11,11 +11,17 @@ import {
   findIn,
   getCommand,
   isTv,
+  keyList,
+  launchCommand,
   outline,
+  pick,
   pickParkDisplay,
   prune,
+  REF_RE,
   sameApp,
+  shownActions,
   snapCommand,
+  target,
   windowRows,
   type Display,
   type UiNode,
@@ -65,6 +71,98 @@ describe('background app control: requests', () => {
     expect(appSummary({ op: 'batch', steps: [{ op: 'act' }, { op: 'read' }] })).toBe('ran 2 app steps')
     expect(appSummary({ op: 'park', window: 'w-5' })).toBe('parked window w-5')
     expect(appSummary({ op: 'snapshot', window: 'w-5' })).toBe('read an app (snapshot w-5)')
+    // Keys: how many and how long, never what.
+    const k = appSummary({ op: 'keys', keys: 'Tab Tab', text: 'hunter2 secret', front: true })
+    expect(k).toBe('typed in front (3 steps, 14 characters)')
+    expect(k).not.toContain('hunter2')
+    expect(appSummary({ op: 'keys', keys: 'Enter' })).toBe('sent keys (1 step)')
+    expect(appSummary({ op: 'launch', path: 'ms-settings:display', args: '--token abc' })).toBe('opened ms-settings:display (with arguments)')
+    expect(appSummary({ op: 'close', window: 'w-9' })).toBe('closed window w-9')
+    expect(appSummary({ op: 'act', action: 'click', target: { role: 'button', name: 'Save' } })).toBe('click button "Save"')
+  })
+
+  it('makes short snapshot ids that refs still match', () => {
+    // "s" + 3 letters for the helper's run + a counter: @sab31:e7, never shorter than the ref rule.
+    for (const r of ['@sab31:e7', '@sxwzd:e148', '@sk2a1z9:e1']) expect(REF_RE.test(r)).toBe(true)
+    expect(REF_RE.test('@sab:e1')).toBe(false)
+  })
+})
+
+describe('background app control: targets instead of refs', () => {
+  const tree: UiNode = {
+    ref: '@s1:e1',
+    role: 'window',
+    name: 'Settings',
+    children: [
+      { ref: '@s1:e2', role: 'listitem', name: 'Time & language', actions: ['select'] },
+      { ref: '@s1:e3', role: 'listitem', name: 'Time & language settings help', actions: ['select'] },
+      { ref: '@s1:e4', role: 'button', name: 'Save', actions: ['click'], states: ['offscreen'] },
+      { ref: '@s1:e5', role: 'button', name: 'Save', actions: ['click'] },
+      { ref: '@s1:e6', role: 'button', name: 'Save as', actions: ['click'] },
+      { ref: '@s1:e7', role: 'text', name: 'Clicks: 3', id: 'Status' },
+      { ref: '@s1:e8', role: 'button', name: 'OK', actions: ['click'] },
+      { ref: '@s1:e9', role: 'button', name: 'OK', actions: ['click'] }
+    ]
+  }
+
+  it('takes the exact name over a partial one, and the visible, enabled one over the rest', () => {
+    expect(pick(tree, { role: 'listitem', name: 'time & LANGUAGE' }).node?.ref).toBe('@s1:e2')
+    expect(pick(tree, { role: 'button', name: 'Save' }).node?.ref).toBe('@s1:e5')
+    expect(pick(tree, { id: 'Status' }).node?.ref).toBe('@s1:e7')
+    expect(pick(tree, { role: 'button', name: 'Save as' }).node?.ref).toBe('@s1:e6')
+  })
+
+  it('says which ones when it can’t tell, with their refs, and takes index to choose', () => {
+    const p = pick(tree, { role: 'button', name: 'OK' })
+    expect(p.node).toBeUndefined()
+    expect(p.problem).toMatch(/^2 match button "OK"; say which with index/)
+    expect(p.problem).toContain('@s1:e8')
+    expect(p.problem).toContain('@s1:e9')
+    expect(pick(tree, { role: 'button', name: 'OK', index: 2 }).node?.ref).toBe('@s1:e9')
+    expect(pick(tree, { role: 'button', name: 'OK', index: 3 }).problem).toMatch(/^only 2 match/)
+    expect(pick(tree, { role: 'checkbox' }).problem).toMatch(/^nothing matches checkbox/)
+  })
+
+  it('checks a target: known fields only, at least one criterion', () => {
+    expect(target({ role: 'Button', name: ' Save ' })).toEqual({ role: 'button', name: 'Save', text: undefined, value: undefined, id: undefined, index: undefined })
+    expect(() => target({})).toThrow(/needs role, name/)
+    expect(() => target({ role: 'button', xpath: '//x' })).toThrow(/not xpath/)
+    expect(() => target({ role: 'button; drop' })).toThrow(/role is a word/)
+    expect(() => target({ name: 'a\nb' })).toThrow(/line break/)
+    expect(() => target({ name: 'x', index: 0 })).toThrow(/from 1/)
+    expect(() => target('Save')).toThrow(/object/)
+  })
+})
+
+describe('background app control: keys and launching', () => {
+  it('turns key names into the helper’s list, with text in base64', () => {
+    expect(keyList('Tab shift+Tab Enter', undefined)).toEqual({ spec: 'k9.0,k9.1,k13.0', mods: true, count: 3 })
+    expect(keyList('ctrl+s alt+F4 F2 Down a 7 Esc', undefined).spec).toBe('k83.2,k115.4,k113.0,k40.0,k65.0,k55.0,k27.0')
+    const t = keyList(undefined, 'hé "quoted",\nline')
+    expect(t.mods).toBe(false)
+    expect(Buffer.from(t.spec.slice(1), 'base64').toString('utf8')).toBe('hé "quoted",\nline')
+    expect(keyList('End', ' more').spec.split(',')).toHaveLength(2)
+  })
+
+  it('refuses the Windows key, unknown keys and nothing at all', () => {
+    for (const k of ['win+l', 'win', 'meta+r', 'super+d']) expect(() => keyList(k, undefined)).toThrow(/Windows key/)
+    expect(() => keyList('hyper+x', undefined)).toThrow(/isn't a modifier/)
+    expect(() => keyList('Ctrl+Sparkle', undefined)).toThrow(/Unknown key/)
+    expect(() => keyList(undefined, undefined)).toThrow(/Give keys/)
+    expect(() => keyList('Tab '.repeat(101), undefined)).toThrow(/At most 100/)
+    expect(() => keyList(undefined, 'x'.repeat(4001))).toThrow(/too long/)
+  })
+
+  it('launches one line, in base64, so nothing in it reads as another command', () => {
+    const line = launchCommand('C:\\Program Files\\App\\app.exe', '--open "a b" && calc')
+    const [verb, p, a] = line.split(' ')
+    expect(verb).toBe('launch')
+    expect(Buffer.from(p!, 'base64').toString()).toBe('C:\\Program Files\\App\\app.exe')
+    expect(Buffer.from(a!, 'base64').toString()).toBe('--open "a b" && calc')
+    expect(launchCommand('ms-settings:display', undefined)).toBe(`launch ${Buffer.from('ms-settings:display').toString('base64')} -`)
+    expect(() => launchCommand('notepad\ncalc', undefined)).toThrow(/line break/)
+    expect(() => launchCommand('notepad', 'a\nb')).toThrow(/one line/)
+    expect(() => launchCommand('', undefined)).toThrow(/Give path/)
   })
 })
 
@@ -97,13 +195,68 @@ describe('background app control: trees', () => {
   it('keeps controls, text and the groups around them, and lifts nameless single wrappers', () => {
     const p = prune(calc)!
     const text = outline(p)
-    expect(text).toContain('- button "One" @s1:e8 (click)')
+    // A button's click goes without saying.
+    expect(text).toContain('- button "One" @s1:e8\n')
     expect(text).toContain('- text "Display is 3" @s1:e6')
     expect(text).toContain('{40 more inside: snapshot with root}')
     expect(text).not.toContain('image')
     // The nameless custom > group chain with several children keeps the group, drops the custom.
     expect(text).not.toContain('custom')
     expect(outline(prune(calc, true)!)).toContain('- image @s1:e10')
+  })
+
+  it('leaves out what repeats or can’t be used, and says how much offscreen it left out', () => {
+    const app: UiNode = {
+      ref: '@s1:e1',
+      role: 'window',
+      name: 'Explorer',
+      children: [
+        { ref: '@s1:e2', role: 'scrollbar', name: 'Vertical', value: '70', children: [{ ref: '@s1:e3', role: 'button', name: 'Line up', actions: ['click'] }] },
+        { ref: '@s1:e4', role: 'menubar', name: 'System', children: [{ ref: '@s1:e5', role: 'menuitem', name: 'System', actions: ['expand'], states: ['collapsed'] }] },
+        { ref: '@s1:e6', role: 'button', name: 'Home', actions: ['click'], children: [{ ref: '@s1:e7', role: 'text', name: 'Home' }] },
+        { ref: '@s1:e8', role: 'listitem', name: 'Display', actions: ['click'], children: [{ ref: '@s1:e9', role: 'group', name: 'Display', children: [{ ref: '@s1:e10', role: 'text', name: 'Display' }, { ref: '@s1:e11', role: 'button', name: 'More', actions: ['click'] }] }] },
+        {
+          ref: '@s1:e12',
+          role: 'tree',
+          name: 'Nav',
+          actions: ['scroll'],
+          children: [
+            ...Array.from({ length: 4 }, (_, i): UiNode => ({ ref: `@s1:e${20 + i}`, role: 'treeitem', name: `Off ${i}`, states: ['offscreen', 'collapsed'], actions: ['set_value', 'expand', 'select'] })),
+            { ref: '@s1:e30', role: 'treeitem', name: 'Shown', states: ['collapsed'], actions: ['set_value', 'expand', 'select'] },
+            { ref: '@s1:e31', role: 'treeitem', name: 'Lonely off', states: ['offscreen'], actions: ['select'] }
+          ]
+        },
+        { ref: '@s1:e40', role: 'textfield', name: 'Search', actions: ['set_value'], states: ['readonly'] },
+        { ref: '@s1:e41', role: 'group', name: 'Status', states: ['readonly'], children: [{ ref: '@s1:e42', role: 'text', name: '1 item', states: ['readonly'] }] },
+        { ref: '@s1:e43', role: 'button', name: 'Back', actions: ['click'], keys: 'Alt+Left' }
+      ]
+    }
+    const text = outline(prune(app)!)
+    expect(text).not.toMatch(/scrollbar|Line up|menubar|"System"/)
+    expect(text).toContain('- button "Home" @s1:e6\n')
+    expect(text).not.toContain('@s1:e7')
+    // listitem "Display" > group "Display" > [text "Display", button "More"]: the group gives way, the repeat goes.
+    expect(text).toMatch(/- listitem "Display" @s1:e8\n {4}- button "More" @s1:e11/)
+    expect(text).toContain('- … 4 offscreen (scroll, or find them by name)')
+    expect(text).not.toContain('Off 2')
+    expect(text).toContain('- treeitem "Shown" @s1:e30 [collapsed]\n')
+    expect(text).toContain('- treeitem "Lonely off" @s1:e31 [offscreen]')
+    expect(text).toContain('- textfield "Search" @s1:e40 [readonly]')
+    expect(text).toContain('- text "1 item" @s1:e42\n')
+    expect(text).toContain('- button "Back" @s1:e43 key="Alt+Left"')
+    // Still all there with all, and still found.
+    expect(outline(prune(app, true)!)).toContain('Off 2')
+    expect(findIn(app, { name: 'off 2' }).map((n) => n.ref)).toEqual(['@s1:e22'])
+  })
+
+  it('shows only the actions a role doesn’t imply', () => {
+    expect(shownActions({ role: 'button', actions: ['click'] })).toEqual([])
+    expect(shownActions({ role: 'treeitem', actions: ['set_value', 'expand', 'select'], states: ['collapsed'] })).toEqual([])
+    expect(shownActions({ role: 'treeitem', actions: ['expand', 'select'] })).toEqual(['expand'])
+    expect(shownActions({ role: 'textfield', actions: ['set_value'] })).toEqual([])
+    expect(shownActions({ role: 'pane', actions: ['scroll'] })).toEqual(['scroll'])
+    expect(shownActions({ role: 'group', actions: ['click'] })).toEqual(['click'])
+    expect(shownActions({ role: 'combobox', actions: ['set_value', 'expand'], states: ['collapsed'] })).toEqual([])
   })
 
   it('quotes app text, so it reads as data, and cuts a huge tree with a way on', () => {
@@ -121,6 +274,8 @@ describe('background app control: trees', () => {
     expect(findIn(calc, { text: 'calculator' }).map((n) => n.ref)).toEqual(['@s1:e1', '@s1:e2', '@s1:e3'])
     expect(findIn(calc, { role: 'butt' })).toEqual([])
     expect(findIn(calc, { role: 'button' }, 2)).toHaveLength(2)
+    expect(findIn({ ...calc, children: [{ role: 'text', id: 'Status', name: 'Clicks: 1' }] }, { id: 'Status' })).toHaveLength(1)
+    expect(findIn({ ...calc, children: [{ role: 'text', id: 'Status', name: 'Clicks: 1' }] }, { id: 'status' })).toHaveLength(0)
   })
 })
 
@@ -171,14 +326,60 @@ describe('background app control: parking, never on the TV', () => {
 describe('background app control: the Windows helper', () => {
   const src = programSource(APPS_HELPER)
 
-  it('switches UI Automation focus-setting off, and never sets focus, foreground, cursor or keys', () => {
+  // The C# of one class, up to the next top-level type.
+  const block = (name: string): string => {
+    const at = src.indexOf(`public static class ${name} {`)
+    expect(at).toBeGreaterThan(0)
+    const next = src.slice(at + 10).search(/\n(public static class|\[ComImport|public interface)/)
+    return src.slice(at, next < 0 ? undefined : at + 10 + next)
+  }
+
+  it('switches UI Automation focus-setting off; only SbFront takes the foreground or sends input, and only SbKeys posts keys', () => {
     expect(src).toContain('uia.put_AutoSetFocus(0)')
-    // Declared to keep the vtable in order, never called.
-    expect(src.match(/SetFocus_Never/g)).toHaveLength(1)
-    for (const call of ['SetForegroundWindow', 'SendInput', 'SetCursorPos', 'keybd_event', 'mouse_event', 'BringWindowToTop', 'SetActiveWindow', 'AttachThreadInput', 'PostMessage', 'SendMessage']) expect(src).not.toContain(call)
+    const front = block('SbFront')
+    const keys = block('SbKeys')
+    const rest = src.replace(front, '').replace(keys, '')
+    for (const call of ['SetForegroundWindow', 'SendInput', 'BringWindowToTop', 'AttachThreadInput']) {
+      expect(front).toContain(call)
+      expect(rest).not.toContain(call)
+    }
+    // Never the cursor or the mouse, anywhere; never activating a window any other way.
+    for (const call of ['SetCursorPos', 'mouse_event', 'keybd_event', 'SetActiveWindow', 'SendMessage', 'SwitchToThisWindow', 'AllowSetForegroundWindow']) expect(src).not.toContain(call)
+    // Keys are posted only by SbKeys; outside it, PostMessage only ever sends WM_CLOSE (0x10).
+    expect(keys).toContain('PostMessage(to, KEYDOWN')
+    expect(rest.match(/PostClose\(h, 0x10,/g)?.length).toBeGreaterThan(0)
+    expect(rest.replace(/EntryPoint = "PostMessageW"\)\] static extern bool PostClose/g, '')).not.toMatch(/PostMessage(?!W"\))/)
+    // UI Automation's SetFocus: only in SbUia.Focus, and only SbFront calls that.
+    expect(src.match(/e\.SetFocus\(\)/g)).toHaveLength(1)
+    expect(block('SbUia')).toMatch(/public static string Focus\(string r\)[\s\S]*e\.SetFocus\(\)/)
+    expect(src.replace(front, '').match(/SbUia\.Focus\(/g)).toBeNull()
+    expect(front).toContain('SbUia.Focus(at)')
     // Parking moves a window without activating it: SWP_NOACTIVATE, and SW_SHOWNOACTIVATE for a minimized one.
     expect(src).toContain('NOACTIVATE | NOZORDER | NOOWNERZORDER')
     expect(src).toContain('SHOWNOACTIVATE = 4')
+  })
+
+  it('takes the foreground only when no one is using the computer, never on a secure desktop or into a guarded window, and gives it back', () => {
+    const front = block('SbFront')
+    // In order: secure desktop, guarded window, hung window, the user's last input, then activation.
+    const order = ['InputDesktopIsDefault()', 'SbApps.Guarded(h)', 'IsHungAppWindow(h)', 'idle < 1500', 'Activate(h)'].map((x) => front.indexOf(x))
+    for (const i of order) expect(i).toBeGreaterThan(0)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    // Each step checks the window still has the foreground, and text never goes into a password field.
+    expect(front).toContain('stop = "USER_TOOK_OVER"')
+    expect(front).toContain('if (t.Text != null && SbUia.FocusIsPassword()) { stop = "PASSWORD"; break; }')
+    expect(front).toContain('gaveBack = Activate(before)')
+    // SendInput's structure is 40 bytes on 64-bit Windows (the earlier test typer's 32 sent nothing).
+    expect(front).toContain('Size = 40')
+    expect(front).toContain('Marshal.SizeOf(typeof(INPUT)) != 40')
+    // The background path refuses windows above our level too, and modifiers (they read the real keyboard).
+    expect(block('SbKeys')).toContain('if (SbApps.Guarded(h))')
+    expect(block('SbKeys')).toContain('NEEDS_FRONT')
+  })
+
+  it('keeps look-ups for targets and waits apart, so polling never pushes out the agent’s snapshot', () => {
+    expect(src).toContain('var kept = look ? looks : order; kept.Add(id);')
+    expect(src).toContain('while (kept.Count > (look ? 4 : 16))')
   })
 
   it("never reads or sets a password field's value", () => {
@@ -212,7 +413,7 @@ describe('background app control: sb mcp', () => {
   }
 
   it('offers the app tools inside a line only', async () => {
-    const all = ['switchboard_app_windows', 'switchboard_app_snapshot', 'switchboard_app_find', 'switchboard_app_act', 'switchboard_app_read', 'switchboard_app_wait', 'switchboard_app_batch', 'switchboard_app_park']
+    const all = ['switchboard_app_windows', 'switchboard_app_launch', 'switchboard_app_snapshot', 'switchboard_app_find', 'switchboard_app_act', 'switchboard_app_keys', 'switchboard_app_read', 'switchboard_app_wait', 'switchboard_app_batch', 'switchboard_app_park']
     const inbox = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-apps-inbox-'))
     expect(await names({ PATH: process.env.PATH ?? '', SWITCHBOARD_SESSION: 's', SWITCHBOARD_KEY: 'k', SWITCHBOARD_INBOX: inbox, SWITCHBOARD_URL: 'ws://127.0.0.1:1', SWITCHBOARD_TOKEN: 'x' })).toEqual(expect.arrayContaining(all))
     const outside = await names({ PATH: process.env.PATH ?? '', HOME: inbox })

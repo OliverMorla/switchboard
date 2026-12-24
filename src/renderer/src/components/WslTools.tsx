@@ -29,7 +29,7 @@ async function copyDetails(): Promise<void> {
   if (!s?.report) return
   await navigator.clipboard.writeText(s.report).then(
     () => toast('Copied. Paste it into a bug report.'),
-    () => toast('Couldn’t copy to the clipboard.', 'error')
+    () => toast('Couldn’t copy the details. Try again.', 'error')
   )
 }
 
@@ -63,7 +63,7 @@ function consequences(s: WslStatus | null, kind: WslAsk): string {
     ? 'No Switchboard lines run in it.'
     : [
         `${plural(s.lines, 'line runs', 'lines run')} in it.`,
-        s.resumable ? `${plural(s.resumable, 'agent pauses', 'agents pause')} and ${s.resumable === 1 ? 'keeps its' : 'keep their'} conversation; resume ${s.resumable === 1 ? 'it' : 'them'} afterwards.` : '',
+        s.resumable ? `${plural(s.resumable, 'agent pauses', 'agents pause')} and ${s.resumable === 1 ? 'keeps its chat' : 'keep their chats'}; resume ${s.resumable === 1 ? 'it' : 'them'} afterwards.` : '',
         other ? `${plural(other, 'other line ends', 'other lines end')}.` : ''
       ]
         .filter(Boolean)
@@ -94,8 +94,8 @@ function Confirm({ kind }: { kind: WslAsk }) {
 
   return (
     <div ref={box} role="alertdialog" aria-label={`${verb} WSL?`} className="mt-3 rounded-[11px] bg-raise px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-rail-2)]">
-      <p className="text-[0.8125rem] font-medium text-chalk">{verb} WSL?</p>
-      <p className="mt-1 max-w-[560px] text-[0.78125rem] leading-relaxed text-fog">{consequences(counts, kind)}</p>
+      <p className="text-ui font-medium text-chalk">{verb} WSL?</p>
+      <p className="mt-1 max-w-[65ch] text-body text-pretty text-fog">{consequences(counts, kind)}</p>
       <div className="mt-3 flex justify-end gap-2">
         <button className="btn btn-ghost !h-8" autoFocus disabled={!!busy} onClick={() => useWsl.setState({ asking: null })}>
           Cancel
@@ -127,8 +127,8 @@ export function WslPanel({ broken = false }: { broken?: boolean }) {
     <div className={broken ? 'mt-3' : 'mt-8'}>
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-[min(100%,14rem)] flex-1">
-          {!broken && <div className="text-[0.8125rem] font-medium text-chalk">WSL</div>}
-          <p role="status" className={`text-[0.78125rem] leading-relaxed ${say.bad ? 'text-flame' : 'text-fog'}`}>
+          {!broken && <div className="text-ui font-medium text-chalk">WSL</div>}
+          <p role="status" className={`text-ui leading-relaxed ${say.bad ? 'text-flame' : 'text-fog'}`}>
             {busy === 'restart' ? 'Restarting WSL…' : busy === 'shutdown' ? 'Shutting WSL down…' : say.text}
           </p>
         </div>
@@ -159,7 +159,7 @@ export function WslPanel({ broken = false }: { broken?: boolean }) {
         </div>
       </div>
       {shown && (shown.distros.length > 0 || shown.version) && (
-        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[0.75rem] text-smoke">
+        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-meta text-smoke">
           {shown.distros.map((d) => (
             <li key={d.name}>
               {d.name}

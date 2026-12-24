@@ -33,7 +33,7 @@ export function setPreferredEditor(id: string): void {
 export function openInEditor(target: { projectId?: string; sessionId?: string }, editorId?: string): void {
   const st = useStore.getState()
   const ed = st.projects?.editors.find((e) => e.id === editorId) ?? preferredEditor()
-  if (!ed) return toast('No code editor found on the hub computer.', 'error')
+  if (!ed) return toast('No code editor found on the hub’s computer. Install VS Code, Cursor or another editor.', 'error')
   hub.openEditor(target, ed.id)
   const name =
     (target.projectId && st.projects?.list.find((p) => p.id === target.projectId)?.name) ||
