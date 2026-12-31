@@ -43,6 +43,24 @@ export function PeerOpenRow() {
   )
 }
 
+export function TrustOwnDevicesRow() {
+  const on = useStore((s) => s.hub?.options.trustOwnDevices ?? true)
+  const local = useStore((s) => !!s.hub?.local)
+  const admin = useAdmin()
+  return (
+    <Row
+      label="Let my own devices in without asking"
+      hint={
+        on
+          ? 'Like Parsec with one account: your phone and computers signed in to Tailscale with your account pair without a PIN and see this screen without a prompt here. Tagged machines and other people still need the PIN or the link, and this computer asks before they see the screen. The bar at the top of the screen always shows who is watching, with Stop.'
+          : 'Your own devices pair with the PIN or the link, and this computer asks before any device sees the screen.'
+      }
+    >
+      <Switch on={on} disabled={!admin || !local} onChange={(v) => hub.setOptions({ trustOwnDevices: v })} />
+    </Row>
+  )
+}
+
 export function BrowserControlRow() {
   const on = useStore((s) => !!s.hub?.options.browserControl)
   const admin = useAdmin()

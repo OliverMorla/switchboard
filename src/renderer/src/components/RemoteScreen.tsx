@@ -71,6 +71,9 @@ function Viewer() {
   if (now) last.current = now
   const st = now ?? last.current!
   const host = useStore((s) => s.hub?.hostname ?? 'the computer')
+  // One of your own devices on Tailscale: the computer shows its screen without asking anyone there.
+  const own = useStore((s) => !!s.hub?.ownDevice)
+  const waitHint = own ? 'Starting the screen. This device is on your Tailscale account, so nobody has to allow it there.' : 'The first time, allow this device on the computer.'
   const signin = useStore((s) => s.hub?.signin)
   /** Sign-in screen access's page, opened by hand to answer a window remote input can't reach. */
   const [hostPage, setHostPage] = useState(false)
@@ -452,7 +455,7 @@ function Viewer() {
                     <p className="text-body text-chalk" aria-hidden>
                       Waiting for {host}
                     </p>
-                    <p className="mt-1.5 text-ui text-fog">The first time, allow this device on the computer.</p>
+                    <p className="mt-1.5 text-ui text-fog">{waitHint}</p>
                   </>
                 )}
               </>
@@ -656,7 +659,7 @@ function Viewer() {
       {touch && <TypeIn send={send} host={host} field={typeField} onOpen={setTyping} />}
       {/* Always there, so what it says is read out when it changes. */}
       <p className="sr-only" role="status">
-        {waiting ? (st.resuming ? `Reconnecting to ${host}` : `Waiting for ${host}. The first time, allow this device on the computer.`) : ''}
+        {waiting ? (st.resuming ? `Reconnecting to ${host}` : `Waiting for ${host}. ${waitHint}`) : ''}
       </p>
       {padOn && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
       <AnimatePresence>{keysOn && <QuickKeys key="keys" send={send} />}</AnimatePresence>

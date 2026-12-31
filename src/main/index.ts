@@ -344,7 +344,9 @@ function refreshTray(): void {
 
 function ensureTray(): void {
   if (tray) return
-  const img = nativeImage.createFromPath(trayPath)
+  // tray.png is 32 px. The macOS menu bar counts it as 32 pt unless told it is the @2x picture, which
+  // draws it twice the size of the system icons there (16 pt is their size).
+  const img = isMac ? nativeImage.createFromBuffer(fs.readFileSync(trayPath), { scaleFactor: 2 }) : nativeImage.createFromPath(trayPath)
   if (isMac) img.setTemplateImage(true)
   tray = new Tray(img)
   tray.on('click', showWindow)

@@ -108,6 +108,8 @@ export interface HubOptionsInfo {
   browserControl: boolean
   /** Your other computers (same Tailscale account) may start lines here, e.g. `sb open --on <this computer>`. */
   peerOpen: boolean
+  /** Your own devices (same Tailscale account) pair without a PIN and see the screen without a prompt here. */
+  trustOwnDevices: boolean
   /** Offer (or, with autoContinue, do) the handover once a sign-in has used this much of a window (0 = off). */
   handoffAt: number
   /** Ask you, on any device, before a Claude Code line runs a risky command. */
@@ -1334,6 +1336,8 @@ export interface HubInfo {
   push?: { publicKey: string }
   /** Devices on your Tailscale account can pair by typing a PIN. */
   pairPin?: boolean
+  /** This client is one of the owner's own devices, let in without a prompt (trustOwnDevices). */
+  ownDevice?: boolean
   /**
    * The host passkeys work on (the hub's Tailscale HTTPS name), when they do. A page opened at
    * another address, or over plain HTTP, can't use them.
@@ -1693,7 +1697,8 @@ export type ClientMsg =
   | { t: 'removePerson'; personId: string }
   | { t: 'setPin'; pin: string | null; /** Asked for when the profile has passkeys. */ current?: string }
   | { t: 'setPairPin'; pin: string | null }
-  | { t: 'pairRemote'; rid: number; url: string; pin: string }
+  /** No `pin`: pair as one of your own devices, which that machine lets in without one (trustOwnDevices). */
+  | { t: 'pairRemote'; rid: number; url: string; pin?: string }
   /** Count what "Send my setup to…" would send. */
   | { t: 'setupPreview'; rid: number; keys: boolean }
   /** Send this machine's skills, plugins and MCP servers to another paired Switchboard. */
@@ -1908,7 +1913,8 @@ export type HubMsg =
   | { t: 'sends'; rid?: number; jobs: SendJob[] }
   | { t: 'dropKeys'; rid: number; keys: DropKeyInfo[]; created?: { id: string; key: string } }
   | { t: 'wslStatus'; rid: number; status: WslStatus }
-  | { t: 'pairRemote'; rid: number; token?: string; error?: string }
+  /** `needsPin`: asked without a PIN, and that machine wants one (or its pairing link). */
+  | { t: 'pairRemote'; rid: number; token?: string; error?: string; needsPin?: boolean }
   | { t: 'setupPreview'; rid: number; summary?: SetupSummary; error?: string }
   | { t: 'setupProgress'; rid: number; text: string }
   | { t: 'sendSetup'; rid: number; report?: SetupReport; error?: string; needsPin?: boolean }
@@ -1956,7 +1962,8 @@ export type HubMsg =
   | { t: 'snipRun'; rid: number; req?: SnipRequest; list?: boolean }
   /** Agent desktop control: move to a point in physical pixels, then do `e`. */
   | { t: 'desktopInput'; x?: number; y?: number; e?: ScreenInput }
-  | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart }
+  /** `trusted`: one of the owner's own devices (trustOwnDevices), shown the screen without asking. */
+  | { t: 'screenStart'; device: { id: string; name: string }; stream?: StreamStart; trusted?: boolean }
   /** `byViewer`: Stop was pressed there, so it asks again next time (not a dropped connection). */
   | { t: 'screenStop'; byViewer?: boolean }
   /** Stop always allowing this device: its passkey was removed, or the PIN changed. */

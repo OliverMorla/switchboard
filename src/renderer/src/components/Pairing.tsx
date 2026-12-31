@@ -7,19 +7,47 @@ import { deviceName } from '@/lib/push'
 interface PairInfo {
   name: string
   pin: boolean
+  /** This device is on the computer's own Tailscale account, which lets it in without a PIN. */
+  own?: boolean
   refusal?: string
   machines?: { name: string; os: string; url: string }[]
+}
+
+/** Pair as one of your own devices: Tailscale vouches for it, so no PIN. The token, or why not. */
+async function pairOwn(): Promise<{ token?: string; error?: string }> {
+  try {
+    const r = await fetch('./pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: deviceName() }), cache: 'no-store' })
+    const j = (await r.json().catch(() => ({}))) as { token?: string; error?: string }
+    return r.ok && j.token ? { token: j.token } : { error: j.error ?? 'This computer didn’t let this device in.' }
+  } catch {
+    return { error: 'Couldn’t reach this computer. Check that Tailscale is on.' }
+  }
 }
 
 /** Shown to a browser that has no (or an outdated) pairing. */
 export function Pairing({ stale }: { stale?: boolean }) {
   const [info, setInfo] = useState<PairInfo | null | undefined>(undefined)
   const [machines, setMachines] = useState<PairInfo['machines']>()
+  /** Signing in as one of your devices: `true` while it goes, or why it couldn't. */
+  const [own, setOwn] = useState<true | string | undefined>()
 
   useEffect(() => {
     void fetch('./pair', { cache: 'no-store' })
       .then((r) => (r.ok ? (r.json() as Promise<PairInfo>) : null))
-      .then(setInfo, () => setInfo(null))
+      .then(async (j) => {
+        // One of your own devices: straight in, nothing to type (a stale pairing too: its token changed).
+        if (j?.own) {
+          setOwn(true)
+          const r = await pairOwn()
+          if (r.token) {
+            location.hash = `pair=${r.token}`
+            return location.reload()
+          }
+          setOwn(r.error)
+        }
+        setInfo(j)
+      })
+      .catch(() => setInfo(null))
     // Slower: your other computers running Switchboard.
     void fetch('./pair?machines', { cache: 'no-store' })
       .then((r) => (r.ok ? (r.json() as Promise<PairInfo>) : null))
@@ -31,7 +59,14 @@ export function Pairing({ stale }: { stale?: boolean }) {
     <main className="flex min-h-full items-center justify-center p-6 sm:p-8">
       <m.div className="w-full max-w-[380px]" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
         <img src="./icon-192.png" alt="Switchboard" draggable={false} className="mb-8 h-14 w-14 select-none" />
-        {info === undefined ? (
+        {own === true ? (
+          <div className="h-[220px]" aria-busy="true">
+            <h1 className="text-display leading-tight font-semibold tracking-[-0.03em] text-balance">Signing in</h1>
+            <p role="status" className="mt-3 flex items-center gap-2 text-body leading-relaxed text-fog">
+              <span className="spinner !h-3.5 !w-3.5" aria-hidden /> This device is on your Tailscale account, so there’s nothing to type.
+            </p>
+          </div>
+        ) : info === undefined ? (
           <div className="h-[220px]" aria-busy="true" />
         ) : pin ? (
           <>
@@ -48,6 +83,11 @@ export function Pairing({ stale }: { stale?: boolean }) {
             </p>
             {info?.refusal && <p className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-body text-danger">{info.refusal}</p>}
           </>
+        )}
+        {typeof own === 'string' && (
+          <p role="alert" className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-body text-danger">
+            {own}
+          </p>
         )}
         {inviteError && (
           <p role="alert" className="mt-4 rounded-[11px] bg-danger-soft px-4 py-3 text-body text-danger">

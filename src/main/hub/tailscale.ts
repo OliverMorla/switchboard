@@ -40,7 +40,7 @@ export function useDaemonSocket(app: string | undefined, daemon: string | undefi
   return app !== 'Running' && daemon === 'Running'
 }
 
-let socketPick: { at: number; use: boolean } | undefined
+let socketPick: { at: number; use: boolean; ttl: number } | undefined
 let socketProbe: Promise<boolean> | undefined
 
 const backendState = (bin: string, extra: string[]): Promise<string | undefined> =>
@@ -54,14 +54,16 @@ const backendState = (bin: string, extra: string[]): Promise<string | undefined>
     })
   )
 
-/** `--socket=…` when this Mac's connected Tailscale is the daemon, not the app (checked every 5 minutes). */
+/** `--socket=…` when this Mac's connected Tailscale is the daemon, not the app (checked every 5 minutes, or 15 s while neither is up). */
 async function socketArgs(bin: string): Promise<string[]> {
   if (process.platform !== 'darwin' || process.env.SB_TAILSCALE || !fs.existsSync(DAEMON_SOCKET)) return []
-  if (!socketPick || Date.now() - socketPick.at > 5 * 60_000) {
+  if (!socketPick || Date.now() - socketPick.at > socketPick.ttl) {
     socketProbe ??= (async () => {
       const app = await backendState(bin, [])
-      const use = useDaemonSocket(app, app === 'Running' ? undefined : await backendState(bin, [`--socket=${DAEMON_SOCKET}`]))
-      socketPick = { at: Date.now(), use }
+      const daemon = app === 'Running' ? undefined : await backendState(bin, [`--socket=${DAEMON_SOCKET}`])
+      const use = useDaemonSocket(app, daemon)
+      // Neither is up yet (the daemon still connecting at boot): look again soon, not in 5 minutes.
+      socketPick = { at: Date.now(), use, ttl: app === 'Running' || daemon === 'Running' ? 5 * 60_000 : 15_000 }
       return use
     })().finally(() => (socketProbe = undefined))
     await socketProbe

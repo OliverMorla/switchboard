@@ -69,7 +69,7 @@ export class ScreenShare {
       this.lastCursor = ''
       this.reportCursor()
     })
-    link.on('screenStart', (d, stream) => void this.start(d, stream))
+    link.on('screenStart', (d, stream, trusted) => void this.start(d, stream, trusted))
     link.on('screenSignal', (sig) => this.win?.webContents.send('cap:signal', sig))
     link.on('screenStop', (byViewer) => this.stop(false, byViewer))
     link.on('screenForget', (id) => typeof id === 'string' && this.forget(id))
@@ -315,13 +315,17 @@ export class ScreenShare {
     this.savePrefs({ screenDevices: this.devices().filter((d) => d.id !== id) })
   }
 
-  async start(device: { id: string; name: string }, stream?: StreamStart): Promise<void> {
+  /**
+   * `trusted`: the hub found it is one of the owner's own devices on Tailscale (and that is allowed),
+   * so it starts without the prompt, like Parsec with one account. The bar still shows, with Stop.
+   */
+  async start(device: { id: string; name: string }, stream?: StreamStart, trusted = false): Promise<void> {
     this.stop(false)
     const gen = ++this.gen
     // Another start, or a stop, came while this one waited: that one wins.
     const stale = (): boolean => gen !== this.gen
     const back = this.recent?.id === device.id && Date.now() < this.recent.until
-    const known = back || this.devices().some((d) => d.id === device.id)
+    const known = trusted || back || this.devices().some((d) => d.id === device.id)
     if (!known) {
       const r = await dialog.showMessageBox({
         type: 'question',

@@ -96,7 +96,7 @@ import { diag } from './diag'
 import { WslTools, wslExe } from './wsl-tools'
 import { imageType, LineStore } from './store'
 import { acceptRoutes, PeerProbe, serveOff, serveOn, setAcceptRoutes, setExitNode, sharePort, taildropSend, tailnetStatus, tailscaleSignIn, unsharePort, whois, type TailnetSelf } from './tailscale'
-import { identify, ownDeviceRefusal } from './tailnet-id'
+import { identify, ownDeviceRefusal, trustedOwnDevice, type WhoisInfo } from './tailnet-id'
 import { checkStart, XferError, XferReceiver, XFER_MAX } from './xfer'
 import { checkPeerOpen, openOnPeer, PeerLines, peerPrompt, PEER_FILES_MAX, readPeerLine } from './peer-open'
 import { Sends, type SendTarget } from './sends'
@@ -188,6 +188,13 @@ interface Client {
   device: string
   who?: string
   since: number
+  /**
+   * Whether it is one of the owner's own devices (tailnet-id.ts `trustedOwnDevice`): Tailscale is asked
+   * the first time it matters (the screen), then the answer is kept for the connection.
+   */
+  own?: () => Promise<boolean>
+  /** `own` once answered, for the hub info sent to it. */
+  ownDevice?: boolean
 }
 
 export interface HubOptions {
@@ -369,6 +376,8 @@ export class Hub extends EventEmitter<HubEvents> {
   private invites = new Invites()
   /** This machine's Tailscale account, looked up now and then. */
   private owner: { login?: string; at: number } = { at: 0 }
+  /** `tailscale whois` answers by address for a short while: a phone reconnecting doesn't start the CLI each time. */
+  private whoisSeen = new Map<string, { at: number; info: Promise<WhoisInfo | undefined> }>
   private sshCache?: { at: number; list: Promise<SshHost[]> }
   /** WSL's, from the last time it was running. */
   private wslSsh: SshHost[] = []
@@ -995,7 +1004,22 @@ export class Hub extends EventEmitter<HubEvents> {
       this.netSeen = now
       clearTimeout(this.netSettle)
       this.netSettle = setTimeout(() => void this.homeRoutesTick('network'), 5000)
-    } else if (Date.now() - this.netLooked > 60_000) void this.homeRoutesTick('minute')
+    } else if (Date.now() - this.netLooked > 60_000) {
+      void this.homeRoutesTick('minute')
+      void this.retryRemote()
+    }
+  }
+
+  /**
+   * Access from other devices that is on in the settings but failed to start (at boot Switchboard can
+   * start before Tailscale is connected): try again once a minute until it works.
+   */
+  private async retryRemote(): Promise<void> {
+    const want = this.config.data.remote
+    if (!want.enabled || want.mode === 'lan' || this.remote.enabled || this.remote.busy || !this.remote.error) return
+    const was = this.remote.error
+    await this.setRemote(true, want.mode)
+    if (this.remote.enabled) this.log('system', 'remote', `Access from other devices started on a retry (it had failed: ${was.slice(0, 120)})`)
   }
 
   /**
@@ -2034,7 +2058,26 @@ export class Hub extends EventEmitter<HubEvents> {
   }
 
   private tailnetCaller(req: http.IncomingMessage): ReturnType<typeof identify> {
-    return identify({ remoteAddress: req.socket.remoteAddress, headers: req.headers }, this.opts.tailnetId?.whois ?? whois)
+    return identify({ remoteAddress: req.socket.remoteAddress, headers: req.headers }, (ip) => this.whoisCached(ip))
+  }
+
+  /** `tailscale whois`, remembered for 30 s per address (a failed lookup isn't remembered). */
+  private whoisCached(ip: string): Promise<WhoisInfo | undefined> {
+    const now = Date.now()
+    const hit = this.whoisSeen.get(ip)
+    if (hit && now - hit.at < 30_000) return hit.info
+    if (this.whoisSeen.size > 256) for (const [k, v] of this.whoisSeen) if (now - v.at >= 30_000) this.whoisSeen.delete(k)
+    const info = (this.opts.tailnetId?.whois ?? whois)(ip).catch(() => undefined)
+    this.whoisSeen.set(ip, { at: now, info })
+    void info.then((w) => w ?? this.whoisSeen.delete(ip))
+    return info
+  }
+
+  /** The caller, when it is one of the owner's own devices let in without a PIN or prompt (trustOwnDevices). */
+  private async trustedCaller(req: http.IncomingMessage): Promise<{ login: string; node?: string } | null> {
+    if (!this.config.data.options.trustOwnDevices) return null
+    const c = await this.tailnetCaller(req)
+    return trustedOwnDevice(c, await this.ownerLogin(), true) ? { login: c.login, node: c.node } : null
   }
 
   private async ownerLogin(): Promise<string | undefined> {
@@ -2058,8 +2101,9 @@ export class Hub extends EventEmitter<HubEvents> {
     const refusal = pairRefusal(await this.caller(req), await this.ownerLogin())
     const name = this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname()
     if (refusal) return this.json(res, 200, { name, pin: false, refusal: this.config.data.pairPin ? refusal : undefined })
+    const own = !!(await this.trustedCaller(req))
     const others = machines ? (await this.findMachines()).machines.filter((m) => m.switchboard).map((m) => ({ name: m.name, os: m.os, url: m.switchboard!.url })) : undefined
-    this.json(res, 200, { name, pin: !!this.config.data.pairPin, machines: others })
+    this.json(res, 200, { name, pin: !!this.config.data.pairPin, ...(own ? { own: true } : {}), machines: others })
   }
 
   /** A device typed the PIN: on the right account and the right PIN, it gets the pairing token. */
@@ -2077,6 +2121,7 @@ export class Hub extends EventEmitter<HubEvents> {
       /* answered below */
     }
     if (m.invite !== undefined) return this.pairWithInvite(req, res, m)
+    if (m.pin === undefined) return this.pairOwnDevice(req, res, m)
     const stored = this.config.data.pairPin
     if (!stored) return this.json(res, 404, { error: 'Pairing with a PIN is off on this computer. Turn it on in Settings → Devices.' })
     const caller = await this.caller(req)
@@ -2098,6 +2143,23 @@ export class Hub extends EventEmitter<HubEvents> {
     this.pairAttempts.ok('pair')
     this.log('system', 'pair.pin', `Paired a ${device} with the PIN`, { by: who })
     this.notify('security', `📱 A ${device}${who ? ` (${who})` : ''} paired with your PIN.`)
+    this.json(res, 200, { token: this.token })
+  }
+
+  /**
+   * One of the owner's own devices asking with no PIN: Tailscale vouches for it (your account, not a
+   * tagged machine), so it gets the pairing like Parsec lets in your own account. Anything else is
+   * told to use the PIN or the link, and nothing is counted against the PIN's lockout.
+   */
+  private async pairOwnDevice(req: http.IncomingMessage, res: http.ServerResponse, m: { device?: unknown }): Promise<void> {
+    const device = typeof m.device === 'string' && m.device ? m.device.slice(0, 60) : uaDeviceName(String(req.headers['user-agent'] ?? ''))
+    const own = await this.trustedCaller(req)
+    if (!own) {
+      const why = this.config.data.options.trustOwnDevices ? ownDeviceRefusal(await this.tailnetCaller(req), await this.ownerLogin()) : 'This computer asks for a PIN or a pairing link, even from your own devices.'
+      return this.json(res, 403, { error: why ?? 'Pair with the PIN or the link from Settings → Devices.', pin: !!this.config.data.pairPin })
+    }
+    this.log('system', 'pair.own', `Paired a ${device}${own.node ? ` (${own.node})` : ''}, one of your devices on Tailscale`, { by: own.login })
+    this.notify('security', `📱 A ${device}${own.node ? ` (${own.node})` : ''} on your Tailscale account paired with ${os.hostname()}.`)
     this.json(res, 200, { token: this.token })
   }
 
@@ -2450,11 +2512,28 @@ export class Hub extends EventEmitter<HubEvents> {
         }
         return ws.close(CLOSE_UNAUTHORIZED, 'Pairing required')
       }
-      this.accept(ws, remote, !remote && url.searchParams.get('role') === 'desktop', cli, device, who)
+      const c = this.accept(ws, remote, !remote && url.searchParams.get('role') === 'desktop', cli, device, who)
+      if (remote && !cli) this.checkOwnDevice(c, req)
     })
   }
 
-  private accept(ws: WebSocket, remote: boolean, desktop: boolean, cli: boolean, device: string, who?: string): void {
+  /**
+   * How to find out whether a device that just connected is one of the owner's own, from the request
+   * it connected with. Asked only when it matters, and once: a phone reconnecting doesn't run the CLI.
+   */
+  private checkOwnDevice(c: Client, req: http.IncomingMessage): void {
+    let found: Promise<boolean> | undefined
+    c.own = () =>
+      (found ??= this.trustedCaller(req)
+        .catch(() => null)
+        .then((t) => {
+          c.ownDevice = !!t
+          if (t) c.who ??= t.login
+          return !!t
+        }))
+  }
+
+  private accept(ws: WebSocket, remote: boolean, desktop: boolean, cli: boolean, device: string, who?: string): Client {
     const c: Client = { ws, remote, desktop, cli, personId: null, attached: new Set(), pending: new Map(), focusedId: null, visible: false, hidden: false, behind: new Set(), answered: true, device, who, since: Date.now() }
     this.clients.add(c)
     // One person without a PIN: nothing to choose.
@@ -2502,6 +2581,7 @@ export class Hub extends EventEmitter<HubEvents> {
       this.updateWatched()
       if (remote || desktop) this.broadcastHub()
     })
+    return c
   }
 
   private bind(c: Client, personId: string | null, ticket?: string, passkey?: string, chain?: string): void {
@@ -3372,11 +3452,22 @@ export class Hub extends EventEmitter<HubEvents> {
         const self = this.remote.tailnet?.dnsName ?? ((await tailnetStatus()) as { dnsName?: string }).dnsName
         const u = typeof m.url === 'string' ? onTailnet(m.url, self) : null
         if (!u) return this.send(c, { t: 'pairRemote', rid, error: 'That isn’t a computer on your tailnet.' })
+        const withPin = typeof m.pin === 'string' && m.pin !== ''
         try {
+          if (!withPin) {
+            // As one of your own devices, no PIN: ask first whether it lets this one in that way, so
+            // a machine that doesn't (or an older Switchboard) never counts it as a wrong PIN.
+            const info = await fetch(new URL('/pair', u), { redirect: 'error', signal: AbortSignal.timeout(10_000) })
+            const j = (await info.json().catch(() => ({}))) as { own?: unknown; pin?: unknown; refusal?: unknown }
+            if (j.own !== true) {
+              const error = typeof j.refusal === 'string' ? j.refusal.slice(0, 200) : j.pin === true ? 'Type the PIN set on that computer.' : 'That computer asks for its pairing link or a PIN.'
+              return this.send(c, { t: 'pairRemote', rid, error, needsPin: true })
+            }
+          }
           const r = await fetch(new URL('/pair', u), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pin: String(m.pin ?? ''), device: `Switchboard on ${this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname()}` }),
+            body: JSON.stringify({ ...(withPin ? { pin: m.pin } : {}), device: `Switchboard on ${this.remote.tailnet?.dnsName?.split('.')[0] || os.hostname()}` }),
             redirect: 'error',
             signal: AbortSignal.timeout(10_000)
           })
@@ -3851,6 +3942,12 @@ export class Hub extends EventEmitter<HubEvents> {
           this.requireLocal(c)
           o.peerOpen = n.peerOpen
           this.log('system', 'peer.allow', n.peerOpen ? 'Let your other computers start lines here' : 'Turned off lines from your other computers', { by: c })
+        }
+        if (typeof n.trustOwnDevices === 'boolean') {
+          // Who gets in without asking: changed only at this computer, like the PIN.
+          this.requireLocal(c)
+          o.trustOwnDevices = n.trustOwnDevices
+          this.log('system', 'pair.trust', n.trustOwnDevices ? 'Let your own devices on Tailscale in without a PIN or a prompt' : 'Your own devices need the PIN, and the screen asks here first', { by: c })
         }
         if (typeof n.browserControl === 'boolean') {
           this.requireLocal(c)
@@ -6521,10 +6618,16 @@ export class Hub extends EventEmitter<HubEvents> {
     return mayDriveScreen(c, this.screen?.viewer, this.config.admin.id)
   }
 
-  private startScreen(c: Client, device: unknown, stream?: unknown, resume = false): void {
+  private async startScreen(c: Client, device: unknown, stream?: unknown, resume = false): Promise<void> {
     const me = this.person(c)
     if (!me.admin) fail(`Only ${this.config.admin.name}'s profile can see this computer's screen.`)
     if (!this.desktopClient()) fail('Open Switchboard on the computer to share its screen.')
+    // One of the owner's own devices is shown the screen without a prompt there (trustOwnDevices).
+    const trusted = this.config.data.options.trustOwnDevices && (await (c.own?.() ?? false))
+    // Gone, or signed in as someone else, while Tailscale answered.
+    if (!this.clients.has(c) || c.personId !== me.id) return
+    // Its waiting screen says nobody has to allow it there.
+    if (trusted) this.send(c, { t: 'hub', hub: this.info(c) })
     const d = device as { id?: unknown; name?: unknown } | undefined
     const dev = {
       id: typeof d?.id === 'string' ? d.id.slice(0, 64) : 'unknown',
@@ -6538,9 +6641,10 @@ export class Hub extends EventEmitter<HubEvents> {
     this.browser.watchPasskeys(true)
     this.screenAskers.asked(dev.id, c)
     this.droppedViewer = undefined
-    this.log('system', 'screen.start', back ? `${dev.name} came back to this computer’s screen` : `${dev.name} asked to see this computer’s screen`, { by: c })
-    if (!back) this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} asked to see the screen on ${os.hostname()}.`)
-    this.toDesktop({ t: 'screenStart', device: dev, stream: streamStart(stream) })
+    const what = back ? 'came back to' : trusted ? 'is viewing' : 'asked to see'
+    this.log('system', 'screen.start', `${dev.name} ${what} this computer’s screen${trusted ? ' (one of your devices on Tailscale)' : ''}`, { by: c })
+    if (!back) this.notify('security', `👁 ${dev.name}${c.who ? ` (${c.who})` : ''} ${what} the screen on ${os.hostname()}.`)
+    this.toDesktop({ t: 'screenStart', device: dev, stream: streamStart(stream), ...(trusted ? { trusted: true } : {}) })
   }
 
   /** Has the desktop app forget “Always allow” for the devices those sign-ins asked from (now, or when it connects). */
@@ -7365,6 +7469,7 @@ export class Hub extends EventEmitter<HubEvents> {
       windowsPty: WINDOWS_PTY,
       push: { publicKey: this.push.publicKey },
       pairPin: !!this.config.data.pairPin,
+      ...(c.ownDevice && this.config.data.options.trustOwnDevices ? { ownDevice: true } : {}),
       passkeyRp: this.passkeyRp()?.rpId,
       desktop: !!this.desktopClient(),
       snip: true,
@@ -7418,6 +7523,7 @@ export class Hub extends EventEmitter<HubEvents> {
       desktopControl: o.desktopControl,
       browserControl: o.browserControl,
       peerOpen: o.peerOpen,
+      trustOwnDevices: o.trustOwnDevices,
       handoffAt: o.handoffAt,
       approvals: { enabled: o.approvals.enabled, rules: o.approvals.rules, minutes: o.approvals.minutes },
       dailyBudget: o.dailyBudget,

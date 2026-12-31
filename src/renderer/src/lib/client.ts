@@ -509,7 +509,7 @@ class HubClient {
       case 'machines':
         return this.settle(m.rid, { machines: m.machines, error: m.error, warnings: m.warnings, exit: m.exit, homeRoutes: m.homeRoutes })
       case 'pairRemote':
-        return this.settle(m.rid, { token: m.token, error: m.error })
+        return this.settle(m.rid, { token: m.token, error: m.error, needsPin: m.needsPin })
       case 'setupPreview':
         return this.settle(m.rid, { summary: m.summary, error: m.error })
       case 'setupProgress':
@@ -921,9 +921,12 @@ class HubClient {
     return this.request((rid) => ({ t: 'machines', rid, fresh }))
   }
 
-  /** Pair another of your machines by its PIN (this hub asks it over the tailnet). */
-  pairRemote(url: string, pin: string): Promise<{ token?: string; error?: string } | null> {
-    return this.request((rid) => ({ t: 'pairRemote', rid, url, pin }))
+  /**
+   * Pair another of your machines (this hub asks it over the tailnet). Without a PIN, as one of your
+   * own devices on Tailscale; `needsPin` comes back when that machine wants its PIN instead.
+   */
+  pairRemote(url: string, pin?: string): Promise<{ token?: string; error?: string; needsPin?: boolean } | null> {
+    return this.request((rid) => ({ t: 'pairRemote', rid, url, ...(pin ? { pin } : {}) }))
   }
 
   /** What "Send my setup to…" would send from this machine. */

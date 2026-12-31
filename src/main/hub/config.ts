@@ -79,6 +79,11 @@ export interface HubOptionsStored {
    * read those lines back (peer-open.ts). Off unless turned on at this computer.
    */
   peerOpen: boolean
+  /**
+   * The owner's own devices (their Tailscale account, not tagged) pair without a PIN and see the
+   * screen without a prompt on this computer, like Parsec with one account. On unless turned off here.
+   */
+  trustOwnDevices: boolean
   /** Hand over once a sign-in has used this % of a usage window (0 = off). */
   handoffAt: number
   /**
@@ -129,6 +134,7 @@ export const defaultOptions = (): HubOptionsStored => ({
   desktopControl: false,
   browserControl: false,
   peerOpen: false,
+  trustOwnDevices: true,
   handoffAt: 90,
   approvals: { enabled: false, rules: defaultRules(), minutes: 10 },
   dailyBudget: 0,

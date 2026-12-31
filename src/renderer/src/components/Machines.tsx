@@ -147,8 +147,11 @@ export function Machines() {
     if (target) hub.connect(target)
   }
 
-  /** Pair a machine by its PIN; this window then holds it (desktop) or opens it (browser). */
-  const pair = async (m: MachineInfo, pin: string): Promise<string | undefined> => {
+  /**
+   * Pair a machine: with no PIN as one of your own devices on Tailscale, else by its PIN. This window
+   * then holds it (desktop) or opens it (browser). Returns why it couldn't.
+   */
+  const pair = async (m: MachineInfo, pin?: string): Promise<string | undefined> => {
     const r = await hub.pairRemote(m.switchboard!.url, pin)
     if (!r) return `No answer from ${m.name}. Try again.`
     if (!r.token) return r.error ?? 'Couldn’t pair. Check the PIN and try again.'
@@ -160,6 +163,17 @@ export function Machines() {
     setExpanded(m.name)
     setPeeks((p) => ({ ...p, [m.name]: { state: 'loading' } }))
     void peek(target).then((p) => setPeeks((x) => ({ ...x, [m.name]: p })))
+  }
+
+  /** Why the PIN is asked for, shown above it (that machine said so when asked without one). */
+  const [pinNote, setPinNote] = useState<Record<string, string>>({})
+  /** Your own machine lets you in with nothing to type; only when it wants its PIN is it asked for. */
+  const pairOrAsk = async (m: MachineInfo): Promise<void> => {
+    setExpanded(`pairing:${m.name}`)
+    const err = await pair(m)
+    if (!err) return
+    setPinNote((n) => ({ ...n, [m.name]: err }))
+    setExpanded(`pin:${m.name}`)
   }
 
   // Shown only while Tailscale runs here (it's how the other machines are found).
@@ -240,7 +254,9 @@ export function Machines() {
                         mc.switchboard && saved && pk?.state !== 'auth'
                           ? setExpanded(isOpen ? null : mc.name)
                           : mc.switchboard
-                            ? setExpanded(expanded === `pin:${mc.name}` ? null : `pin:${mc.name}`)
+                            ? expanded === `pin:${mc.name}`
+                              ? setExpanded(null)
+                              : expanded !== `pairing:${mc.name}` && void pairOrAsk(mc)
                             : undefined
                       }
                     >
@@ -255,7 +271,7 @@ export function Machines() {
                           {machineHealth(mc) && <span className={machineHealth(mc)!.bad ? 'text-flame-ink' : undefined}> · {machineHealth(mc)!.text}</span>}
                         </span>
                       </span>
-                      {mc.switchboard && !saved && <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />}
+                      {mc.switchboard && !saved && (expanded === `pairing:${mc.name}` ? <span className="spinner !h-3 !w-3 flex-none" role="status" aria-label={`Pairing with ${mc.name}`} /> : <Link2 size={13} className="flex-none text-smoke group-hover:text-fog" aria-label="Pair" />)}
                       {mc.switchboard && saved && <ChevronRight size={13} className={`flex-none text-smoke transition-transform ${isOpen ? 'rotate-90' : ''}`} />}
                     </button>
                   </Tip>
@@ -277,7 +293,7 @@ export function Machines() {
                   <AnimatePresence initial={false}>
                     {expanded === `pin:${mc.name}` && (
                       <m.div className="overflow-hidden pl-6" initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={{ duration: 0.16, ease }}>
-                        <PinPrompt name={mc.name} onPin={(pin) => pair(mc, pin)} />
+                        <PinPrompt name={mc.name} note={pinNote[mc.name]} onPin={(pin) => pair(mc, pin)} />
                       </m.div>
                     )}
                     {isOpen && (
@@ -327,7 +343,7 @@ export function Machines() {
 }
 
 /** The other machine's PIN (Settings → Devices there). */
-function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Promise<string | undefined> }) {
+function PinPrompt({ name, note, onPin }: { name: string; note?: string; onPin: (pin: string) => Promise<string | undefined> }) {
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -346,6 +362,7 @@ function PinPrompt({ name, onPin }: { name: string; onPin: (pin: string) => Prom
         })
       }}
     >
+      {note && <p className="text-meta text-fog">{note}</p>}
       <label htmlFor={id} className="text-meta text-smoke">
         {name}’s PIN
       </label>

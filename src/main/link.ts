@@ -9,7 +9,8 @@ export interface LinkEvents {
   /** `sb screenshot`: take one (`req`), or list the screens. */
   snip: [number, SnipRequest | undefined]
   input: [{ x?: number; y?: number; e?: ScreenInput }]
-  screenStart: [{ id: string; name: string }, StreamStart | undefined]
+  /** The last: one of the owner's own devices, which the hub vouches for (shown without asking). */
+  screenStart: [{ id: string; name: string }, StreamStart | undefined, boolean]
   screenSignal: [StreamSignal]
   /** Whether Stop was pressed on the viewer (rather than its connection dropping). */
   screenStop: [boolean]
@@ -86,7 +87,7 @@ export class DesktopLink extends EventEmitter<LinkEvents> {
       case 'desktopInput':
         return void this.emit('input', { x: m.x, y: m.y, e: m.e })
       case 'screenStart':
-        return void this.emit('screenStart', m.device, m.stream)
+        return void this.emit('screenStart', m.device, m.stream, m.trusted === true)
       case 'screenSignal':
         return void this.emit('screenSignal', m.s)
       case 'screenStop':

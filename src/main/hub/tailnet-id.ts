@@ -109,3 +109,11 @@ export function ownDeviceRefusal(c: TailnetCaller, owner: string | undefined): s
   if (c.login.toLowerCase() !== owner.toLowerCase()) return 'This computer belongs to another Tailscale account.'
   return null
 }
+
+/**
+ * Let in like Parsec lets in your own account: no PIN to pair, no prompt on this computer before it
+ * sees the screen. Only one of the owner's own devices over the tailnet (ownDeviceRefusal), and only
+ * while the owner leaves "Let my own devices in without asking" on.
+ */
+export const trustedOwnDevice = (c: TailnetCaller, owner: string | undefined, allowed: boolean): c is Extract<TailnetCaller, { kind: 'tailnet' }> & { login: string } =>
+  allowed && c.kind === 'tailnet' && ownDeviceRefusal(c, owner) === null

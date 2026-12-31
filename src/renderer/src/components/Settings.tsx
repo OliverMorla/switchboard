@@ -5,7 +5,7 @@ import { BASE_KINDS, kindMeta, LAMP_SWATCHES } from '@shared/kinds'
 import type { AgentKind, Profile, Project, ProjectRoot, ProjectWhere, SharedPort, TailscaleFix } from '@shared/protocol'
 import { AboutTab, AgentsTab, ConnectedNow, PeopleTab, RemoteMouse, ScreenDevices, DictateRow, ScreenshotKeyRow, SummonRow, VoiceRow } from './SettingsMore'
 import { SigninAccess } from './SigninAccess'
-import { ReachableRow } from './SettingRows'
+import { ReachableRow, TrustOwnDevicesRow } from './SettingRows'
 import { Field, Row, Section, Switch, ThemePicker, Group } from './ui'
 import { SetupTab } from './Setup'
 import { QrPopover } from './Qr'
@@ -594,6 +594,11 @@ function DevicesTab() {
         </p>
       )}
 
+      {r.mode !== 'lan' && (
+        <Group className="mt-4">
+          <TrustOwnDevicesRow />
+        </Group>
+      )}
       <PairPin />
 
       {r.error && (
