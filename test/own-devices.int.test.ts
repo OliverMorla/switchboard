@@ -10,6 +10,14 @@ import { trustedOwnDevice, type TailnetCaller } from '../src/main/hub/tailnet-id
 // Tailscale with the owner's account pairs without a PIN and sees the screen without a prompt.
 // Anyone else (another account, a tagged machine, a web page) still has to pair and be allowed.
 
+// The hub needs node-pty, which CI's `npm ci --ignore-scripts` leaves out: skip the hub part there.
+let pty = true
+try {
+  require('node-pty')
+} catch {
+  pty = false
+}
+
 const root = path.join(__dirname, '..')
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 async function until<T>(fn: () => T | undefined | false | null, ms = 8000): Promise<T> {
@@ -47,7 +55,7 @@ describe('trustedOwnDevice', () => {
   })
 })
 
-describe('your own devices get in without a PIN or a prompt', () => {
+describe.skipIf(!pty)('your own devices get in without a PIN or a prompt', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-own-'))
   const data = path.join(dir, 'data')
   const stat = path.join(dir, 'static')
