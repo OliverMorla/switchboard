@@ -96,7 +96,7 @@ import { diag } from './diag'
 import { WslTools, wslExe } from './wsl-tools'
 import { imageType, LineStore } from './store'
 import { acceptRoutes, PeerProbe, serveOff, serveOn, setAcceptRoutes, setExitNode, sharePort, taildropSend, tailnetStatus, tailscaleSignIn, unsharePort, whois, type TailnetSelf } from './tailscale'
-import { identify, ownDeviceRefusal, trustedOwnDevice, type WhoisInfo } from './tailnet-id'
+import { hostnameOf, identify, ownDeviceRefusal, trustedOwnDevice, type WhoisInfo } from './tailnet-id'
 import { checkStart, XferError, XferReceiver, XFER_MAX } from './xfer'
 import { checkPeerOpen, openOnPeer, PeerLines, peerPrompt, PEER_FILES_MAX, readPeerLine } from './peer-open'
 import { Sends, type SendTarget } from './sends'
@@ -7679,16 +7679,6 @@ export function fromAnotherSite(req: Pick<http.IncomingMessage, 'headers' | 'soc
   if (req.headers['x-forwarded-for']) return false
   const name = host.replace(/:\d+$/, '').toLowerCase()
   return !(!name || net.isIP(name.replace(/^\[|\]$/g, '')) || !name.includes('.') || /\.(?:localhost|local|lan|home|internal|ts\.net)$/.test(name))
-}
-
-/** The name in a Host header (`pc.tailnet.ts.net:5020`, `[fd7a::1]:80`), lower case, without the port. */
-export function hostnameOf(host: string | undefined): string | undefined {
-  if (!host) return undefined
-  try {
-    return new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, '').toLowerCase() || undefined
-  } catch {
-    return undefined
-  }
 }
 
 /** The other machine's PIN, when one was typed (4 to 8 digits). */

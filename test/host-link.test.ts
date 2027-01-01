@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hostSocketUrl } from '@/lib/hostLink'
+import { hostnameOf } from '../src/main/hub/tailnet-id'
 
 // The viewer's link to the watched computer's Switchboard Host: only on that computer's own name.
 describe('hostSocketUrl', () => {
@@ -24,8 +25,7 @@ describe('hostSocketUrl', () => {
 })
 
 describe('hostnameOf', () => {
-  it('takes the name out of a Host header', async () => {
-    const { hostnameOf } = await import('../src/main/hub/hub')
+  it('takes the name out of a Host header', () => {
     expect(hostnameOf('Laptop.tail1.ts.net:5020')).toBe('laptop.tail1.ts.net')
     expect(hostnameOf('100.64.0.7')).toBe('100.64.0.7')
     expect(hostnameOf('[fd7a:115c::1]:80')).toBe('fd7a:115c::1')

@@ -36,6 +36,16 @@ export type TailnetCaller =
       doubt?: string
     }
 
+/** The name a request reached this machine at, from its Host header (`pc.tailnet.ts.net:5020`, `[fd7a::1]:80`): lower case, no port. */
+export function hostnameOf(host: string | undefined): string | undefined {
+  if (!host) return undefined
+  try {
+    return new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, '').toLowerCase() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** A Tailscale address: 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
 export function isTailnetAddress(addr: string): boolean {
   const a = addr.replace(/^::ffff:/i, '').trim()
