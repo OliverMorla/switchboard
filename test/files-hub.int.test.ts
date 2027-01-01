@@ -49,6 +49,8 @@ class Device {
   }
 }
 
+/** A test that signs in with a PIN: the PIN check is deliberately slow (a key-stretching hash), about 4 s. */
+const PIN_WORK_MS = 20_000
 describe.skipIf(!pty)('a line’s files, through the hub', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-files-'))
   const data = path.join(dir, 'data')
@@ -125,7 +127,7 @@ describe.skipIf(!pty)('a line’s files, through the hub', () => {
     expect(JSON.stringify(other.msgs)).not.toContain(SECRET)
     expect(fs.existsSync(path.join(shop, 'new.txt'))).toBe(false)
     other.close()
-  })
+  }, PIN_WORK_MS)
 
   it('names the repo’s page without the sign-in in its remote', async () => {
     const r = await d.ask({ t: 'repo', id: line })

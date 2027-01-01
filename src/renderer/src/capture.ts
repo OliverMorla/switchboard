@@ -49,6 +49,9 @@ function label(s?: StreamSettings): void {
 }
 
 api.onStart(async (o) => {
+  // Started again (it couldn't start on the lock screen): nothing of the first try stays.
+  streamer?.close()
+  streamer = null
   sourceId = o.sourceId
   size = o.size ?? size
   device = o.device

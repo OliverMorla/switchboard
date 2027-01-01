@@ -11,6 +11,7 @@ import { protectedWindow, type ProtectedWindow } from '../shared/win-integrity'
 import { virtualRects } from '../shared/host-input'
 import { padSupport, Pads } from './gamepad'
 import { hostDismiss, hostLive, hostPublic } from './host'
+import { diag } from './hub/diag'
 
 interface Prefs {
   screenDevices?: { id: string; name: string; at: number }[]
@@ -121,7 +122,11 @@ export class ScreenShare {
     })
     ipcMain.on('cap:error', (e, msg: string) => {
       if (!this.win || e.sender !== this.win.webContents) return
-      // A locked screen is the usual reason capture can't start (a Mac's lock screen can't be captured at all).
+      diag.warn('screen', 'capture failed', { error: String(msg).slice(0, 200), locked: this.locked, secure: this.secure })
+      // Windows won't let capture see the lock, sign-in or UAC screen. With Switchboard Host the viewer
+      // is shown those through Host instead, and capture starts again once the normal desktop is back.
+      if ((this.locked || this.secure) && hostPublic()) return this.waitForDesktop()
+      // Without Host a locked screen can't be shown at all (nor a Mac's, ever): say so.
       this.link.send({ t: 'screenState', viewing: false, error: this.locked ? lockedError() : String(msg).slice(0, 200) })
       this.stop(false)
     })
@@ -173,6 +178,29 @@ export class ScreenShare {
     if (this.locked === on) return
     this.locked = on
     this.announce()
+    this.resumeIfDesktop()
+  }
+
+  /**
+   * What starts capture in the screen bar, kept so it can start again. `paused`: capture is waiting for
+   * the normal desktop to come back (it couldn't start on the lock, sign-in or UAC screen).
+   */
+  private capStart: { sourceId: string; device: string; size: { w: number; h: number }; stream?: StreamStart; platform: NodeJS.Platform } | null = null
+  private paused = false
+
+  /** The viewer watches through Switchboard Host until the normal desktop is back; capture starts then. */
+  private waitForDesktop(): void {
+    if (!this.win) return
+    this.paused = true
+    this.announce()
+  }
+
+  /** The normal desktop is back (unlocked, or Host says the secure screen closed): start the capture that waited. */
+  private resumeIfDesktop(): void {
+    if (!this.paused || this.locked || this.secure || !this.win || !this.capStart) return
+    this.paused = false
+    diag.info('screen', 'the desktop is back: capture starts')
+    this.win.webContents.send('cap:start', { ...this.capStart, sourceId: this.sourceId, size: sizeOf(this.display) })
   }
 
   private release(): void {
@@ -246,6 +274,7 @@ export class ScreenShare {
             this.secure = secure
             this.canDismiss = canDismiss
             this.announce()
+            this.resumeIfDesktop()
           }
         }
         // Accessibility allowed (or taken away) on the Mac while it's shared: the viewer can drive now.
@@ -407,11 +436,17 @@ export class ScreenShare {
     this.audio = false
     await this.paths.load(win)
     if (stale()) return void (win.isDestroyed() || win.destroy())
-    // `locked` follows the system's lock and unlock events all along: a viewer starting on a locked
-    // computer is told so, not shown a stream that can't start.
+    // `locked` follows the system's lock and unlock events all along. Capture can't start on a locked
+    // computer: with Switchboard Host the viewer sees the lock screen through Host meanwhile (where it can
+    // sign in), and capture starts on unlock; without Host the viewer is told it's locked.
     win.showInactive()
     this.sourceId = source.id
-    win.webContents.send('cap:start', { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform })
+    this.capStart = { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform }
+    this.paused = false
+    // Started after it locked (Switchboard restarted, or updated, on a locked computer): no event said so.
+    if (!this.locked && powerMonitor.getSystemIdleState(1) === 'locked') this.locked = true
+    if (this.locked && hostPublic()) this.waitForDesktop()
+    else win.webContents.send('cap:start', this.capStart)
     // A Mac that hasn't allowed Accessibility yet shows its own prompt for it; the picture works meanwhile.
     this.canControl(true)
     warmInput()
@@ -432,7 +467,8 @@ export class ScreenShare {
     if (!source || !d || !this.win) return
     this.display = id
     this.sourceId = source.id
-    this.win.webContents.send('cap:switch', { sourceId: source.id, size: sizeOf(id) })
+    // Capture waiting for the desktop starts on this monitor when it does.
+    if (!this.paused) this.win.webContents.send('cap:switch', { sourceId: source.id, size: sizeOf(id) })
     // Only when the pointer is on another monitor: one already here stays put, so whoever is using it
     // (here, or through another remote tool like Parsec) isn't interrupted.
     const cur = screen.getCursorScreenPoint()
@@ -497,7 +533,7 @@ export class ScreenShare {
   private refreshCapture(): void {
     clearTimeout(this.refreshTimer)
     this.refreshTimer = setTimeout(() => {
-      if (this.win && this.sourceId) this.win.webContents.send('cap:switch', { sourceId: this.sourceId, size: sizeOf(this.display) })
+      if (this.win && this.sourceId && !this.paused) this.win.webContents.send('cap:switch', { sourceId: this.sourceId, size: sizeOf(this.display) })
     }, 60)
   }
 
@@ -539,6 +575,8 @@ export class ScreenShare {
     watchCursorShape(false)
     this.guarded = null
     this.pads.reset()
+    this.paused = false
+    this.capStart = null
     const w = this.win
     this.win = null
     this.device = null

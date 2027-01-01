@@ -34,13 +34,15 @@ let padsReady: () => void = () => {}
 /** The latest ScreenShare's handlers: IPC from its sharing bar, and the system's lock and unlock. */
 const ipcHandlers = new Map<string, (e: { sender: unknown }, ...a: unknown[]) => void>()
 const powerHandlers = new Map<string, () => void>()
+/** What the system says about idleness when asked (`locked` while the lock screen is up). */
+const idle = { state: 'active' }
 
 vi.mock('electron', () => ({
   BrowserWindow: FakeWin,
   dialog: { showMessageBox: async (o: { message: string }) => (asked.push(o.message), { response: 0 }) },
   desktopCapturer: { getSources: async () => [{ id: 'screen:1', display_id: '1' }] },
   ipcMain: { on: (ch: string, f: (e: { sender: unknown }, ...a: unknown[]) => void) => void ipcHandlers.set(ch, f) },
-  powerMonitor: { on: (ev: string, f: () => void) => void powerHandlers.set(ev, f) },
+  powerMonitor: { on: (ev: string, f: () => void) => void powerHandlers.set(ev, f), getSystemIdleState: () => idle.state },
   screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display], getCursorScreenPoint: () => ({ ...cursorAt }), dipToScreenPoint: (p: unknown) => p },
   clipboard: { readText: async () => '', has: async () => false, read: async () => [] },
   Notification: { isSupported: () => false },
@@ -105,6 +107,7 @@ describe('sharing the screen on the computer', () => {
     Object.assign(cursorAt, { x: 0, y: 0 })
     Object.assign(ptr, { blank: [], restored: 0, watch: [], shape: [] })
     Object.assign(hostMock, { installed: false, live: null, dismissed: 0, answer: { found: 1, closed: 1 } })
+    idle.state = 'active'
     link = new Link()
     share = new ScreenShare(link as never, path.join(dir, 'prefs.json'), { preload: '', load: async () => {} }, () => {})
   })
@@ -152,6 +155,73 @@ describe('sharing the screen on the computer', () => {
     powerHandlers.get('lock-screen')!()
     powerHandlers.get('unlock-screen')!()
     expect(await failCapture('Could not start video source')).toMatchObject({ viewing: false, error: 'Could not start video source' })
+  })
+
+  /** Start sharing and wait until the sharing bar exists; it. */
+  const startShare = async (): Promise<FakeWin> => {
+    const s = share.start(phone)
+    await settle()
+    padsReady()
+    await s
+    return wins.at(-1)!
+  }
+  const lastState = (): Record<string, unknown> | undefined => link.sent.findLast((m) => (m as { t?: string }).t === 'screenState') as Record<string, unknown> | undefined
+  const starts = (bar: FakeWin): number => bar.sent.filter((c) => c === 'cap:start').length
+
+  it('with Switchboard Host, shows a PC locked before the viewer came through Host, and starts capture once it’s unlocked', async () => {
+    hostMock.installed = true
+    powerHandlers.get('lock-screen')!()
+    const bar = await startShare()
+    // Capture can't start on the lock screen: it waits, and the viewer watches (and signs in) through Host.
+    expect(starts(bar)).toBe(0)
+    expect(lastState()).toMatchObject({ viewing: true, secure: true })
+    powerHandlers.get('unlock-screen')!()
+    expect(starts(bar)).toBe(1)
+    expect(bar.destroyed).toBe(false)
+    expect(link.sent.some((m) => (m as { viewing?: boolean }).viewing === false)).toBe(false)
+  })
+
+  it('knows a PC that was already locked when Switchboard started (no event said so), and still starts capture on unlock', async () => {
+    hostMock.installed = true
+    idle.state = 'locked'
+    const bar = await startShare()
+    expect(starts(bar)).toBe(0)
+    expect(lastState()).toMatchObject({ viewing: true, secure: true })
+    idle.state = 'active'
+    powerHandlers.get('unlock-screen')!()
+    expect(starts(bar)).toBe(1)
+  })
+
+  it('with Switchboard Host, keeps a viewer whose capture failed on the lock screen, and starts it again on unlock', async () => {
+    hostMock.installed = true
+    const bar = await startShare()
+    powerHandlers.get('lock-screen')!()
+    ipcHandlers.get('cap:error')!({ sender: bar.webContents }, 'Could not start video source')
+    expect(lastState()).toMatchObject({ viewing: true, secure: true })
+    expect(bar.destroyed).toBe(false)
+    powerHandlers.get('unlock-screen')!()
+    expect(starts(bar)).toBe(2)
+  })
+
+  it('with Switchboard Host, starts capture that failed on a UAC prompt once Host says the prompt is gone', async () => {
+    hostMock.installed = true
+    hostMock.live = { secure: true }
+    const bar = await startShare()
+    await new Promise((r) => setTimeout(r, 800))
+    ipcHandlers.get('cap:error')!({ sender: bar.webContents }, 'Could not start video source')
+    expect(lastState()).toMatchObject({ viewing: true, secure: true })
+    hostMock.live = { secure: false }
+    await new Promise((r) => setTimeout(r, 800))
+    expect(starts(bar)).toBe(2)
+    expect(lastState()).toMatchObject({ viewing: true, secure: false })
+  })
+
+  it('without Switchboard Host, still says a locked PC is locked (nothing could show it)', async () => {
+    powerHandlers.get('lock-screen')!()
+    const bar = await startShare()
+    expect(starts(bar)).toBe(1)
+    ipcHandlers.get('cap:error')!({ sender: bar.webContents }, 'Could not start video source')
+    expect(lastState()).toMatchObject({ viewing: false, error: lockedError() })
   })
 
   it('says how to get past a locked Mac, and a locked PC', () => {
