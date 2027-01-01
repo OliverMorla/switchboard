@@ -52,6 +52,7 @@ const ICON: Record<string, typeof Play> = {
   'stop.all': OctagonX,
   'screen.start': ScreenShare,
   'screen.stop': ScreenShare,
+  'screen.host': ShieldAlert,
   'signin.failed': ShieldAlert,
   'pair.denied': ShieldAlert,
   'person.add': UserRound,
@@ -66,7 +67,7 @@ const ICON: Record<string, typeof Play> = {
   redacted: EyeOff
 }
 /** Things worth a second look get the flame. */
-const LOUD = new Set(['limit', 'budget', 'approval', 'stop.all', 'signin.failed', 'pair.denied', 'screen.start', 'handoff'])
+const LOUD = new Set(['limit', 'budget', 'approval', 'stop.all', 'signin.failed', 'pair.denied', 'screen.start', 'screen.host', 'handoff'])
 
 export const openActivity = (): void => {
   useStore.setState({ activity: [] })

@@ -54,11 +54,26 @@ export function cleanSettings(raw: unknown): StreamSettings {
 
 const even = (n: number): number => Math.max(2, Math.round(n / 2) * 2)
 
-/** The size to capture at: the monitor's own size, or smaller to fit the chosen height or the viewer's screen. Never larger. */
+/**
+ * The largest picture streamed, whatever the monitor: 3840×2160 (or 2160×3840 turned). Bigger
+ * screens (a 5K Mac at 5120×2880) are past what hardware video handles: H.264 stops at 4096×2304
+ * (level 5.2), so WebRTC falls back to software VP8 or H.264, and both ends burn CPU. Measured on
+ * the Windows desktop (RTX 5070 Ti) for 5120×2880: VP8 decode took one whole core and VP9 4:4:4
+ * took 3.4 cores, against 2% for hardware H.264 at 3840×2160.
+ */
+export const MAX_STREAM = { long: 3840, short: 2160 } as const
+
+/**
+ * The size to capture at: the monitor's own size, or smaller to fit the chosen height or the viewer's
+ * screen, and never past `MAX_STREAM`. Never larger than the monitor.
+ */
 export function targetSize(native: { w: number; h: number }, s: Pick<StreamSettings, 'res' | 'fit'>): { w: number; h: number } {
   let scale = 1
   if (s.res > 0) scale = Math.min(1, s.res / native.h)
   else if (s.res === -1 && s.fit) scale = Math.min(1, s.fit.w / native.w, s.fit.h / native.h)
+  const long = Math.max(native.w, native.h)
+  const short = Math.min(native.w, native.h)
+  scale = Math.min(scale, MAX_STREAM.long / long, MAX_STREAM.short / short)
   return { w: even(native.w * scale), h: even(native.h * scale) }
 }
 

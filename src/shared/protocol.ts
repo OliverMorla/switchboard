@@ -1445,6 +1445,8 @@ export interface ScreenDisplay {
   width: number
   height: number
   primary: boolean
+  /** Where it sits on the virtual screen (Windows), as fractions: for Switchboard Host's input (shared/host-input.ts). */
+  virt?: { x: number; y: number; w: number; h: number }
 }
 
 /** Input from a remote-screen viewer. Moves are relative, like a trackpad. */
@@ -1740,6 +1742,8 @@ export type ClientMsg =
   | { t: 'screenPasskeyCancel'; id: string }
   /** Close Windows' passkey or sign-in dialog in front, through Switchboard Host (when the screen message says `dismiss`). */
   | { t: 'screenDismiss' }
+  /** The viewer started or stopped sending input through Switchboard Host (an admin window or the secure screen in front), for Activity. */
+  | { t: 'screenHost'; on: boolean; why?: 'guarded' | 'secure' }
   | { t: 'setup'; rid: number }
   /** Open a line that installs an agent (`install`) or signs in to it (`login`). */
   | { t: 'setupRun'; rid: number; action: 'install' | 'login' | 'basic' | 'update'; id: string; where?: 'local' | 'wsl'; profileId?: string; cols: number; rows: number; ids?: string[] }
@@ -1822,7 +1826,8 @@ export type ClientMsg =
   | { t: 'sharePort'; rid: number; port: number; on: boolean }
   // ── From the desktop app on the hub machine ──
   | { t: 'desktopShot'; rid: number; data?: string; error?: string; meta?: ShotMeta }
-  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean; guarded?: ProtectedWindow; dismiss?: boolean }
+  /** `control`: the viewer can drive this computer (a Mac once Accessibility allows it); left out by older apps, which meant Windows. */
+  | { t: 'screenState'; viewing: boolean; error?: string; displays?: ScreenDisplay[]; display?: string; rtc?: boolean; audio?: boolean; pads?: PadSupport; secure?: boolean; guarded?: ProtectedWindow; dismiss?: boolean; control?: boolean }
   /** What closing Windows' dialog through Switchboard Host did. */
   | { t: 'screenDismissed'; closed?: number; error?: string }
   /** The computer's clipboard changed while shared: its text, or the files copied in Explorer (full paths). */

@@ -19,6 +19,8 @@ try {
 const root = path.join(__dirname, '..')
 const RP = 'desk.example-tailnet.ts.net'
 const ORIGIN = `https://${RP}:7996`
+/** Tests that type several PINs: each PIN check is deliberately slow (a key-stretching hash), about 5 s in all. */
+const PIN_WORK_MS = 20_000
 async function until<T>(fn: () => T | undefined | false | null, ms = 15000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {
@@ -146,7 +148,9 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
         posts.push(url)
         return { status: 201 }
       },
-      passkeyOrigin: ORIGIN
+      passkeyOrigin: ORIGIN,
+      // Not this machine's own Tailscale: nobody here is one of the owner's devices.
+      tailnetId: { whois: async () => undefined, owner: async () => undefined }
     })
     await hub.start()
   }, 30000)
@@ -250,7 +254,7 @@ describe.skipIf(!pty)('signing devices out on a hub', () => {
     await pause(300)
     expect(desktop.msgs.filter((m) => m.t === 'screenInput').length).toBe(n)
     desktop.ws.close()
-  })
+  }, PIN_WORK_MS)
 
   it('a Face ID session can’t turn auto-continue on or add a model server', async () => {
     const phone = await signedIn()

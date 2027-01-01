@@ -2,12 +2,18 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ScreenInput } from '../shared/protocol'
 import { INTEGRITY_CS, parseForeground, type ForegroundInfo } from '../shared/win-integrity'
 import { parseShapeLine, type CursorShape } from '../shared/cursor'
+import { macCommandsFor } from '../shared/mac-keys'
 import { spawnWinHelper, type WinHelper } from './winhelper'
+import { spawnMacInput } from './mac-input'
 
 /**
  * Mouse and keyboard input on Windows, through a long-lived helper that calls SendInput: its own
  * small program once built (winhelper.ts), PowerShell until then. No native module to build.
+ * On a Mac the same through a small Swift helper that posts macOS events (mac-input.ts); hiding the
+ * pointer, its shape and the window-in-front check are Windows only.
  */
+const isWin = process.platform === 'win32'
+const isMac = process.platform === 'darwin'
 const CS = String.raw`
 using System;
 using System.Runtime.InteropServices;
@@ -254,9 +260,10 @@ export function helperLine(line: string): void {
 }
 
 function helper(): ChildProcessWithoutNullStreams | null {
-  if (process.platform !== 'win32') return null
+  if (!isWin && !isMac) return null
   if (proc && proc.exitCode === null) return proc
-  const p = spawnWinHelper(INPUT_HELPER)
+  const p = isMac ? spawnMacInput() : spawnWinHelper(INPUT_HELPER)
+  if (!p) return null
   proc = p
   if (wantHidden) p.stdin.write('cursor 1\n')
   if (watching) p.stdin.write('watch 1\n')
@@ -289,6 +296,7 @@ function helper(): ChildProcessWithoutNullStreams | null {
  * (PowerShell's first start compiles the C#, which takes a few seconds).
  */
 export function probeForeground(ms = 1500): Promise<ForegroundInfo | null> {
+  if (!isWin) return Promise.resolve(null)
   const p = helper()
   if (!p) return Promise.resolve(null)
   const id = ++probeId
@@ -311,7 +319,8 @@ export function onInputBlocked(f: () => void): () => void {
   return () => blockedListeners.delete(f)
 }
 
-export const inputSupported = process.platform === 'win32'
+/** This computer can be driven from the remote screen (on a Mac, once Accessibility allows it: macAccess). */
+export const inputSupported = isWin || isMac
 
 /** Start the helper ahead of time so the first tap isn't late. */
 export const warmInput = (): void => void helper()
@@ -319,10 +328,13 @@ export const warmInput = (): void => void helper()
 export function sendInput(e: ScreenInput): void {
   const p = helper()
   if (!p) return
-  for (const c of commandsFor(e)) p.stdin.write(c + '\n')
+  for (const c of isMac ? macCommandsFor(e) : commandsFor(e)) p.stdin.write(c + '\n')
 }
 
-/** Put the pointer at a point in physical screen pixels (e.g. the middle of the monitor being shared). */
+/**
+ * Put the pointer at a point in physical screen pixels (e.g. the middle of the monitor being shared).
+ * On a Mac, in points (macOS's global display coordinates are Electron's screen coordinates).
+ */
 export function moveCursorTo(x: number, y: number): void {
   const p = helper()
   if (p) p.stdin.write(`pos ${Math.round(x)} ${Math.round(y)}\n`)
@@ -330,14 +342,14 @@ export function moveCursorTo(x: number, y: number): void {
 
 /** Win+H opens or closes Windows voice typing in the focused field. */
 export function toggleDictation(): boolean {
-  if (!inputSupported) return false
+  if (!isWin) return false
   sendInput({ k: 'key', key: 'h', mods: ['win'] })
   return true
 }
 
 /** The same from a key pressed in any app: Windows types what you say wherever you are. */
 export function dictateAnywhere(): void {
-  helper()?.stdin.write('voice\n')
+  if (isWin) helper()?.stdin.write('voice\n')
 }
 
 /**
@@ -345,21 +357,21 @@ export function dictateAnywhere(): void {
  * by itself when its input closes, so a crash of the app can't leave the pointer invisible.
  */
 export function setCursorHidden(hide: boolean): void {
-  if (!inputSupported || (hide === wantHidden && proc)) return
+  if (!isWin || (hide === wantHidden && proc)) return
   wantHidden = hide
   helper()?.stdin.write(`cursor ${hide ? 1 : 0}\n`)
 }
 
 /** Put the person's own pointers back, whatever this run did (after a crash that left them blank). */
 export function restoreCursor(): void {
-  if (!inputSupported) return
+  if (!isWin) return
   wantHidden = false
   helper()?.stdin.write('cursor 0\n')
 }
 
 /** Hear about the pointer's shape while `on` (the helper looks every 16 ms and says when it changes). */
 export function watchCursorShape(on: boolean): void {
-  if (!inputSupported || on === watching) return
+  if (!isWin || on === watching) return
   watching = on
   helper()?.stdin.write(`watch ${on ? 1 : 0}\n`)
 }

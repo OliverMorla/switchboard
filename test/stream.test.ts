@@ -93,6 +93,25 @@ describe('stream settings', () => {
     expect(targetSize({ w: 1366, h: 768 }, { res: 720 })).toEqual({ w: 1280, h: 720 })
   })
 
+  it('keeps a 5K or wider screen within what hardware video can encode and decode', () => {
+    // A 5K Mac (2560×1440 points at @2x): exactly 4K, ratio kept.
+    expect(targetSize({ w: 5120, h: 2880 }, { res: 0 })).toEqual({ w: 3840, h: 2160 })
+    // Turned on its side, the same limit turned.
+    expect(targetSize({ w: 2880, h: 5120 }, { res: 0 })).toEqual({ w: 2160, h: 3840 })
+    // Super-wide 5120×1440: the long side decides.
+    expect(targetSize({ w: 5120, h: 1440 }, { res: 0 })).toEqual({ w: 3840, h: 1080 })
+    // A 6K display asked for 2160p still stops at 4K, and smaller screens are untouched.
+    expect(targetSize({ w: 6016, h: 3384 }, { res: 2160 })).toEqual({ w: 3840, h: 2160 })
+    expect(targetSize({ w: 2560, h: 1600 }, { res: 0 })).toEqual({ w: 2560, h: 1600 })
+    expect(targetSize({ w: 3840, h: 2160 }, { res: 0 })).toEqual({ w: 3840, h: 2160 })
+    // Every result fits H.264 level 5.2 (9,437,184 pixels, 4096 wide at most).
+    for (const n of [{ w: 5120, h: 2880 }, { w: 7680, h: 4320 }, { w: 5120, h: 2160 }, { w: 3440, h: 1440 }]) {
+      const t = targetSize(n, { res: 0 })
+      expect(t.w * t.h).toBeLessThanOrEqual(9_437_184)
+      expect(Math.max(t.w, t.h)).toBeLessThanOrEqual(4096)
+    }
+  })
+
   it('picks a bitrate from size and frame rate unless you set one', () => {
     expect(targetMbps({ mbps: 0, fps: 60, mode: 'gaming' }, { w: 2560, h: 1440 })).toBe(27)
     expect(targetMbps({ mbps: 0, fps: 30, mode: 'balanced' }, { w: 1280, h: 720 })).toBe(6)

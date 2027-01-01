@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { m } from 'motion/react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import type { PadSupport, StreamSettings } from '@shared/protocol'
-import { BITRATES, colorDefaults, FRAME_RATES, FULL_COLOR_CODECS, fullColor, MAX_MBPS, modeDefaults } from '@shared/stream'
+import { BITRATES, colorDefaults, FRAME_RATES, FULL_COLOR_CODECS, fullColor, MAX_MBPS, modeDefaults, targetSize } from '@shared/stream'
 import type { StreamStats } from '@/lib/stream'
 import type { MouseMode } from '@shared/cursor'
 import { Switch } from './ui'
@@ -49,9 +49,12 @@ export interface Choice<T> {
 export function streamChoices(o: { settings: StreamSettings; caps: Caps | null; native: { w: number; h: number }; fit: { w: number; h: number }; host: string }) {
   const { settings, caps, native, fit, host } = o
   const can = new Set(caps?.recv ?? [])
-  const res: Choice<number>[] = [{ v: 0, label: 'Native', sub: `${native.w}×${native.h}` }]
+  // A screen past 4K streams at 4K (stream.ts MAX_STREAM): say the size that's really sent.
+  const sent = targetSize(native, { res: 0 })
+  const capped = sent.w < native.w
+  const res: Choice<number>[] = [{ v: 0, label: capped ? 'Full' : 'Native', sub: capped ? `${sent.w}×${sent.h}, the most hardware video handles` : `${native.w}×${native.h}` }]
   if (fit.w < native.w || fit.h < native.h) res.push({ v: -1, label: 'This screen', sub: `${Math.min(fit.w, native.w)}×${Math.min(fit.h, native.h)}` })
-  for (const h of [2160, 1440, 1080, 720]) if (h < native.h) res.push({ v: h, label: `${h}p` })
+  for (const h of [2160, 1440, 1080, 720]) if (h < sent.h) res.push({ v: h, label: `${h}p` })
   const full = fullColor(settings)
   const codecs = (full ? [...FULL_COLOR_CODECS] : ['auto', 'h264', 'av1', 'vp9']) as StreamSettings['codec'][]
   return {

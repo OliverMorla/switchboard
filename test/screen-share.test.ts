@@ -31,13 +31,16 @@ const cursorAt = { x: 0, y: 0 }
 const ptr = { blank: [] as boolean[], restored: 0, watch: [] as boolean[], shape: [] as ((s: string) => void)[] }
 /** Gamepad support, answered when a test says so: a start waits here. */
 let padsReady: () => void = () => {}
+/** The latest ScreenShare's handlers: IPC from its sharing bar, and the system's lock and unlock. */
+const ipcHandlers = new Map<string, (e: { sender: unknown }, ...a: unknown[]) => void>()
+const powerHandlers = new Map<string, () => void>()
 
 vi.mock('electron', () => ({
   BrowserWindow: FakeWin,
   dialog: { showMessageBox: async (o: { message: string }) => (asked.push(o.message), { response: 0 }) },
   desktopCapturer: { getSources: async () => [{ id: 'screen:1', display_id: '1' }] },
-  ipcMain: { on: () => {} },
-  powerMonitor: { on: () => {} },
+  ipcMain: { on: (ch: string, f: (e: { sender: unknown }, ...a: unknown[]) => void) => void ipcHandlers.set(ch, f) },
+  powerMonitor: { on: (ev: string, f: () => void) => void powerHandlers.set(ev, f) },
   screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display], getCursorScreenPoint: () => ({ ...cursorAt }), dipToScreenPoint: (p: unknown) => p },
   clipboard: { readText: async () => '', has: async () => false, read: async () => [] },
   Notification: { isSupported: () => false },
@@ -77,7 +80,7 @@ vi.mock('../src/main/host', () => ({
   hostDismiss: async () => (hostMock.dismissed++, hostMock.answer)
 }))
 
-const { ScreenShare } = await import('../src/main/screen')
+const { ScreenShare, lockedError } = await import('../src/main/screen')
 
 class Link extends EventEmitter {
   sent: unknown[] = []
@@ -126,6 +129,34 @@ describe('sharing the screen on the computer', () => {
     expect(wins[0]!.sent).not.toContain('cap:start')
     expect(wins[1]!.destroyed).toBe(false)
     expect(wins[1]!.sent).toContain('cap:start')
+  })
+
+  /** Start sharing, then have the sharing bar say capture failed with `msg`; what the viewer was told. */
+  const failCapture = async (msg: string): Promise<{ viewing?: boolean; error?: string } | undefined> => {
+    const s = share.start(phone)
+    await settle()
+    padsReady()
+    await s
+    ipcHandlers.get('cap:error')!({ sender: wins.at(-1)!.webContents }, msg)
+    return link.sent.findLast((m) => (m as { t?: string }).t === 'screenState') as { viewing?: boolean; error?: string } | undefined
+  }
+
+  it('tells a viewer the computer is locked when capture can’t start on a locked screen, even if it locked before the viewer came', async () => {
+    powerHandlers.get('lock-screen')!()
+    const told = await failCapture('Could not start video source')
+    expect(told).toMatchObject({ viewing: false, error: lockedError() })
+    expect(wins.at(-1)!.destroyed).toBe(true)
+  })
+
+  it('passes other capture errors on as they are, and stops saying locked once it’s unlocked', async () => {
+    powerHandlers.get('lock-screen')!()
+    powerHandlers.get('unlock-screen')!()
+    expect(await failCapture('Could not start video source')).toMatchObject({ viewing: false, error: 'Could not start video source' })
+  })
+
+  it('says how to get past a locked Mac, and a locked PC', () => {
+    expect(lockedError('darwin')).toMatch(/Mac is locked.*Unlock it at the Mac/)
+    expect(lockedError('win32')).toMatch(/locked.*Sign-in screen access/)
   })
 
   it('gives up on a start that a stop overtook', async () => {

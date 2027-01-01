@@ -3,6 +3,8 @@ import { AnimatePresence, m } from 'motion/react'
 import { Check, ClipboardCopy, Download, FileUp, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import type { ClipFile, PasskeyPrompt, ProtectedWindow } from '@shared/protocol'
 import { hub } from '@/lib/client'
+import { deviceInfo } from '@/lib/device'
+import { hostLink, type HostPhase } from '@/lib/hostLink'
 import { toast } from '@/lib/store'
 import { Tip } from './ui/tooltip'
 
@@ -13,40 +15,131 @@ const size = (n: number): string =>
 
 // ── Lock screens and admin prompts ──────────────────────────────────────────
 
+/** How Switchboard Host is doing for this viewer (lib/hostLink.ts), for the notices. */
+export interface HostView {
+  /** The computer has Sign-in screen access (Switchboard Host) turned on. */
+  available: boolean
+  phase: HostPhase
+  message?: string
+  wait: number
+  /** Mouse and keys go through Host right now. */
+  active: boolean
+}
+
+/**
+ * Switchboard Host's PIN, asked once on this device: Host remembers the device after that (the ticket
+ * stays here, never on the computer). The PIN is checked by Host alone, with its own lockout.
+ */
+export function HostPin({ host, view }: { host: string; view: HostView }) {
+  const [pin, setPin] = useState('')
+  const [remember, setRemember] = useState(true)
+  const [local, setLocal] = useState('')
+  const [left, setLeft] = useState(view.wait)
+  useEffect(() => {
+    setLeft(view.wait)
+    if (view.wait <= 0) return
+    const end = Date.now() + view.wait * 1000
+    const t = setInterval(() => {
+      const n = Math.ceil((end - Date.now()) / 1000)
+      setLeft(Math.max(0, n))
+      if (n <= 0) clearInterval(t)
+    }, 500)
+    return () => clearInterval(t)
+  }, [view.wait, view.message])
+  const submit = (e: React.FormEvent): void => {
+    e.preventDefault()
+    if (!/^\d{6,12}$/.test(pin)) return setLocal('The PIN is 6 to 12 digits.')
+    setLocal('')
+    hostLink.pin(pin, remember, deviceInfo().name)
+    setPin('')
+  }
+  const error = local || view.message
+  return (
+    <form className="mt-2.5 flex flex-col gap-2" onSubmit={submit}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          className="field !h-9 !w-[160px]"
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label={`Switchboard Host PIN for ${host}`}
+          placeholder="Host PIN"
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))}
+          disabled={left > 0}
+        />
+        <button className="btn btn-primary !h-9" type="submit" disabled={left > 0}>
+          {left > 0 ? `Try again in ${left} s` : 'Unlock'}
+        </button>
+      </div>
+      <label className="flex items-center gap-2 text-neutral-300">
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        Remember this device
+      </label>
+      <p className="text-neutral-300" role={error ? 'alert' : undefined}>
+        {error || 'The PIN you chose when you turned on Sign-in screen access on the computer.'}
+      </p>
+    </form>
+  )
+}
+
+/** What Host's state means for someone who wants to answer the window, in a sentence. */
+function hostLine(view: HostView, host: string): string {
+  if (!view.available) return `To answer windows like this from here, turn on Sign-in screen access in Settings → Devices on ${host}.`
+  switch (view.phase) {
+    case 'pin':
+      return 'Enter Switchboard Host’s PIN once on this device, and your mouse and keys reach it from here.'
+    case 'denied':
+      return view.message ?? 'Switchboard Host on the computer didn’t let this device in.'
+    case 'ready':
+      return ''
+    default:
+      return `Connecting to Switchboard Host on ${host}…`
+  }
+}
+
 /**
  * Windows shows lock screens, the sign-in screen and admin (UAC) prompts on a secure desktop that
- * screen capture can't see. While one is up, Switchboard Host's own page shows it instead, over
- * the stream; it goes away by itself when the prompt is answered.
+ * screen capture can't see. While one is up, Switchboard Host's own picture takes the stream's place
+ * (RemoteScreen shows it, and sends its mouse and keys to Host); this covers it until Host is ready.
  */
-export function SecureOverlay({ url, host, onClose }: { url?: string; host: string; onClose?: () => void }) {
-  const frame = useRef<HTMLIFrameElement>(null)
+export function SecureOverlay({ host, view }: { host: string; view: HostView }) {
   return (
     <m.div className="absolute inset-0 z-[8] bg-black" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease }}>
-      {onClose && (
-        // Opened by hand for a window remote input can't reach: back to the stream at any time.
-        <button className="btn absolute right-4 top-[calc(env(safe-area-inset-top)+64px)] z-[1] !h-9" onClick={onClose}>
-          Back to the stream
-        </button>
-      )}
-      {url ? (
-        <iframe
-          ref={frame}
-          src={url}
-          title={`${host}’s lock screen or admin prompt`}
-          // Below the toolbar: its pill sits where the page's own bar would.
-          className="absolute inset-x-0 top-[calc(env(safe-area-inset-top)+56px)] h-[calc(100%-56px-env(safe-area-inset-top))] w-full border-0"
-          allow="fullscreen"
-          onLoad={() => frame.current?.focus()}
-        />
-      ) : (
-        <div className="grid h-full place-items-center p-8 text-center">
-          <div className="max-w-[360px]">
-            <ShieldAlert size={28} className="mx-auto mb-4 text-flame" aria-hidden />
-            <p className="text-body text-chalk">{host} is showing a lock screen or an admin prompt</p>
-            <p className="mt-2 text-ui text-fog">The stream can’t show those. Turn on Sign-in screen access in Settings → Devices on {host} to answer them from here.</p>
-          </div>
+      <div className="grid h-full place-items-center p-8 text-center">
+        <div className="max-w-[380px]">
+          <ShieldAlert size={28} className="mx-auto mb-4 text-flame" aria-hidden />
+          <p className="text-body text-chalk">{host} is showing a lock screen or an admin prompt</p>
+          <p className="mt-2 text-ui text-fog">The stream can’t capture those. {hostLine(view, host)}</p>
+          {view.available && view.phase === 'pin' && (
+            <div className="mx-auto w-fit text-left text-ui">
+              <HostPin host={host} view={view} />
+            </div>
+          )}
         </div>
-      )}
+      </div>
+    </m.div>
+  )
+}
+
+/** The secure screen is shown through Host: say so, with the one key only Host can press. */
+export function SecureBadge({ host }: { host: string }) {
+  return (
+    <m.div
+      className="glass pointer-events-auto flex items-center gap-2 rounded-[14px] px-3 py-2 text-ui"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 8, transition: { duration: 0.14 } }}
+      transition={{ duration: 0.2, ease }}
+      role="status"
+    >
+      <ShieldAlert size={16} className="flex-none text-flame" aria-hidden />
+      <span>{host}’s secure screen, through Switchboard Host</span>
+      <Tip label="For the lock and sign-in screens">
+        <button className="btn !h-8" onClick={() => hostLink.sas()}>
+          Ctrl+Alt+Del
+        </button>
+      </Tip>
     </m.div>
   )
 }
@@ -81,16 +174,14 @@ export function GuardedNotice({
   guarded,
   passkeys,
   host,
-  hostPage,
-  onHostPage,
+  view,
   dismiss
 }: {
   guarded?: ProtectedWindow
   passkeys?: PasskeyPrompt[]
   host: string
-  /** Sign-in screen access is set up: its page can answer the window. */
-  hostPage: boolean
-  onHostPage: () => void
+  /** Switchboard Host for this computer: when ready, mouse and keys reach the window through it. */
+  view: HostView
   /** Switchboard Host can close this window (Windows' passkey or sign-in dialog) in one go. */
   dismiss?: boolean
 }) {
@@ -100,6 +191,8 @@ export function GuardedNotice({
   /** Asked Switchboard Host to close it; the notice goes once the computer says it's gone. */
   const [closing, setClosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const activeRef = useRef(view.active)
+  activeRef.current = view.active
   const key = guarded ? `${guarded.kind}:${guarded.app}:${guarded.title ?? ''}` : ''
   // A different window, or the same one again later: start over.
   useEffect(() => {
@@ -109,6 +202,8 @@ export function GuardedNotice({
     // Keys were going to the computer, which can't take them now: bring them here instead, so the
     // notice works from the keyboard. A field someone types in keeps its focus.
     const at = document.activeElement
+    // Through Switchboard Host the window takes the viewer's input like any other: nothing to move.
+    if (activeRef.current) return
     // Gaming mode holds the mouse: let it go, or the notice can't be clicked.
     if (key && document.pointerLockElement) document.exitPointerLock()
     if (key && (!at || at === document.body || at.matches('[data-remote-surface]'))) requestAnimationFrame(() => box.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true }))
@@ -131,15 +226,15 @@ export function GuardedNotice({
     // No answer, or it stayed: the button comes back.
     setTimeout(() => setClosing(false), 6000)
   }
-  const what = dismiss
-    ? `Windows doesn’t let remote mouse and keyboard reach this window, so the pointer won’t move while it’s in front. Close it from here (the same as Cancel at the computer)${hostPage ? ', answer it through Sign-in screen access,' : ''} or answer it at the computer.`
+  const asked = prompt ? `${site}${prompt.line ? ` (@${prompt.line}’s tab)` : ''} wants to ${prompt.kind === 'create' ? 'save' : 'use'} a passkey. ` : ''
+  // Through Host the window works like any other: say so once, quietly, and keep Close it at hand.
+  const what = view.active
+    ? `${asked}It runs above normal apps, so your mouse and keys go to it through Switchboard Host while it’s in front.`
     : cancelled
     ? waiting
       ? 'Stopping the page’s request…'
-      : `The page stopped waiting, but Windows left its dialog open. ${hostPage ? 'Close it through Sign-in screen access, or at the computer.' : 'Close it at the computer.'}`
-    : `${prompt ? `${site}${prompt.line ? ` (@${prompt.line}’s tab)` : ''} wants to ${prompt.kind === 'create' ? 'save' : 'use'} a passkey. ` : ''}Windows doesn’t let remote mouse and keyboard reach this window, so the pointer won’t move while it’s in front. ${
-        hostPage ? 'Answer it through Sign-in screen access, or at the computer.' : `Answer it at the computer. To answer windows like this from here, turn on Sign-in screen access in Settings → Devices on ${host}.`
-      }`
+      : `The page stopped waiting, but Windows left its dialog open. ${hostLine(view, host) || 'Close it at the computer.'}`
+    : `${asked}Windows doesn’t let remote mouse and keyboard reach this window${dismiss ? '. Close it from here (the same as Cancel at the computer), or answer it at the computer.' : ', so the pointer won’t move while it’s in front.'} ${hostLine(view, host)}`
   return (
     <m.div
       ref={box}
@@ -155,21 +250,17 @@ export function GuardedNotice({
       <div className="min-w-0 flex-1">
         <div className="font-medium [text-wrap:balance]">{guardedTitle(guarded, host)}</div>
         <p className="mt-1 text-neutral-300">{what}</p>
-        {(dismiss || hostPage || prompt) && (
+        {view.available && !view.active && view.phase === 'pin' && <HostPin host={host} view={view} />}
+        {(dismiss || prompt) && (
           <div className="mt-2.5 flex flex-wrap gap-2">
             {dismiss && (
               <button className="btn btn-primary !h-9" disabled={closing} onClick={close}>
                 {closing ? 'Closing…' : 'Close it'}
               </button>
             )}
-            {hostPage && (
-              <button className={`btn !h-9${dismiss ? '' : ' btn-primary'}`} onClick={onHostPage}>
-                Answer it here
-              </button>
-            )}
             {prompt && (
               <Tip label="The page gets the same answer as Cancel; Windows may leave its dialog open">
-                <button className={`btn !h-9${hostPage ? '' : ' btn-primary'}`} onClick={cancel}>
+                <button className={`btn !h-9${dismiss ? '' : ' btn-primary'}`} onClick={cancel}>
                   Stop the page’s request
                 </button>
               </Tip>

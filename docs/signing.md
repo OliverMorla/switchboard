@@ -100,6 +100,19 @@ Set either the three `APPLE_ID…` secrets or the three `APPLE_API_…` secrets.
 
 The same environment variables work on your own machine. `npm run dist:win` and `npm run dist:mac` use the same config. On Windows, set `WIN_CSC_LINK` (a path or base64) and `WIN_CSC_KEY_PASSWORD`, or the seven Azure variables. On a Mac, set `CSC_LINK` and `CSC_KEY_PASSWORD` (a Developer ID already in your keychain is also found on its own), plus the notarization variables. For `APPLE_API_KEY`, give the path to the `.p8` file.
 
+### Your own Mac, without a Developer ID
+
+macOS ties Screen Recording and Accessibility to an app's signature. An ad-hoc signature is new with every build, so after each update macOS forgets that Switchboard may see and use the screen, and the remote screen goes black until you allow it again. Building on your own Mac, sign with a self-made certificate instead; macOS then remembers the permissions across builds:
+
+```bash
+eval "$(scripts/mac-signing-cert.sh)"   # the first time it makes the certificate; after that it unlocks it
+npm run dist:mac                         # scripts/after-pack.cjs signs with it ("signed with … (local certificate)")
+```
+
+The script keeps the certificate in its own keychain (`~/Library/Keychains/switchboard-signing.keychain-db`, not your login keychain), with a random password in `~/.config/switchboard/signing-keychain-password` that only you can read. It sets `SB_MAC_SIGN_IDENTITY` and `SB_MAC_SIGN_KEYCHAIN`, which `after-pack.cjs` reads; without them the build is ad-hoc signed, as before. Check with `codesign -dr - /Applications/Switchboard.app`: the requirement names `certificate leaf = H"…"`, the same for every build.
+
+This isn't a Developer ID: other Macs still see an unidentified developer, and nothing is notarized. Allow Switchboard in System Settings → Privacy & Security → Screen & System Audio Recording and → Accessibility once after installing the first build signed this way. Updates from GitHub (ad-hoc signed) won't install over it, since macOS updates only an app signed the same way: update this Mac from your own builds.
+
 ## Check that it worked
 
 Windows (PowerShell or a Developer Command Prompt):

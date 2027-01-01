@@ -1036,6 +1036,8 @@ class HubClient {
   screenPasskeyCancel = (id: string): void => this.send({ t: 'screenPasskeyCancel', id })
   /** Close Windows' passkey or sign-in dialog on the computer, through Switchboard Host. */
   screenDismiss = (): void => this.send({ t: 'screenDismiss' })
+  /** Tell the computer (for Activity) that input now goes through, or no longer through, Switchboard Host. */
+  screenHost = (on: boolean, why?: 'guarded' | 'secure'): void => this.send({ t: 'screenHost', on, ...(why ? { why } : {}) })
   screenInput = (e: ScreenInput): void => this.send({ t: 'screenInput', e })
   /** Text from this device's clipboard onto the computer's; `paste` presses Ctrl+V there too. */
   screenClip = (text: string, paste = false): void => this.send({ t: 'screenClip', text, paste })

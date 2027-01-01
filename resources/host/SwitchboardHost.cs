@@ -122,6 +122,12 @@ namespace Switchboard.Host
     readonly AutoResetEvent wantFrame = new AutoResetEvent(false);
     volatile bool captureBusy;
     DateTime lastCapture = DateTime.MinValue;
+    // The helper's newest picture, numbered: each viewer gets it once, as soon as it asks (`next`).
+    readonly object frameLock = new object();
+    byte[] frame;
+    long frameSeq;
+    /** At most 30 frames a second. */
+    const int FrameMs = 33;
     readonly Lockout lockout = new Lockout();
 
     public Host(string configPath, string webDir, bool asService)
@@ -485,7 +491,11 @@ namespace Switchboard.Host
       foreach (Viewer v in list) if (v.Authed) v.Send(json);
     }
 
-    /** At most 15 frames a second, each one asked for by a viewer that drew the last. */
+    /**
+     * Frames while anyone watches (asked within the last two seconds), at most 30 a second. The next
+     * one is made while the last travels, so a viewer that asks usually has it at once. The helper
+     * answers "unchanged" with no picture when the screen hasn't moved, which costs next to nothing.
+     */
     void PumpFrames()
     {
       while (running)
@@ -493,25 +503,56 @@ namespace Switchboard.Host
         wantFrame.WaitOne(500);
         Viewer[] list;
         lock (viewers) list = viewers.ToArray();
-        Viewer first = null;
-        foreach (Viewer v in list) if (v.Authed && v.Waiting) { first = v; break; }
+        Viewer lead = null;
+        foreach (Viewer v in list) if (v.Authed && (v.Waiting || (DateTime.UtcNow - v.LastAsk).TotalSeconds < 2)) { lead = v; break; }
         Link h = helper;
-        if (first == null || h == null || captureBusy) continue;
+        // A helper that never answered (it hung, or an old one): ask again rather than wait forever.
+        if (captureBusy && (DateTime.UtcNow - lastCapture).TotalSeconds > 5) captureBusy = false;
+        if (lead == null || h == null || captureBusy) continue;
         double since = (DateTime.UtcNow - lastCapture).TotalMilliseconds;
-        if (since < 66) Thread.Sleep(66 - (int)since);
+        if (since < FrameMs) Thread.Sleep(FrameMs - (int)since);
         captureBusy = true;
         lastCapture = DateTime.UtcNow;
-        var req = new Dictionary<string, object> { { "w", first.MaxWidth }, { "q", first.Quality } };
+        bool none;
+        lock (frameLock) none = frame == null;
+        var req = new Dictionary<string, object> { { "w", lead.MaxWidth }, { "q", lead.Quality }, { "f", none } };
         if (!h.Send('C', Encoding.UTF8.GetBytes(Json.Serialize(req)))) captureBusy = false;
       }
     }
 
     void OnFrame(byte[] jpeg)
     {
+      lock (frameLock)
+      {
+        frame = jpeg;
+        frameSeq++;
+      }
       captureBusy = false;
+      Deliver();
+      wantFrame.Set();
+    }
+
+    /** The helper looked and nothing changed: look again at the next tick. */
+    void OnUnchanged()
+    {
+      captureBusy = false;
+      wantFrame.Set();
+    }
+
+    /** The newest frame to every viewer waiting for one it hasn't had. */
+    public void Deliver()
+    {
+      byte[] f;
+      long seq;
+      lock (frameLock)
+      {
+        f = frame;
+        seq = frameSeq;
+      }
+      if (f == null) return;
       Viewer[] list;
       lock (viewers) list = viewers.ToArray();
-      foreach (Viewer v in list) if (v.Authed && v.Waiting) v.SendFrame(jpeg);
+      foreach (Viewer v in list) if (v.Authed) v.Offer(f, seq);
     }
 
     public void Input(string json)
@@ -589,6 +630,7 @@ namespace Switchboard.Host
           byte[] body = link.Read(out type);
           if (body == null) break;
           if (type == (byte)'F') OnFrame(body);
+          else if (type == (byte)'U') OnUnchanged();
           else if (type == (byte)'S')
           {
             var st = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(body));
@@ -723,6 +765,11 @@ namespace Switchboard.Host
     public volatile bool Waiting;
     public int MaxWidth = 1920;
     public int Quality = 70;
+    /** When it last asked for a frame: frames are made ahead only while someone watches. */
+    public DateTime LastAsk = DateTime.MinValue;
+    /** The number of the last frame it was sent. */
+    long sentSeq;
+    readonly object offerLock = new object();
 
     public Viewer(Host h, WebSocket w, string who)
     {
@@ -733,9 +780,15 @@ namespace Switchboard.Host
 
     public void Send(string json) { ws.SendText(json); }
 
-    public void SendFrame(byte[] jpeg)
+    /** Sends frame `seq` if this viewer is waiting and hasn't had it (called by the helper's and its own thread). */
+    public void Offer(byte[] jpeg, long seq)
     {
-      Waiting = false;
+      lock (offerLock)
+      {
+        if (!Waiting || seq <= sentSeq) return;
+        Waiting = false;
+        sentSeq = seq;
+      }
       ws.SendBinary(jpeg);
     }
 
@@ -750,7 +803,9 @@ namespace Switchboard.Host
     {
       Authed = true;
       Waiting = true;
+      LastAsk = DateTime.UtcNow;
       Send(Json.Serialize(host.State()));
+      host.Deliver();
       host.WantFrame();
     }
 
@@ -795,7 +850,13 @@ namespace Switchboard.Host
             }
             continue;
           }
-          if (t == "next") { Waiting = true; host.WantFrame(); }
+          if (t == "next")
+          {
+            Waiting = true;
+            LastAsk = DateTime.UtcNow;
+            host.Deliver();
+            host.WantFrame();
+          }
           else if (t == "view")
           {
             if (m.ContainsKey("w") && m["w"] is int) MaxWidth = Math.Max(320, Math.Min(3840, (int)m["w"]));
@@ -971,9 +1032,14 @@ namespace Switchboard.Host
   static class Helper
   {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
-    static IntPtr desk = IntPtr.Zero;
-    static string deskName = "";
+    // Each thread is on a desktop of its own choosing (SetThreadDesktop): input and capture follow it apart.
+    [ThreadStatic] static IntPtr desk;
+    [ThreadStatic] static string deskName;
     static Link link;
+    // Capture runs on its own thread, so mouse and keys never wait behind a frame. Only the newest request counts.
+    static readonly object askLock = new object();
+    static Dictionary<string, object> ask;
+    static readonly AutoResetEvent askWake = new AutoResetEvent(false);
 
     public static int Run(int port, string secret)
     {
@@ -983,6 +1049,9 @@ namespace Switchboard.Host
       c.NoDelay = true;
       link = new Link(c);
       link.Send('H', Encoding.UTF8.GetBytes(secret));
+      var capture = new Thread(CaptureLoop);
+      capture.IsBackground = true;
+      capture.Start();
       string lastStatus = "";
       DateTime lastSent = DateTime.MinValue;
       while (true)
@@ -1005,7 +1074,11 @@ namespace Switchboard.Host
         try
         {
           var m = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(body));
-          if (type == (byte)'C') link.Send('F', Capture((int)m["w"], (int)m["q"]));
+          if (type == (byte)'C')
+          {
+            lock (askLock) ask = m;
+            askWake.Set();
+          }
           else if (type == (byte)'I') Input(m);
           else if (type == (byte)'D') link.Send('R', Encoding.UTF8.GetBytes(DismissCredentials()));
         }
@@ -1043,15 +1116,115 @@ namespace Switchboard.Host
       return Json.Serialize(new Dictionary<string, object> { { "desktop", Program.FakeScreen ? (deskName == "Winlogon" ? "Winlogon" : "Default") : deskName }, { "w", w }, { "h", h } });
     }
 
-    static ImageCodecInfo jpegCodec;
+    /** Takes the newest capture request, answers it with a frame ('F') or "unchanged" ('U'): always one or the other. */
+    static void CaptureLoop()
+    {
+      while (true)
+      {
+        askWake.WaitOne();
+        Dictionary<string, object> m;
+        lock (askLock)
+        {
+          m = ask;
+          ask = null;
+        }
+        if (m == null) continue;
+        byte[] jpeg = null;
+        try { jpeg = Capture((int)m["w"], (int)m["q"], m.ContainsKey("f") && m["f"] is bool && (bool)m["f"]); }
+        catch (Exception e) { Report("capture: " + e.GetType().Name + ": " + e.Message); }
+        if (!link.Send(jpeg != null ? 'F' : 'U', jpeg ?? new byte[0])) return;
+      }
+    }
 
-    static byte[] Capture(int maxWidth, int quality)
+    // The fast path (Duplication) while it works; GDI when it can't, retried every two seconds.
+    static Duplication dup;
+    static string dupDesk;
+    static DateTime dupRetry = DateTime.MinValue;
+    static IntPtr canvas = IntPtr.Zero;
+    static int canvasBytes;
+    // What the last frame sent was made for: a new width or quality always gets a new frame.
+    static int sentWidth = -1, sentQuality = -1;
+    static readonly byte[] Unchanged = new byte[0];
+    static string lastReport;
+
+    /** Something worth knowing in Host's log, once until it changes. */
+    static void Report(string what)
+    {
+      if (what == lastReport) return;
+      lastReport = what;
+      link.Send('L', Encoding.UTF8.GetBytes(what));
+    }
+
+    /** A JPEG of every monitor at most maxWidth wide, or null when nothing changed since the last one (unless `force`). */
+    static byte[] Capture(int maxWidth, int quality, bool force)
     {
       Follow();
+      bool same = !force && maxWidth == sentWidth && quality == sentQuality;
+      byte[] jpeg = Program.FakeScreen ? null : Fast(maxWidth, quality, same);
+      if (jpeg == Unchanged) return null;
+      if (jpeg == null) jpeg = Slow(maxWidth, quality);
+      sentWidth = maxWidth;
+      sentQuality = quality;
+      return jpeg;
+    }
+
+    /** Through DXGI Desktop Duplication: Unchanged, a frame, or null to use GDI this time. */
+    static byte[] Fast(int maxWidth, int quality, bool same)
+    {
+      // A duplication belongs to the desktop it was opened on: after a switch (UAC, sign-in, lock) open another.
+      if (dup != null && dupDesk != deskName) CloseFast();
+      if (dup == null)
+      {
+        if (DateTime.UtcNow < dupRetry) return null;
+        string why;
+        dup = Duplication.Open(out why);
+        if (dup == null)
+        {
+          dupRetry = DateTime.UtcNow.AddSeconds(2);
+          Report("fast capture unavailable on " + (deskName ?? "?") + ", using GDI: " + why);
+          return null;
+        }
+        dupDesk = deskName;
+        int need = dup.Width * dup.Height * 4;
+        if (canvasBytes < need)
+        {
+          if (canvas != IntPtr.Zero) Marshal.FreeHGlobal(canvas);
+          canvas = Marshal.AllocHGlobal(need);
+          canvasBytes = need;
+        }
+        // Black where no monitor is (monitors of different sizes side by side).
+        Native.Zero(canvas, new IntPtr(need));
+        same = false;
+        Report("fast capture on " + (deskName ?? "?") + ": " + dup.Describe());
+      }
+      bool changed;
+      int hr = dup.Grab(canvas, dup.Width * 4, out changed);
+      // A new duplication's first picture isn't in yet: GDI this once.
+      if (hr == Duplication.WaitTimeout) return null;
+      if (hr != 0)
+      {
+        // Usually a desktop switch or a mode change (DXGI_ERROR_ACCESS_LOST): the next frame opens a new one.
+        Report("fast capture ended: 0x" + hr.ToString("X8"));
+        CloseFast();
+        return null;
+      }
+      if (!changed && same) return Unchanged;
+      return Frame.Encode(canvas, dup.Width, dup.Height, dup.Width * 4, maxWidth, quality);
+    }
+
+    static void CloseFast()
+    {
+      if (dup != null) dup.Dispose();
+      dup = null;
+    }
+
+    /** Through GDI: slower (about 70 ms for the copy alone), but it works everywhere, and draws the test screen. */
+    static byte[] Slow(int maxWidth, int quality)
+    {
       int x = Native.GetSystemMetrics(76), y = Native.GetSystemMetrics(77);
       int w = Native.GetSystemMetrics(78), h = Native.GetSystemMetrics(79);
       if (Program.FakeScreen) { x = 0; y = 0; w = 1600; h = 900; }
-      using (var full = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+      using (var full = new Bitmap(w, h, PixelFormat.Format32bppRgb))
       {
         using (Graphics g = Graphics.FromImage(full))
         {
@@ -1065,30 +1238,9 @@ namespace Switchboard.Host
             g.ReleaseHdc(dst);
           }
         }
-        if (w <= maxWidth) return Jpeg(full, quality);
-        int sw = maxWidth, sh = (int)Math.Round((double)h * maxWidth / w);
-        using (var small = new Bitmap(sw, sh, PixelFormat.Format24bppRgb))
-        {
-          using (Graphics g = Graphics.FromImage(small))
-          {
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.DrawImage(full, 0, 0, sw, sh);
-          }
-          return Jpeg(small, quality);
-        }
-      }
-    }
-
-    static byte[] Jpeg(Bitmap b, int quality)
-    {
-      if (jpegCodec == null)
-        foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpegCodec = c;
-      var p = new EncoderParameters(1);
-      p.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
-      using (var ms = new MemoryStream())
-      {
-        b.Save(ms, jpegCodec, p);
-        return ms.ToArray();
+        BitmapData px = full.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try { return Frame.Encode(px.Scan0, w, h, px.Stride, maxWidth, quality); }
+        finally { full.UnlockBits(px); }
       }
     }
 
@@ -1176,10 +1328,460 @@ namespace Switchboard.Host
     }
   }
 
+  // ── The screen through DXGI Desktop Duplication ─────────────────────────────
+
+  /**
+   * Every monitor's picture straight from the graphics card, the way remote desktop apps get it: a few
+   * milliseconds a frame where GDI's copy takes about 70, and only when something changed. Only
+   * LocalSystem may duplicate the secure desktop (UAC, sign-in, lock), which the helper is. Windows ends
+   * a duplication when the desktop switches or the display mode changes (DXGI_ERROR_ACCESS_LOST); the
+   * helper then opens another. What it can't do (a rotated monitor, an unusual pixel format, a driver
+   * that refuses) falls back to GDI.
+   *
+   * Plain COM through each interface's table of methods: the slot numbers are from the Windows SDK's
+   * dxgi.h, dxgi1_2.h and d3d11.h, in the order the interfaces declare them.
+   */
+  sealed class Duplication : IDisposable
+  {
+    const int S_OK = 0;
+    public const int WaitTimeout = unchecked((int)0x887A0027); // DXGI_ERROR_WAIT_TIMEOUT
+    const int Unsupported = unchecked((int)0x887A0004);        // DXGI_ERROR_UNSUPPORTED
+    const int Bgra = 87, BgraSrgb = 91;                          // DXGI_FORMAT_B8G8R8A8_UNORM(_SRGB)
+
+    static Guid IID_IDXGIFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+    static Guid IID_IDXGIOutput1 = new Guid("00cddea8-939b-4b83-a340-a685226666cc");
+    static Guid IID_ID3D11Texture2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+
+    [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr factory);
+    [DllImport("d3d11.dll")]
+    static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint levelCount, uint sdkVersion, out IntPtr device, out int level, out IntPtr context);
+
+    delegate int EnumFn(IntPtr self, uint index, out IntPtr item);                        // IDXGIFactory1::EnumAdapters1 (12), IDXGIAdapter1::EnumOutputs (7)
+    delegate int OutputDescFn(IntPtr self, out OutputDesc desc);                           // IDXGIOutput::GetDesc (7)
+    delegate int DuplicateFn(IntPtr self, IntPtr device, out IntPtr duplication);         // IDXGIOutput1::DuplicateOutput (22)
+    delegate int AcquireFn(IntPtr self, uint ms, out FrameInfo info, out IntPtr resource); // IDXGIOutputDuplication::AcquireNextFrame (8)
+    delegate int ReleaseFrameFn(IntPtr self);                                              // IDXGIOutputDuplication::ReleaseFrame (14)
+    delegate void TextureDescFn(IntPtr self, out TextureDesc desc);                        // ID3D11Texture2D::GetDesc (10)
+    delegate int CreateTextureFn(IntPtr self, ref TextureDesc desc, IntPtr initial, out IntPtr texture); // ID3D11Device::CreateTexture2D (5)
+    delegate void CopyFn(IntPtr self, IntPtr dst, IntPtr src);                             // ID3D11DeviceContext::CopyResource (47)
+    delegate int MapFn(IntPtr self, IntPtr resource, uint sub, int type, uint flags, out Mapped mapped); // ID3D11DeviceContext::Map (14)
+    delegate void UnmapFn(IntPtr self, IntPtr resource, uint sub);                         // ID3D11DeviceContext::Unmap (15)
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct OutputDesc
+    {
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+      public int Left, Top, Right, Bottom;
+      public int Attached, Rotation;
+      public IntPtr Monitor;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct FrameInfo
+    {
+      public long LastPresentTime, LastMouseUpdateTime;
+      public uint AccumulatedFrames;
+      public int RectsCoalesced, ProtectedContentMaskedOut;
+      public int PointerX, PointerY, PointerVisible;
+      public uint TotalMetadataBufferSize, PointerShapeBufferSize;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TextureDesc
+    {
+      public uint Width, Height, MipLevels, ArraySize;
+      public int Format;
+      public uint SampleCount, SampleQuality;
+      public int Usage;
+      public uint BindFlags, CpuAccessFlags, MiscFlags;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Mapped { public IntPtr Data; public uint RowPitch, DepthPitch; }
+
+    static T Method<T>(IntPtr com, int slot) where T : class
+    {
+      IntPtr table = Marshal.ReadIntPtr(com);
+      return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(table, slot * IntPtr.Size), typeof(T));
+    }
+
+    /** One graphics adapter's Direct3D device, for the monitors it drives. */
+    sealed class Gpu
+    {
+      public IntPtr Device, Context;
+      public CreateTextureFn CreateTexture;
+      public CopyFn CopyResource;
+      public MapFn Map;
+      public UnmapFn Unmap;
+    }
+
+    /** One monitor: its duplication, where it sits on the virtual screen, and a CPU-readable copy of its picture. */
+    sealed class Display
+    {
+      public Gpu Gpu;
+      public IntPtr Dup, Staging;
+      public uint StagingW, StagingH;
+      public int X, Y, W, H;
+      public bool Have;
+      public AcquireFn Acquire;
+      public ReleaseFrameFn ReleaseFrame;
+    }
+
+    readonly List<Gpu> gpus = new List<Gpu>();
+    readonly List<Display> monitors = new List<Display>();
+    /** The virtual screen, every monitor together, in pixels. */
+    public int Left, Top, Width, Height;
+
+    /** Every monitor on the desktop, duplicated; null, and why, when this PC's screen can't be. */
+    public static Duplication Open(out string why)
+    {
+      var d = new Duplication();
+      try { why = d.Init(); }
+      catch (Exception e) { why = e.GetType().Name + ": " + e.Message; }
+      if (why == null) return d;
+      d.Dispose();
+      return null;
+    }
+
+    public string Describe()
+    {
+      return monitors.Count + " monitor" + (monitors.Count == 1 ? "" : "s") + " on " + gpus.Count + " adapter" + (gpus.Count == 1 ? "" : "s") + ", " + Width + "x" + Height;
+    }
+
+    string Init()
+    {
+      IntPtr factory;
+      int hr = CreateDXGIFactory1(ref IID_IDXGIFactory1, out factory);
+      if (hr != S_OK) return "CreateDXGIFactory1 " + Hex(hr);
+      try
+      {
+        EnumFn enumAdapters = Method<EnumFn>(factory, 12);
+        for (uint a = 0; ; a++)
+        {
+          IntPtr adapter;
+          if (enumAdapters(factory, a, out adapter) != S_OK) break;
+          try
+          {
+            string why = AddAdapter(adapter);
+            if (why != null) return why;
+          }
+          finally { Marshal.Release(adapter); }
+        }
+      }
+      finally { Marshal.Release(factory); }
+      if (monitors.Count == 0) return "no monitor to duplicate";
+      int right = int.MinValue, bottom = int.MinValue;
+      Left = int.MaxValue;
+      Top = int.MaxValue;
+      foreach (Display m in monitors)
+      {
+        Left = Math.Min(Left, m.X);
+        Top = Math.Min(Top, m.Y);
+        right = Math.Max(right, m.X + m.W);
+        bottom = Math.Max(bottom, m.Y + m.H);
+      }
+      Width = right - Left;
+      Height = bottom - Top;
+      return null;
+    }
+
+    /** The monitors an adapter drives. Each needs a device made on that same adapter (hybrid laptops included). */
+    string AddAdapter(IntPtr adapter)
+    {
+      EnumFn enumOutputs = Method<EnumFn>(adapter, 7);
+      Gpu gpu = null;
+      for (uint o = 0; ; o++)
+      {
+        IntPtr output;
+        if (enumOutputs(adapter, o, out output) != S_OK) break;
+        try
+        {
+          OutputDesc od;
+          int hr = Method<OutputDescFn>(output, 7)(output, out od);
+          if (hr != S_OK) return "IDXGIOutput::GetDesc " + Hex(hr);
+          if (od.Attached == 0) continue;
+          // DXGI_MODE_ROTATION_UNSPECIFIED (0) or IDENTITY (1); a turned monitor's picture would need turning too.
+          if (od.Rotation > 1) return "a monitor is rotated";
+          if (gpu == null)
+          {
+            gpu = NewGpu(adapter);
+            if (gpu == null) return "no Direct3D 11 device on this adapter";
+          }
+          IntPtr output1;
+          hr = Marshal.QueryInterface(output, ref IID_IDXGIOutput1, out output1);
+          if (hr != S_OK) return "IDXGIOutput1 " + Hex(hr);
+          IntPtr duplication;
+          try { hr = Method<DuplicateFn>(output1, 22)(output1, gpu.Device, out duplication); }
+          finally { Marshal.Release(output1); }
+          if (hr != S_OK) return "DuplicateOutput " + Hex(hr);
+          monitors.Add(new Display
+          {
+            Gpu = gpu,
+            Dup = duplication,
+            X = od.Left,
+            Y = od.Top,
+            W = od.Right - od.Left,
+            H = od.Bottom - od.Top,
+            Acquire = Method<AcquireFn>(duplication, 8),
+            ReleaseFrame = Method<ReleaseFrameFn>(duplication, 14)
+          });
+        }
+        finally { Marshal.Release(output); }
+      }
+      return null;
+    }
+
+    Gpu NewGpu(IntPtr adapter)
+    {
+      IntPtr device, context;
+      int level;
+      // D3D_DRIVER_TYPE_UNKNOWN (0), as required with an adapter; D3D11_SDK_VERSION is 7.
+      if (D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, 7, out device, out level, out context) != S_OK) return null;
+      var g = new Gpu
+      {
+        Device = device,
+        Context = context,
+        CreateTexture = Method<CreateTextureFn>(device, 5),
+        CopyResource = Method<CopyFn>(context, 47),
+        Map = Method<MapFn>(context, 14),
+        Unmap = Method<UnmapFn>(context, 15)
+      };
+      gpus.Add(g);
+      return g;
+    }
+
+    /**
+     * Brings `canvas` (Width x Height, BGRA, `stride` bytes a row) up to date with every monitor; `changed`
+     * says whether anything did. Returns 0, WaitTimeout while a new duplication's first picture isn't in
+     * yet, or the error that ended it (DXGI_ERROR_ACCESS_LOST after a desktop switch: open a new one).
+     */
+    public int Grab(IntPtr canvas, int stride, out bool changed)
+    {
+      changed = false;
+      foreach (Display m in monitors)
+      {
+        FrameInfo info;
+        IntPtr resource;
+        // Later frames are taken only if one is ready: no waiting, the screen may simply be still.
+        int hr = m.Acquire(m.Dup, m.Have ? 0u : 200u, out info, out resource);
+        if (hr == WaitTimeout)
+        {
+          if (!m.Have) return WaitTimeout;
+          continue;
+        }
+        if (hr != S_OK) return hr;
+        try
+        {
+          // Nothing but the pointer moved (the pointer isn't in the picture: GDI's copy leaves it out too).
+          if (info.LastPresentTime == 0 && m.Have) continue;
+          hr = Take(m, resource, canvas, stride);
+          if (hr != S_OK) return hr;
+          m.Have = true;
+          changed = true;
+        }
+        finally
+        {
+          Marshal.Release(resource);
+          m.ReleaseFrame(m.Dup);
+        }
+      }
+      return S_OK;
+    }
+
+    /** The monitor's new picture: copied on the graphics card to a texture the CPU can read, then into place on the canvas. */
+    int Take(Display m, IntPtr resource, IntPtr canvas, int stride)
+    {
+      IntPtr texture;
+      int hr = Marshal.QueryInterface(resource, ref IID_ID3D11Texture2D, out texture);
+      if (hr != S_OK) return hr;
+      try
+      {
+        TextureDesc d;
+        Method<TextureDescFn>(texture, 10)(texture, out d);
+        if (d.Format != Bgra && d.Format != BgraSrgb) return Unsupported;
+        if (m.Staging == IntPtr.Zero || m.StagingW != d.Width || m.StagingH != d.Height)
+        {
+          if (m.Staging != IntPtr.Zero) Marshal.Release(m.Staging);
+          m.Staging = IntPtr.Zero;
+          TextureDesc sd = d;
+          sd.MipLevels = 1;
+          sd.ArraySize = 1;
+          sd.SampleCount = 1;
+          sd.SampleQuality = 0;
+          sd.Usage = 3;                // D3D11_USAGE_STAGING
+          sd.BindFlags = 0;
+          sd.CpuAccessFlags = 0x20000; // D3D11_CPU_ACCESS_READ
+          sd.MiscFlags = 0;
+          IntPtr staging;
+          hr = m.Gpu.CreateTexture(m.Gpu.Device, ref sd, IntPtr.Zero, out staging);
+          if (hr != S_OK) return hr;
+          m.Staging = staging;
+          m.StagingW = d.Width;
+          m.StagingH = d.Height;
+        }
+        m.Gpu.CopyResource(m.Gpu.Context, m.Staging, texture);
+      }
+      finally { Marshal.Release(texture); }
+      Mapped px;
+      hr = m.Gpu.Map(m.Gpu.Context, m.Staging, 0, 1 /* D3D11_MAP_READ */, 0, out px);
+      if (hr != S_OK) return hr;
+      try
+      {
+        int w = Math.Min((int)m.StagingW, m.W), h = Math.Min((int)m.StagingH, m.H);
+        int ox = m.X - Left, oy = m.Y - Top;
+        var row = new IntPtr(w * 4);
+        for (int y = 0; y < h; y++) Native.Copy(canvas + (oy + y) * stride + ox * 4, px.Data + y * (int)px.RowPitch, row);
+      }
+      finally { m.Gpu.Unmap(m.Gpu.Context, m.Staging, 0); }
+      return S_OK;
+    }
+
+    public void Dispose()
+    {
+      foreach (Display m in monitors)
+      {
+        if (m.Staging != IntPtr.Zero) Marshal.Release(m.Staging);
+        Marshal.Release(m.Dup);
+      }
+      monitors.Clear();
+      foreach (Gpu g in gpus)
+      {
+        Marshal.Release(g.Context);
+        Marshal.Release(g.Device);
+      }
+      gpus.Clear();
+    }
+
+    static string Hex(int hr) { return "0x" + hr.ToString("X8"); }
+  }
+
+  // ── Frames ──────────────────────────────────────────────────────────────────
+
+  /**
+   * A BGRA picture to a JPEG at most `maxWidth` wide. It is halved (2x2 average) while still twice too
+   * wide, then scaled the rest of the way (bilinear), and made 24-bit on the way: GDI+ encodes that
+   * fastest. Its own "high quality" scaling took 120 ms a frame for 2560 to 1920; this takes a few.
+   */
+  static class Frame
+  {
+    static ImageCodecInfo codec;
+    // Kept between frames: the two halving buffers take turns, and the 24-bit output.
+    static IntPtr halfA = IntPtr.Zero, halfB = IntPtr.Zero, output = IntPtr.Zero;
+    static int halfABytes, halfBBytes, outputBytes;
+
+    static IntPtr Buffer(ref IntPtr p, ref int bytes, int need)
+    {
+      if (bytes < need)
+      {
+        if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
+        p = Marshal.AllocHGlobal(need);
+        bytes = need;
+      }
+      return p;
+    }
+
+    public static unsafe byte[] Encode(IntPtr pixels, int w, int h, int stride, int maxWidth, int quality)
+    {
+      maxWidth = Math.Max(1, maxWidth);
+      byte* src = (byte*)pixels;
+      bool useA = true;
+      while (w >= 2 * maxWidth && h >= 2)
+      {
+        int hw = w / 2, hh = h / 2, hs = hw * 4;
+        byte* dst = (byte*)(useA ? Buffer(ref halfA, ref halfABytes, hs * hh) : Buffer(ref halfB, ref halfBBytes, hs * hh));
+        useA = !useA;
+        for (int y = 0; y < hh; y++)
+        {
+          byte* r0 = src + 2 * y * stride;
+          byte* r1 = r0 + stride;
+          byte* d = dst + y * hs;
+          for (int x = 0; x < hw; x++, r0 += 8, r1 += 8, d += 4)
+          {
+            d[0] = (byte)((r0[0] + r0[4] + r1[0] + r1[4] + 2) >> 2);
+            d[1] = (byte)((r0[1] + r0[5] + r1[1] + r1[5] + 2) >> 2);
+            d[2] = (byte)((r0[2] + r0[6] + r1[2] + r1[6] + 2) >> 2);
+          }
+        }
+        src = dst;
+        w = hw;
+        h = hh;
+        stride = hs;
+      }
+      int ow = Math.Min(w, maxWidth);
+      int oh = ow == w ? h : Math.Max(1, (int)Math.Round((double)h * ow / w));
+      int os = (ow * 3 + 3) & ~3;
+      byte* o = (byte*)Buffer(ref output, ref outputBytes, os * oh);
+      if (ow == w)
+      {
+        for (int y = 0; y < h; y++)
+        {
+          byte* s = src + y * stride;
+          byte* d = o + y * os;
+          for (int x = 0; x < w; x++, s += 4, d += 3)
+          {
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+          }
+        }
+      }
+      else
+      {
+        // Bilinear with 8-bit weights, each output pixel centred on its source area.
+        var x0 = new int[ow];
+        var fx = new int[ow];
+        for (int x = 0; x < ow; x++)
+        {
+          double sx = Math.Max(0, (x + 0.5) * w / ow - 0.5);
+          int i = Math.Min((int)sx, w - 2);
+          x0[x] = i * 4;
+          fx[x] = Math.Min(256, (int)((sx - i) * 256));
+        }
+        fixed (int* px0 = x0, pfx = fx)
+        {
+          for (int y = 0; y < oh; y++)
+          {
+            double sy = Math.Max(0, (y + 0.5) * h / oh - 0.5);
+            int j = h < 2 ? 0 : Math.Min((int)sy, h - 2);
+            int fy = h < 2 ? 0 : Math.Min(256, (int)((sy - j) * 256)), gy = 256 - fy;
+            byte* r0 = src + j * stride;
+            byte* r1 = h < 2 ? r0 : r0 + stride;
+            byte* d = o + y * os;
+            for (int x = 0; x < ow; x++, d += 3)
+            {
+              byte* a = r0 + px0[x];
+              byte* b = r1 + px0[x];
+              int f = pfx[x], g = 256 - f;
+              // Across first (top and bottom rows), then down.
+              int t0 = a[0] * g + a[4] * f, t1 = a[1] * g + a[5] * f, t2 = a[2] * g + a[6] * f;
+              int b0 = b[0] * g + b[4] * f, b1 = b[1] * g + b[5] * f, b2 = b[2] * g + b[6] * f;
+              d[0] = (byte)((t0 * gy + b0 * fy + 32768) >> 16);
+              d[1] = (byte)((t1 * gy + b1 * fy + 32768) >> 16);
+              d[2] = (byte)((t2 * gy + b2 * fy + 32768) >> 16);
+            }
+          }
+        }
+      }
+      using (var bmp = new Bitmap(ow, oh, os, PixelFormat.Format24bppRgb, (IntPtr)o)) return Save(bmp, quality);
+    }
+
+    static byte[] Save(Bitmap b, int quality)
+    {
+      if (codec == null)
+        foreach (ImageCodecInfo c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") codec = c;
+      var p = new EncoderParameters(1);
+      p.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+      using (var ms = new MemoryStream())
+      {
+        b.Save(ms, codec, p);
+        return ms.ToArray();
+      }
+    }
+  }
+
   // ── Windows ─────────────────────────────────────────────────────────────────
 
   static class Native
   {
+    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")] public static extern void Copy(IntPtr dst, IntPtr src, IntPtr bytes);
+    [DllImport("kernel32.dll", EntryPoint = "RtlZeroMemory")] public static extern void Zero(IntPtr dst, IntPtr bytes);
     [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
     [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(uint pid, out uint session);

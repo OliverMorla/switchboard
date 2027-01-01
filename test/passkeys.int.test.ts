@@ -17,6 +17,8 @@ try {
 const root = path.join(__dirname, '..')
 const RP = 'desk.example-tailnet.ts.net'
 const ORIGIN = `https://${RP}:7996`
+/** The tests that type several PINs: each PIN check is deliberately slow (a key-stretching hash), about 5 s in all. */
+const PIN_WORK_MS = 20_000
 async function until<T>(fn: () => T | undefined | false | null, ms = 15000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {
@@ -135,7 +137,16 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
       })
     )
     const { Hub } = await import('../src/main/hub/hub')
-    hub = new Hub({ dataDir: data, staticDir: path.join(dir, 'static'), resourcesDir: path.join(root, 'resources'), version: 'test', pushPost: async () => ({ status: 201 }), passkeyOrigin: ORIGIN })
+    hub = new Hub({
+      dataDir: data,
+      staticDir: path.join(dir, 'static'),
+      resourcesDir: path.join(root, 'resources'),
+      version: 'test',
+      pushPost: async () => ({ status: 201 }),
+      passkeyOrigin: ORIGIN,
+      // Not this machine's own Tailscale: it knows none of these addresses, and answers at once.
+      tailnetId: { whois: async () => undefined, owner: async () => undefined }
+    })
     await hub.start()
   }, 30000)
   afterAll(async () => {
@@ -184,7 +195,7 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     expect(dup.error).toMatch(/already has a passkey/)
     expect(stored().people.find((p) => p.id === ada)!.passkeys).toHaveLength(1)
     ;(globalThis as Record<string, unknown>).adaKey = a
-  })
+  }, PIN_WORK_MS)
 
   it('signs in with it, once per challenge, and only to the profile it belongs to', async () => {
     const a = (globalThis as Record<string, unknown>).adaKey as Authenticator
@@ -224,7 +235,7 @@ describe.skipIf(!pty)('passkeys on a hub', () => {
     expect((await passkeyIn(ada, a, (c) => a.get(c, { origin: 'https://evil.example' }))).r).toMatchObject({ t: 'signInFailed' })
     expect((await passkeyIn(ada, a, (c) => a.get(c, { flags: 0x01 }))).r).toMatchObject({ t: 'signInFailed', message: expect.stringMatching(/didn’t check it was you/) })
     forgive(ada)
-  })
+  }, PIN_WORK_MS)
 
   it('a session Face ID opened can’t take the PIN over, or change who gets in', async () => {
     const a = (globalThis as Record<string, unknown>).adaKey as Authenticator

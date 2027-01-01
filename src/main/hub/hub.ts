@@ -195,6 +195,8 @@ interface Client {
   own?: () => Promise<boolean>
   /** `own` once answered, for the hub info sent to it. */
   ownDevice?: boolean
+  /** The machine name (or address) a remote device reached this hub at, lower case, from its request. */
+  reachedAs?: string
 }
 
 export interface HubOptions {
@@ -261,6 +263,8 @@ const EMPTY_PROJECTS = (): ProjectsState => ({ roots: [], list: [], scanning: fa
 const MAX_SHOTS = 40
 /** How long a viewer whose connection dropped may come back without a new security notice (the desktop app lets it in without asking for as long). */
 const SCREEN_RESUME_MS = 10 * 60_000
+/** How long a screen start waits for Tailscale to say the device is one of yours, before it asks as usual. */
+const OWN_WAIT_MS = 2000
 /** How long a device that comes back can sign in without the PIN. */
 const TICKET_MS = 12 * 3600_000
 /** How long stopping waits for Windows terminals to close (the desktop app waits 10 seconds for the hub). */
@@ -817,31 +821,38 @@ export class Hub extends EventEmitter<HubEvents> {
 
   // ── HTTP ────────────────────────────────────────────────────────────────────
 
-  private get headers(): Record<string, string> {
-    // The sign-in screen page (Switchboard Host) opens over the remote screen for lock screens and admin prompts.
-    const signin = this.signinUrl()
-    return {
-      'Content-Security-Policy': signin ? `${CSP}; frame-src ${new URL(signin).origin}` : CSP,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'X-Frame-Options': 'DENY'
-    }
+  private readonly headers: Record<string, string> = {
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY'
   }
 
-  private signinCache: { at: number; url?: string } = { at: 0 }
+  private signinCache: { at: number; route?: { https: boolean; names: string[]; port: number } } = { at: 0 }
 
-  /** This PC's sign-in screen page, on the same route as the hub (Windows, with Switchboard Host installed). */
-  private signinUrl(): string | undefined {
-    if (Date.now() - this.signinCache.at < 10_000) return this.signinCache.url
-    let url: string | undefined
-    const pub = this.remote.enabled ? hostPublic() : null
-    const ts = this.remote.tailnet
-    if (pub && ts) {
-      if (pub.mode === 'serve' && this.remote.mode === 'serve' && ts.dnsName) url = `https://${ts.dnsName}:${pub.httpsPort}/`
-      else if (pub.mode === 'direct' && this.remote.mode === 'direct' && ts.ip) url = `http://${ts.ip}:${pub.port}/`
+  /**
+   * This PC's sign-in screen page (Switchboard Host, Windows), on the same route as the hub, under the
+   * name `c` reached the hub at: the viewer talks to Host only on the machine name it watches.
+   */
+  private signinUrl(c: Client): string | undefined {
+    if (Date.now() - this.signinCache.at > 10_000) {
+      let route: { https: boolean; names: string[]; port: number } | undefined
+      const pub = this.remote.enabled ? hostPublic() : null
+      const ts = this.remote.tailnet
+      if (pub && ts) {
+        if (pub.mode === 'serve' && this.remote.mode === 'serve' && ts.dnsName) route = { https: true, names: [ts.dnsName], port: pub.httpsPort }
+        else if (pub.mode === 'direct' && this.remote.mode === 'direct' && ts.ip) {
+          // Over plain HTTP a viewer may use the tailnet address or the MagicDNS name, long or short.
+          const names = [ts.ip, ...(ts.dnsName ? [ts.dnsName, ts.dnsName.split('.')[0]] : [])].map((n) => n.toLowerCase())
+          route = { https: false, names, port: pub.port }
+        }
+      }
+      this.signinCache = { at: Date.now(), route }
     }
-    this.signinCache = { at: Date.now(), url }
-    return url
+    const r = this.signinCache.route
+    if (!r) return undefined
+    const name = c.reachedAs && r.names.includes(c.reachedAs) ? c.reachedAs : r.names[0]
+    return `${r.https ? 'https' : 'http'}://${name}:${r.port}/`
   }
 
   private serveHttp(req: http.IncomingMessage, res: http.ServerResponse): void {
@@ -2513,7 +2524,10 @@ export class Hub extends EventEmitter<HubEvents> {
         return ws.close(CLOSE_UNAUTHORIZED, 'Pairing required')
       }
       const c = this.accept(ws, remote, !remote && url.searchParams.get('role') === 'desktop', cli, device, who)
-      if (remote && !cli) this.checkOwnDevice(c, req)
+      if (remote && !cli) {
+        this.checkOwnDevice(c, req)
+        c.reachedAs = hostnameOf(header('host'))
+      }
     })
   }
 
@@ -3887,6 +3901,16 @@ export class Hub extends EventEmitter<HubEvents> {
         // Only the screen's viewer, and only when the computer said Switchboard Host can (Windows' own dialog in front).
         if (this.drives(c) && this.screen?.last?.dismiss) this.toDesktop({ t: 'screenDismiss' })
         return
+      case 'screenHost': {
+        // Only the screen's viewer, and only while something Host is for is in front: its mouse and keys
+        // then reach admin windows and the UAC or sign-in screen (as SYSTEM), so it goes in Activity.
+        const last = this.screen?.last
+        if (!this.drives(c) || typeof m.on !== 'boolean' || !this.screen) return
+        if (m.on && !last?.guarded && !last?.secure) return
+        const what = m.why === 'secure' ? 'the sign-in, lock or admin prompt screen' : `an administrator window${last?.guarded?.app ? ` (${String(last.guarded.app).slice(0, 80)})` : ''}`
+        this.log('system', 'screen.host', m.on ? `${this.screen.device.name} is using ${what} through Switchboard Host` : `${this.screen.device.name} stopped using Switchboard Host`, { by: c })
+        return
+      }
       case 'screenPasskeyCancel':
         // Only the screen's viewer: it's answering a prompt on the computer, as if it pressed Cancel there.
         if (this.drives(c) && typeof m.id === 'string' && !this.browser.cancelPasskey(m.id.slice(0, 120))) this.send(c, { t: 'error', message: 'That passkey prompt is already gone.' })
@@ -6622,8 +6646,10 @@ export class Hub extends EventEmitter<HubEvents> {
     const me = this.person(c)
     if (!me.admin) fail(`Only ${this.config.admin.name}'s profile can see this computer's screen.`)
     if (!this.desktopClient()) fail('Open Switchboard on the computer to share its screen.')
-    // One of the owner's own devices is shown the screen without a prompt there (trustOwnDevices).
-    const trusted = this.config.data.options.trustOwnDevices && (await (c.own?.() ?? false))
+    // One of the owner's own devices is shown the screen without a prompt there (trustOwnDevices). A
+    // slow Tailscale doesn't hold the screen up: past OWN_WAIT_MS it asks as before (the answer is kept for next time).
+    const own = c.own?.()
+    const trusted = this.config.data.options.trustOwnDevices && !!own && (await Promise.race([own, new Promise<false>((r) => setTimeout(r, OWN_WAIT_MS, false).unref())]))
     // Gone, or signed in as someone else, while Tailscale answered.
     if (!this.clients.has(c) || c.personId !== me.id) return
     // Its waiting screen says nobody has to allow it there.
@@ -6737,7 +6763,8 @@ export class Hub extends EventEmitter<HubEvents> {
           this.screen.last = {
             t: 'screen',
             viewing: true,
-            control: process.platform === 'win32',
+            // The desktop app says (a Mac once Accessibility allows it); apps from before it said were Windows only.
+            control: typeof m.control === 'boolean' ? m.control : process.platform === 'win32',
             displays,
             display: typeof m.display === 'string' ? m.display : undefined,
             rtc: m.rtc === true,
@@ -7473,14 +7500,14 @@ export class Hub extends EventEmitter<HubEvents> {
       passkeyRp: this.passkeyRp()?.rpId,
       desktop: !!this.desktopClient(),
       snip: true,
-      screenControl: process.platform === 'win32',
+      screenControl: process.platform === 'win32' || process.platform === 'darwin',
       autoContinue: this.config.data.autoContinue,
       options: this.publicOptions(),
       ports: this.config.data.sharedPorts.map((port) => ({ port, url: this.portUrl(port) ?? `port ${port}` })),
       live: this.liveCount,
       catalogErrors: this.catalogErrors,
       ticket: c.ticket,
-      signin: this.signinUrl(),
+      signin: this.signinUrl(c),
       // Who's connected from elsewhere: only the managing profile, on this computer, sees it.
       devices: !c.remote && admin ? [...this.clients].filter((o) => o.remote).map((o) => ({ device: o.device, who: o.who, since: o.since })) : undefined,
       // The pairing code is for whoever sits at this computer, like the extension's popup.
@@ -7652,6 +7679,16 @@ export function fromAnotherSite(req: Pick<http.IncomingMessage, 'headers' | 'soc
   if (req.headers['x-forwarded-for']) return false
   const name = host.replace(/:\d+$/, '').toLowerCase()
   return !(!name || net.isIP(name.replace(/^\[|\]$/g, '')) || !name.includes('.') || /\.(?:localhost|local|lan|home|internal|ts\.net)$/.test(name))
+}
+
+/** The name in a Host header (`pc.tailnet.ts.net:5020`, `[fd7a::1]:80`), lower case, without the port. */
+export function hostnameOf(host: string | undefined): string | undefined {
+  if (!host) return undefined
+  try {
+    return new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, '').toLowerCase() || undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** The other machine's PIN, when one was typed (4 to 8 digits). */

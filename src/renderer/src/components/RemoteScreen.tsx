@@ -25,6 +25,8 @@ import {
 } from 'lucide-react'
 import type { ScreenDisplay, ScreenInput, StreamSettings } from '@shared/protocol'
 import { cleanSettings } from '@shared/stream'
+import { isVirtRect, toHostEvents, type HostPointer, type VirtRect } from '@shared/host-input'
+import { hostLink, useHost } from '@/lib/hostLink'
 import { hub } from '@/lib/client'
 import { deviceInfo } from '@/lib/device'
 import { desktop } from '@/lib/platform'
@@ -35,7 +37,7 @@ import { DeskInput, makeRumble, useFinePointer, useGamepads } from './RemoteInpu
 import { BarSelect, MOUSE_LABEL, mouseChoices, StatsOverlay, StreamBarMenus, StreamSheet, type Caps } from './StreamPanel'
 import { effectiveMouse, mouseForStreamMode, type MouseMode } from '@shared/cursor'
 import { setMouseMode, useMouseMode } from '@/lib/mouseMode'
-import { ClipTray, DropHint, GuardedNotice, pasteHere, SecureOverlay, TransferTray, useFileSend } from './ScreenExtras'
+import { ClipTray, DropHint, GuardedNotice, pasteHere, SecureBadge, SecureOverlay, TransferTray, useFileSend, type HostView } from './ScreenExtras'
 import { QuickKeys, TypeIn, useRealKeyboard } from './RemoteKeys'
 import { cover, MAX_ZOOM, nextZoom, nudge, zoomText } from '@/lib/zoom'
 import { loadTouchPad, saveTouchPad, TOUCH_SLOT, TouchPad } from './TouchPad'
@@ -55,6 +57,8 @@ const STUCK_MS = 20_000
 const PINCH_PX = 28
 /** Zoomed in, the view moves once the pointer is this close to an edge (a share of the view). */
 const EDGE = 0.28
+/** Switchboard Host's picture is the whole virtual screen. */
+const FULL_SCREEN: VirtRect = { x: 0, y: 0, w: 1, h: 1 }
 const STATS = 'sb.streamStats'
 const KEYS = 'sb.screenKeys'
 
@@ -75,13 +79,7 @@ function Viewer() {
   const own = useStore((s) => !!s.hub?.ownDevice)
   const waitHint = own ? 'Starting the screen. This device is on your Tailscale account, so nobody has to allow it there.' : 'The first time, allow this device on the computer.'
   const signin = useStore((s) => s.hub?.signin)
-  /** Sign-in screen access's page, opened by hand to answer a window remote input can't reach. */
-  const [hostPage, setHostPage] = useState(false)
   const guarded = st.viewing ? st.guarded : undefined
-  // Answered or gone: back to the stream by itself.
-  useEffect(() => {
-    if (!guarded) setHostPage(false)
-  }, [guarded])
   const files = useFileSend(host)
   const filePick = useRef<HTMLInputElement>(null)
   const img = useRef<HTMLImageElement>(null)
@@ -122,13 +120,100 @@ function Viewer() {
   useEffect(() => () => useScreenView.setState({ mini: false }), [])
   const [corner, setCorner] = useState<Corner>(loadCorner)
   const control = st.control && !mini
+  // Switchboard Host (lib/hostLink.ts): connected as soon as the screen shows, when the computer has
+  // it, so an admin window or a UAC prompt answers at once. Input goes through it only while one of
+  // those is in front; everything else stays on the stream.
+  const hostPhase = useHost((h) => h.phase)
+  const hostMessage = useHost((h) => h.message)
+  const hostWait = useHost((h) => h.wait)
+  const secure = st.viewing && !!st.secure
+  useEffect(() => {
+    if (st.viewing && control && signin) hostLink.open(signin, hub.httpBase)
+  }, [st.viewing, control, signin])
+  useEffect(() => () => hostLink.close(), [])
+  const hostRect = ((): VirtRect | null => {
+    if (secure) return FULL_SCREEN
+    const d = st.displays?.find((x) => x.id === st.display) ?? st.displays?.[0]
+    if (isVirtRect(d?.virt)) return d.virt
+    // An older computer that doesn't say where its monitors are: right only when there's one.
+    return (st.displays?.length ?? 0) <= 1 ? FULL_SCREEN : null
+  })()
+  const viaHost = control && hostPhase === 'ready' && !!hostRect && (secure || !!guarded)
+  const hostView: HostView = { available: !!signin, phase: signin ? hostPhase : 'off', message: hostMessage, wait: hostWait, active: viaHost }
+  const hostPtr = useRef<HostPointer>({ rect: FULL_SCREEN, at: { x: 0.5, y: 0.5 }, px: { w: 1920, h: 1080 } })
+  /** Mouse buttons and keys pressed through Host, let go of when input goes back to the stream. */
+  const hostHeld = useRef({ buttons: new Set<'left' | 'right' | 'middle'>(), keys: new Map<string, { sc: number; ext?: boolean }>() })
+  const viaHostRef = useRef(false)
+  const releaseHost = useCallback((): void => {
+    const h = hostHeld.current
+    for (const b of h.buttons) hostLink.input(toHostEvents({ k: 'button', b, down: false }, hostPtr.current))
+    for (const k of h.keys.values()) hostLink.input(toHostEvents({ k: 'kb', sc: k.sc, ext: k.ext, down: false }, hostPtr.current))
+    h.buttons.clear()
+    h.keys.clear()
+  }, [])
   const send = useCallback(
     (e: ScreenInput): void => {
+      if (!control) return
+      if (viaHostRef.current) {
+        if (e.k === 'release') return releaseHost()
+        const h = hostHeld.current
+        if (e.k === 'button' && e.b !== 'back' && e.b !== 'forward') e.down ? h.buttons.add(e.b) : h.buttons.delete(e.b)
+        if (e.k === 'kb') e.down ? h.keys.set(`${e.sc}:${e.ext ? 1 : 0}`, { sc: e.sc, ext: e.ext }) : h.keys.delete(`${e.sc}:${e.ext ? 1 : 0}`)
+        hostLink.input(toHostEvents(e, hostPtr.current))
+        return
+      }
       // Straight to the computer when the stream is up; through the hub otherwise.
-      if (control && !stream.current?.input(e)) hub.screenInput(e)
+      if (!stream.current?.input(e)) hub.screenInput(e)
     },
-    [control]
+    [control, releaseHost]
   )
+  // Into Host and back: whatever was held on the way out is let go of, and Activity on the computer says so.
+  const hostWhy = secure ? 'secure' : 'guarded'
+  useEffect(() => {
+    const d = st.displays?.find((x) => x.id === st.display) ?? st.displays?.[0]
+    hostPtr.current.rect = hostRect ?? FULL_SCREEN
+    hostPtr.current.px = secure ? { w: useHost.getState().size.w || 1920, h: useHost.getState().size.h || 1080 } : { w: d?.width || 1920, h: d?.height || 1080 }
+    if (viaHost === viaHostRef.current) return
+    viaHostRef.current = viaHost
+    if (viaHost) {
+      const r: ScreenInput = { k: 'release' }
+      if (!stream.current?.input(r)) hub.screenInput(r)
+      hub.screenHost(true, hostWhy)
+    } else {
+      releaseHost()
+      hub.screenHost(false)
+    }
+  }, [viaHost, hostWhy, hostRect?.x, hostRect?.y, hostRect?.w, hostRect?.h, secure, st.displays, st.display, releaseHost])
+
+  // The secure screen through Host: its own picture (JPEGs) in the stream's place.
+  const hostImg = useRef<HTMLImageElement>(null)
+  const hostShown = secure && viaHost
+  const [hostFrame, setHostFrame] = useState(false)
+  useEffect(() => {
+    if (!hostShown) {
+      hostLink.watch(false)
+      setHostFrame(false)
+      return
+    }
+    let url = ''
+    hostLink.onFrame = (blob) => {
+      const el = hostImg.current
+      if (!el) return
+      const next = URL.createObjectURL(blob)
+      el.onload = () => {
+        if (url) URL.revokeObjectURL(url)
+        url = next
+        setHostFrame(true)
+      }
+      el.src = next
+    }
+    hostLink.watch(true, Math.min(3840, Math.round(screen.width * (window.devicePixelRatio || 1))))
+    return () => {
+      hostLink.watch(false)
+      hostLink.onFrame = null
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [hostShown])
 
   useEffect(() => void viewerCaps().then(setCaps, () => setCaps(null)), [])
 
@@ -267,7 +352,7 @@ function Viewer() {
 
   // Whichever element shows the picture is what pointer positions are measured against.
   useLayoutEffect(() => {
-    surface.current = rtc ? (sharpOn ? cvs.current : vid.current) : img.current
+    surface.current = hostShown ? hostImg.current : rtc ? (sharpOn ? cvs.current : vid.current) : img.current
   })
 
   const change = (patch: Partial<StreamSettings>): void => {
@@ -400,15 +485,22 @@ function Viewer() {
   const picture = (
     <>
       <img
+        ref={hostImg}
+        hidden={!hostShown}
+        alt={`${host}’s secure screen, through Switchboard Host`}
+        className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hostFrame ? 'opacity-100' : 'opacity-0'}`}
+        draggable={false}
+      />
+      <img
         ref={img}
-        hidden={rtc}
+        hidden={rtc || hostShown}
         alt={`${host}’s screen`}
         className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hasFrame && st.viewing ? 'opacity-100' : 'opacity-0'}`}
         draggable={false}
       />
       <video
         ref={vid}
-        hidden={!rtc || sharpOn}
+        hidden={!rtc || sharpOn || hostShown}
         aria-label={`${host}’s screen`}
         className={`max-h-full max-w-full select-none object-contain transition-opacity duration-200 ${hasFrame && st.viewing ? 'opacity-100' : 'opacity-0'}`}
         playsInline
@@ -418,7 +510,7 @@ function Viewer() {
         onLoadedData={() => setHasFrame(true)}
         onCanPlay={play}
       />
-      <canvas ref={cvs} hidden={!rtc || !sharpOn} role="img" aria-label={`${host}’s screen, in full color`} className="max-h-full max-w-full select-none" />
+      <canvas ref={cvs} hidden={!rtc || !sharpOn || hostShown} role="img" aria-label={`${host}’s screen, in full color`} className="max-h-full max-w-full select-none" />
       {(waiting || error) && (
         <div className="absolute inset-0 grid place-items-center p-8 text-center">
           <div className="max-w-[320px]">
@@ -480,7 +572,7 @@ function Viewer() {
       role={mini ? 'region' : undefined}
     >
       {fine ? (
-        <DeskInput send={send} control={live} mouse={mouse} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()} quiet={!!guarded}>
+        <DeskInput send={send} control={live} mouse={mouse} surface={surface} onRelease={() => setBar(true)} onPaste={() => void pasteHere()} quiet={!!guarded && !viaHost}>
           {picture}
         </DeskInput>
       ) : (
@@ -664,7 +756,7 @@ function Viewer() {
       {padOn && <TouchPad pad={(p) => stream.current?.pad(p)} off={(i) => stream.current?.padOff(i)} />}
       <AnimatePresence>{keysOn && <QuickKeys key="keys" send={send} />}</AnimatePresence>
       <AnimatePresence>
-        {st.viewing && (st.secure || (hostPage && !!signin)) && <SecureOverlay key="secure" url={signin} host={host} onClose={st.secure ? undefined : () => setHostPage(false)} />}
+        {secure && !viaHost && <SecureOverlay key="secure" host={host} view={hostView} />}
       </AnimatePresence>
       <AnimatePresence>{files.dragging && <DropHint key="drop" host={host} />}</AnimatePresence>
       <input
@@ -678,7 +770,8 @@ function Viewer() {
         }}
       />
       <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-4 ${keysOn && portrait ? 'bottom-[calc(env(safe-area-inset-bottom)+152px)]' : 'bottom-[calc(env(safe-area-inset-bottom)+16px)]'}`}>
-        <AnimatePresence>{guarded && !hostPage && <GuardedNotice key="guarded" guarded={guarded} passkeys={st.passkeys} host={host} hostPage={!!signin} onHostPage={() => setHostPage(true)} dismiss={st.dismiss} />}</AnimatePresence>
+        <AnimatePresence>{hostShown && <SecureBadge key="secure" host={host} />}</AnimatePresence>
+        <AnimatePresence>{guarded && !secure && <GuardedNotice key="guarded" guarded={guarded} passkeys={st.passkeys} host={host} view={hostView} dismiss={st.dismiss} />}</AnimatePresence>
         <ClipTray clip={st.clip} host={host} />
         <TransferTray transfers={files.transfers} dismiss={files.dismiss} />
       </div>

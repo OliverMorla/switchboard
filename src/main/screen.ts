@@ -1,13 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, powerMonitor, screen, shell } from 'electron'
+import { BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Notification, powerMonitor, screen, shell, systemPreferences } from 'electron'
 import type { DesktopLink } from './link'
 import type { PadSupport, ScreenDisplay, ScreenInput, ShotMeta, StreamStart } from '../shared/protocol'
 import { cleanSignal, isPadState, isScreenInput } from '../shared/stream'
 import { inputSupported, moveCursorTo, onCursorShape, onInputBlocked, probeForeground, restoreCursor, sendInput, setCursorHidden, warmInput, watchCursorShape } from './input'
 import { movedByOther, type CursorShape } from '../shared/cursor'
 import { protectedWindow, type ProtectedWindow } from '../shared/win-integrity'
+import { virtualRects } from '../shared/host-input'
 import { padSupport, Pads } from './gamepad'
 import { hostDismiss, hostLive, hostPublic } from './host'
 
@@ -120,7 +121,8 @@ export class ScreenShare {
     })
     ipcMain.on('cap:error', (e, msg: string) => {
       if (!this.win || e.sender !== this.win.webContents) return
-      this.link.send({ t: 'screenState', viewing: false, error: String(msg).slice(0, 200) })
+      // A locked screen is the usual reason capture can't start (a Mac's lock screen can't be captured at all).
+      this.link.send({ t: 'screenState', viewing: false, error: this.locked ? lockedError() : String(msg).slice(0, 200) })
       this.stop(false)
     })
   }
@@ -185,12 +187,26 @@ export class ScreenShare {
   private clipText = ''
   private clipFile = ''
 
+  /** What `control` the viewer was last told, so a change (Accessibility allowed on a Mac) is told again. */
+  private control = false
+
+  /**
+   * Can the viewer drive this computer? On a Mac, only once Accessibility allows Switchboard to post
+   * events; `ask` shows macOS's own prompt for it when it doesn't yet.
+   */
+  private canControl(ask = false): boolean {
+    if (!inputSupported) return false
+    return process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(ask)
+  }
+
   /** Tell the viewer what it's watching and what works here. */
   private announce(): void {
+    this.control = this.canControl()
     if (this.win)
       this.link.send({
         t: 'screenState',
         viewing: true,
+        control: this.control,
         displays: displayList(),
         display: this.display,
         rtc: this.rtc,
@@ -232,6 +248,8 @@ export class ScreenShare {
             this.announce()
           }
         }
+        // Accessibility allowed (or taken away) on the Mac while it's shared: the viewer can drive now.
+        if (this.canControl() !== this.control) this.announce()
         const text = await clipboard.readText()
         if (text !== this.clipText) {
           this.clipText = text
@@ -389,10 +407,13 @@ export class ScreenShare {
     this.audio = false
     await this.paths.load(win)
     if (stale()) return void (win.isDestroyed() || win.destroy())
-    this.locked = false
+    // `locked` follows the system's lock and unlock events all along: a viewer starting on a locked
+    // computer is told so, not shown a stream that can't start.
     win.showInactive()
     this.sourceId = source.id
     win.webContents.send('cap:start', { sourceId: source.id, device: device.name, size: sizeOf(this.display), stream, platform: process.platform })
+    // A Mac that hasn't allowed Accessibility yet shows its own prompt for it; the picture works meanwhile.
+    this.canControl(true)
     warmInput()
     watchCursorShape(true)
     this.lastCursor = ''
@@ -559,6 +580,13 @@ function copiedFiles(first: string): Promise<string[]> {
   )
 }
 
+/** What a viewer is told when the screen can't be shown because the computer is locked. */
+export function lockedError(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'darwin'
+    ? 'The Mac is locked, and macOS doesn’t let apps show its lock screen. Unlock it at the Mac, then connect again.'
+    : 'This computer is locked. Unlock it, or turn on Sign-in screen access in Settings → Devices, then connect again.'
+}
+
 /** A monitor's size in physical pixels. */
 function sizeOf(id?: string): { w: number; h: number } {
   const d = screen.getAllDisplays().find((x) => String(x.id) === id) ?? screen.getPrimaryDisplay()
@@ -568,16 +596,18 @@ function sizeOf(id?: string): { w: number; h: number } {
 /** The monitors, left to right, for the viewer's picker. */
 function displayList(): ScreenDisplay[] {
   const primary = screen.getPrimaryDisplay().id
-  return screen
-    .getAllDisplays()
-    .sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)
-    .map((d, i) => ({
-      id: String(d.id),
-      label: d.label || `Display ${i + 1}`,
-      width: Math.round(d.size.width * d.scaleFactor),
-      height: Math.round(d.size.height * d.scaleFactor),
-      primary: d.id === primary
-    }))
+  const all = screen.getAllDisplays().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)
+  // Where each sits on the virtual screen (Windows): Switchboard Host's input, for admin windows and
+  // UAC, is placed across every monitor at once (shared/host-input.ts).
+  const virt = process.platform === 'win32' ? virtualRects(all.map((d) => screen.dipToScreenRect(null, d.bounds))) : []
+  return all.map((d, i) => ({
+    id: String(d.id),
+    label: d.label || `Display ${i + 1}`,
+    width: Math.round(d.size.width * d.scaleFactor),
+    height: Math.round(d.size.height * d.scaleFactor),
+    primary: d.id === primary,
+    ...(virt[i] ? { virt: virt[i] } : {})
+  }))
 }
 
 /**

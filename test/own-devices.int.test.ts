@@ -31,9 +31,11 @@ async function until<T>(fn: () => T | undefined | false | null, ms = 8000): Prom
 }
 
 const ME = 'ada@example.com'
-/** Tailscale, as these tests see it: .2 is Ada's phone, .3 someone else's laptop, .4 a tagged server. */
-const whois = async (ip: string): Promise<{ login?: string; node?: string; tags?: string[] } | undefined> =>
-  ip === '100.100.1.2' ? { login: ME, node: 'phone' } : ip === '100.100.1.3' ? { login: 'mallory@example.com', node: 'evil' } : ip === '100.100.1.4' ? { tags: ['tag:server'], node: 'srv' } : undefined
+/** Tailscale, as these tests see it: .2 is Ada's phone, .3 someone else's laptop, .4 a tagged server, .5 Ada's tablet that Tailscale is slow to answer for. */
+const whois = async (ip: string): Promise<{ login?: string; node?: string; tags?: string[] } | undefined> => {
+  if (ip === '100.100.1.5') return sleep(4000).then(() => ({ login: ME, node: 'tablet' }))
+  return ip === '100.100.1.2' ? { login: ME, node: 'phone' } : ip === '100.100.1.3' ? { login: 'mallory@example.com', node: 'evil' } : ip === '100.100.1.4' ? { tags: ['tag:server'], node: 'srv' } : undefined
+}
 
 /** Headers `tailscale serve` adds for a caller at `ip` (the hub listens on loopback behind it). */
 const served = (ip: string, login?: string): Record<string, string> => ({ 'X-Forwarded-For': ip, ...(login ? { 'Tailscale-User-Login': login } : {}) })
@@ -154,6 +156,13 @@ describe.skipIf(!pty)('your own devices get in without a PIN or a prompt', () =>
     expect((await askScreen(other, 'other-1')).trusted).toBeUndefined()
     const tagged = await connect(TAGGED)
     expect((await askScreen(tagged, 'tagged-1')).trusted).toBeUndefined()
+  })
+
+  it('doesn’t hold the screen up for a slow Tailscale: it asks as usual instead', async () => {
+    const tablet = await connect(served('100.100.1.5', ME))
+    const asked = Date.now()
+    expect((await askScreen(tablet, 'tablet-1')).trusted).toBeUndefined()
+    expect(Date.now() - asked).toBeLessThan(3500)
   })
 
   it('tells an own device it is trusted, so it doesn’t say to allow it on the computer', async () => {

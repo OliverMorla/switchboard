@@ -116,7 +116,8 @@ try {
   $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
   if (-not (Test-Path -LiteralPath $csc)) { throw 'The .NET Framework 4 compiler isn''t on this PC.' }
   $exe = Join-Path $dir 'SwitchboardHost.exe'
-  $out = & $csc /nologo /optimize /target:exe "/out:$exe" /r:System.ServiceProcess.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll (Join-Path $Source 'SwitchboardHost.cs') 2>&1 | Out-String
+  # /unsafe: the frame scaler works on the pixels in place (SwitchboardHost.cs, Frame).
+  $out = & $csc /nologo /optimize /unsafe /target:exe "/out:$exe" /r:System.ServiceProcess.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll (Join-Path $Source 'SwitchboardHost.cs') 2>&1 | Out-String
   if ($LASTEXITCODE) { throw "The service didn't compile: $($out.Trim())" }
   foreach ($f in 'page.html', 'page.js', 'inter.woff2') { Copy-Item -LiteralPath (Join-Path $Source $f) -Destination (Join-Path $dir 'web') -Force }
   if ($Icon) { Copy-Item -LiteralPath $Icon -Destination (Join-Path $dir 'web\icon.png') -Force }
